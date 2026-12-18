@@ -336,6 +336,7 @@ enum VoiceAppIdentity {
         ("com.apple.passbook", ["com.apple.passbook", "wallet", "apple wallet", "passbook", "钱包", "錢包"]),
         ("com.apple.mobilephone", ["com.apple.mobilephone", "phone", "电话", "電話"]),
         ("com.apple.facetime", ["com.apple.facetime", "facetime"]),
+        ("io.github.stitchcc626.pokimuse", ["io.github.stitchcc626.pokimuse", "pokimuse"]),
         ("nz.zheha.poki", ["nz.zheha.poki", "poki"]),
     ]
 
@@ -365,7 +366,8 @@ enum VoiceAppIdentity {
     static func isPoki(_ bundleID: String?) -> Bool {
         guard let bundleID, !bundleID.isEmpty else { return false }
         let lower = bundleID.lowercased()
-        return lower == "nz.zheha.poki" || lower.hasPrefix("nz.zheha.poki.") || lower == "poki"
+        return lower == "io.github.stitchcc626.pokimuse" || lower.hasPrefix("io.github.stitchcc626.pokimuse.")
+            || lower == "nz.zheha.poki" || lower.hasPrefix("nz.zheha.poki.") || lower == "poki" || lower == "pokimuse"
     }
 
     static func detectApp(in text: String) -> String? {

@@ -54,6 +54,10 @@ struct PokiDetailsView: View {
                         SettingsRow(title: "Memory", symbol: "bookmark", value: "\(isSample ? 10 : RoutineStore.shared.notes.count + RoutineStore.shared.usableSkills.count)")
                     }
                     .accessibilityIdentifier("moreSettings.memory")
+                    NavigationLink(value: DetailsRoute.goals) {
+                        SettingsRow(title: "Muse Goals", symbol: "target", value: "\(MuseGoalStore.all().filter { !$0.done }.count)")
+                    }
+                    .accessibilityIdentifier("moreSettings.museGoals")
                 }
 
                 if !isSample {
@@ -221,6 +225,8 @@ struct PokiDetailsView: View {
                     ModelSettingsView(opensVoiceKey: true)
                 case .connectors:
                     ConnectorsView()
+                case .goals:
+                    MuseGoalsView()
                 case .mac:
                     MacPairingSettingsView()
                 case .history:
@@ -358,7 +364,7 @@ struct PokiDetailsView: View {
 }
 
 enum DetailsRoute: Hashable {
-    case model, connectors, mac, history, conversations, screenHistory, voice, connection, advanced, agents, updates, approvals, appearance, language, interfaceSize, composer, about
+    case model, connectors, goals, mac, history, conversations, screenHistory, voice, connection, advanced, agents, updates, approvals, appearance, language, interfaceSize, composer, about
     // Keep the selected message with this read-only destination after its one-shot scroll.
     case sessionPreview(String, entryID: UUID?)
     /// Screen History's settings (the page the Senses gear opens too), Face ID & Passcode, and Automatic Unlock.

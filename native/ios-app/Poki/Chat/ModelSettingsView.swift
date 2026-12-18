@@ -411,12 +411,28 @@ struct AddAccount: View {
     @State private var editing: ModelProvider?
     @State private var signingIn = false
     @State private var addingCustom = false
+    @State private var addingOpenCode = false
     @State private var addedCustom = false
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
+                    Button {
+                        addingOpenCode = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            ProviderTile(provider: .custom)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(verbatim: "OpenCode Go").foregroundStyle(Color(.label))
+                                Text("Go, Go Plus and Go Teams — one-tap preset with usage limits")
+                                    .font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel))
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Color(.tertiaryLabel))
+                        }
+                    }
+                    .accessibilityIdentifier("models.provider.opencodeGo")
                     ForEach(ModelProvider.allCases) { provider in
                         Button {
                             if provider.signsIn { signingIn = true } else if provider == .custom { addingCustom = true } else { editing = provider }
@@ -447,6 +463,7 @@ struct AddAccount: View {
             .sheet(item: $editing, onDismiss: { if editing == nil { dismiss() } }) { provider in KeyEntry(provider: provider).outsideStartFlow() }
             .sheet(isPresented: $signingIn, onDismiss: { if ChatGPTAccount.signedIn { dismiss() } }) { ChatGPTSignIn().outsideStartFlow() }
             .sheet(isPresented: $addingCustom, onDismiss: { if addedCustom { dismiss() } }) { CustomProviderEditor(id: nil) { addedCustom = true }.outsideStartFlow() }
+            .sheet(isPresented: $addingOpenCode, onDismiss: { if addedCustom { dismiss() } }) { CustomProviderEditor(id: nil, preset: .go) { addedCustom = true }.outsideStartFlow() }
         }
     }
 

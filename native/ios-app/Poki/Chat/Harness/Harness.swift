@@ -338,6 +338,7 @@ enum Harness {
         if let usual = SensesMemories.shared.usualAppLine(for: task) { parts.append(usual) }
         if let apps = appIDs(namedBundleIDs) { parts.append(apps) }
         if !brief.text.isEmpty { parts.append(brief.text) }
+        if let museGoals = MuseGoalStore.promptText() { parts.append(museGoals) }
         return (parts.joined(separator: "\n\n"), brief.notes)
     }
 

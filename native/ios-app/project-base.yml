@@ -17,21 +17,12 @@ packages:
   PiSwift:
     url: https://github.com/xibbon/PiSwift.git
     revision: 13f157d78ec2eb1ed95d5623518ec92f8aaf7ef0 # v1.6.0
-  # Apple's MLX language model library (MIT) and Hugging Face's tokenizers (Apache 2.0), for the
-  # model the owner can download to this iPhone: it decides for skills and writes Screen
-  # History's notes where Apple Intelligence is missing.
-  MLXSwiftLM:
-    url: https://github.com/ml-explore/mlx-swift-lm.git
-    minorVersion: 3.32.3
-  SwiftTransformers:
-    url: https://github.com/huggingface/swift-transformers.git
-    from: 1.3.0
 settings:
   base:
-    POKI_BUNDLE_ID: nz.zheha.poki
-    POKI_APP_GROUP: group.nz.zheha.poki
-    POKI_DISPLAY_NAME: Poki
-    MARKETING_VERSION: "0.1.0"
+    POKI_BUNDLE_ID: io.github.stitchcc626.pokimuse
+    POKI_APP_GROUP: group.io.github.stitchcc626.pokimuse
+    POKI_DISPLAY_NAME: PokiMuse
+    MARKETING_VERSION: "0.0.1"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     # iPhone and iPad; on iPad (windows, Stage Manager) and on the iPhone Duo's inner display Poki
@@ -142,19 +133,9 @@ targets:
         product: PiSwiftAgent
       - package: PiSwift
         product: PiSwiftAI
-      - package: MLXSwiftLM
-        product: MLXLLM
-      - package: MLXSwiftLM
-        product: MLXLMCommon
-      - package: SwiftTransformers
-        product: Tokenizers
       # Connectors (remote MCP servers): pi's MCP client, streamable HTTP and OAuth.
       - package: PiSwift
         product: PiSwiftMCP
-    preBuildScripts:
-      - name: Build Codex Voice
-        script: '"$SRCROOT/../codex-voice/build.sh" build "$POKI_CODEX_RUST_TARGET"'
-        basedOnDependencyAnalysis: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(POKI_BUNDLE_ID)
@@ -214,7 +195,7 @@ targets:
     info:
       path: PokiWidgets/Info.plist
       properties:
-        CFBundleDisplayName: Poki
+        CFBundleDisplayName: PokiMuse
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         PokiAppGroup: $(POKI_APP_GROUP)

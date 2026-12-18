@@ -8,7 +8,7 @@ enum PokiSigningIdentity {
     }
 
     static func group(info: [String: Any], allowed: [String]?, team: String?) -> String? {
-        let base = info["PokiAppGroup"] as? String ?? "group.nz.zheha.poki"
+        let base = info["PokiAppGroup"] as? String ?? "group.io.github.stitchcc626.pokimuse"
         guard base.hasPrefix("group."), !base.hasSuffix("."), !base.contains("*") else { return nil }
         let declared = info["ALTAppGroups"] as? [String]
         let groups = Set(allowed ?? declared ?? [base]).filter { declared?.contains($0) != false }

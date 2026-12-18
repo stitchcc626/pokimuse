@@ -66,6 +66,10 @@ struct CustomProviderDetail: View {
                     Text("Voice needs the Realtime API at the first address.").settingsFooter()
                 }
 
+                if OpenCodeGo.isGo(provider), CustomProviders.key(id) != nil {
+                    OpenCodeGoUsageSection(providerID: id)
+                }
+
                 Section {
                     Button("Delete Provider", role: .destructive) {
                         if let pick = QuickFixes.accountPick, pick.provider == .custom, CustomProviders.parse(pick.model)?.provider == id {
@@ -108,6 +112,7 @@ struct CustomProviderDetail: View {
 struct CustomProviderEditor: View {
     @Environment(\.dismiss) private var dismiss
     var id: UUID?
+    var preset: OpenCodeGoPreset?
     var onSave: () -> Void = {}
 
     @State private var draft: CustomProvider
@@ -125,10 +130,11 @@ struct CustomProviderEditor: View {
         var api: CustomAPIStyle
     }
 
-    init(id: UUID?, onSave: @escaping () -> Void = {}) {
+    init(id: UUID?, preset: OpenCodeGoPreset? = nil, onSave: @escaping () -> Void = {}) {
         self.id = id
+        self.preset = preset
         self.onSave = onSave
-        var start = id.flatMap { CustomProviders.provider($0) } ?? CustomProvider()
+        var start = id.flatMap { CustomProviders.provider($0) } ?? (preset == nil ? CustomProvider() : OpenCodeGo.provider())
         if start.endpoints.isEmpty { start.endpoints = [CustomEndpoint(url: "")] }
         _draft = State(initialValue: start)
         _keyHosts = State(initialValue: id.flatMap { CustomProviders.key($0) } == nil ? [] : Set(start.endpoints.compactMap { Self.host($0.url) }))
