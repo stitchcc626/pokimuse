@@ -222,5 +222,35 @@
 - **P1（F-1/F-2/F-3）与上轮 P2-A/B/C 均已在源码层关闭；本轮未发现新的 P0/P1/P2 阻断项。** 剩余为非阻断记录项：共享 `ModeController.active` 的 Auto 并发竞态（fail-closed，仅可能产生工具拒绝/任务失败，不影响隔离边界）、`VoiceView` 在 Go 下沿用 “Talk back and forth in real time” 通用文案、`Localizable.xcstrings` 残留旧签名/本地模型死 key、`AppModelTests` 两个旧签名兼容测试名称/注释过时。
 - **最终判定：静态审计通过（条件：以最终 P2 重建产物 + 测试/实机证据为准）。** 待 lead 提供最终 P2 后的 IPA 字节数/SHA-256、`verify-ipa`、XCTest（至少 `VoiceModeGateTests`、`VoiceGoSelectionTests`、`MuseConnectorIsolationTests`、`ModeRoutingTests`）、真机/模拟器实测（固定 Muse 下语音/文本 “打开微信”不执行设备工具；Auto 下语音可用；Go-only Standard/Fast Voice 可启动；connector 配置下 Muse 工具仅 4 个）以及 commit/Release/live 更新证据后，将本报告最终结论更新为“通过/不通过”。
 
+## 12. 最终交付证据核对与归档结论（task-23）
+
+### 12.1 本轮本地复核（auditor-r4）
+- `dist/PokiMuse-0.2.3-alpha.ipa`：81,381,907 字节；本地 `Get-FileHash -Algorithm SHA256` 结果 `ED1FD42730D6DE35BD4B73245B5036E8C2F304067B93CFC8C63F7477754A6920`，与 lead 提供值及 `dist/BUILD-INFO-0.2.3-alpha.json` 的 `sha256` 一致。
+- `dist/BUILD-INFO-0.2.3-alpha.json`：PokiMuse / 0.2.3-alpha / build 4 / io.github.stitchcc626.pokimuse / arm64 / minimum_os 18.0 / signed false / size_bytes 81381907 / launcher real / codex_voice fallback / built_at `2026-12-20T05:02:15+08:00`。
+- Git：HEAD = `595448c7803e5c69c98358f579684d09ad5296fa`（`feat(pokimuse): enforce strict mode isolation, remove signing/local providers, support Go voice`）；`v0.2.3-alpha` tag 指向同一 commit；工作区无未提交源码改动（仅本审计报告为未跟踪审计产物）。
+- 复核时再次运行 `python tools/l10n/check_zh.py`：8 String Catalogs / 3459 keys / 0 gap / 0 unresolved；`git diff --check` 通过。
+- 未在本次审计中复跑：xcodebuild、verify-ipa、GitHub/Gitee 网络请求与 live 更新脚本；以下 12.2 的构建/Release/live 数字为 lead 提供，已与本地 IPA/BUILD-INFO/commit/tag 交叉核对一致。
+
+### 12.2 lead 提供的最终证据（归档）
+1. **最终 P2 重建（0.2.3-alpha build 4，含全部 P1+P2）**：WSL `xcodebuild BUILD_SUCCEEDED=1`、LOG_LINES=1189、LM_SKIP=0、errors=0（此前 P1 重建的 errors=0 与中间 IPA 81,383,620 / `a69bd46a…` 已被本次最终产物替换）。IPA = `dist/PokiMuse-0.2.3-alpha.ipa`，81,381,907 B，SHA-256 `ed1fd42730d6de35bd4b73245b5036e8c2f304067b93cfc8c63f7477754a6920`；`verify-ipa.sh` → IPA_VERIFY_OK（CFBundleShortVersionString=0.2.3-alpha、CFBundleVersion=4、CFBundleIdentifier=io.github.stitchcc626.pokimuse、MinimumOSVersion=18.0、arm64、signature=none）。
+2. **Git**：commit `595448c7803e5c69c98358f579684d09ad5296fa`，tag `v0.2.3-alpha` 同 commit；GitHub/Gitee 的 `refs/heads/pokimuse` 与 `refs/tags/v0.2.3-alpha` 均为 `595448c`。
+3. **Release**：GitHub release id 489448397（tag v0.2.3-alpha，prerelease=true），资产 `BUILD-INFO.json`（528 B，asset id 907708692）与 `PokiMuse-0.2.3-alpha.ipa`（81,381,907 B，asset id 907706655）；Gitee release id 1481612（tag v0.2.3-alpha，prerelease=true）同名资产；两端 IPA HEAD 200。
+4. **Live 更新链路**（同一 WSL 编译最终源码后运行）：`verify-updates-live` → SOURCE=gitee、COUNT=3、LATEST_TAG=v0.2.3-alpha、VERSION=0.2.3-alpha、PRERELEASE=true、IPA_URL_ALLOWED=true、BUILD_INFO build=4 size=81381907 sha=ed1fd427…6920；INSTALLED=0.2.2-alpha(3) → RELATION=updateAvailable、SUMMARY=发现新版本、HAS_UPDATE=true；AFTER_INSTALL=0.2.3-alpha(4) → RELATION=upToDate、SUMMARY=已是最新版本；`UPDATE_LIVE_OK`(exit0)。`verify-updates-model-live` → SOURCE=gitee、LATEST=v0.2.3-alpha、BUILD_INFOS=[0.2.3-alpha build 4]、ERRORS=0；0.2.2-alpha(3) → updateAvailable/HAS_UPDATE=true（`MODEL_UPDATE_OK`）；0.2.3-alpha(4) → upToDate/HAS_UPDATE=false（`MODEL_STATE_OK`）。
+
+### 12.3 最终结论
+- **P0 = 0，P1 = 0。** 静态代码/项目审计通过：需求 1（Muse 严格仅 iSH 沙箱、Poki 仅自动化、Auto 逐条路由与 @ 标签）、需求 2（移除安装与签名入口/页面/路由/提示/Setup，保留 SelfSigner 内部运行时）、需求 3（移除本地模型提供商，迁移与 History 内部保留）、需求 4（OpenCode Go 语音接入；实际为听写+Go 文本+iOS 朗读回退，非 Realtime 端点）均有源码、测试与构建/产物/在线更新证据支撑；F-1/F-2/F-3 与上轮 P2-A/B/C 已闭环。
+- **最终判定：通过（附验证边界）**。验证边界：无 iOS Simulator/真机，XCTest/PokiUITests 未实跑（`VoiceModeGateTests`、`VoiceGoSelectionTests`、`MuseConnectorIsolationTests`、`ModeRoutingTests`、`MuseSandboxToolsTests`、`ModelUsesTests` 仅 parse 并随 App build 编译，未执行）；iSH、语音、UI 未实机点按。因此结论是“静态审计 + 构建/产物/Release/在线更新验证通过，运行时行为测试未执行”。
+
+### 12.4 残余 P2 记录项（非阻断，后续跟进）
+1. 共享 `ModeController.active` 的 Auto 并发/运行中切换竞态：loop 与实时 `museActive` 可能短暂不一致，表现为工具被 refuse 或任务中断（fail-closed，不影响隔离边界）；建议把本轮模式固化到 PreparedSend/loop。
+2. `VoiceView` 在 Go Voice 选择下仍沿用 Standard Voice 的 “Talk back and forth in real time” 通用卡片文案；实际为听写+文本+朗读，`VoiceModel.route` 的准确文案未见 UI 使用；建议按 Go pick 调整文案。
+3. `Localizable.xcstrings` 仍保留旧签名/本地模型相关死 key（本轮已删 31 个且 0 引用，但 catalog 仍有旧签名/本地模型文案；需与 `SelfSigner.localizedErrorText` 动态错误文案白名单核对后再清）。
+4. `AppModelTests` 两个兼容测试 `testExpiryWarningOnlyInTheLastTwoDays` / `testSigningPageOffersTheWayToTheUpdate` 名称与注释仍称 Signing page（仅测保留的 `ExpiryWarning`/`UpdateStep` 兼容类型）；建议更名或标注兼容测试。
+5. 交付文档占位符：提交的 `docs/releases/0.2.3-alpha.md:38` 仍为 “独立代码/项目审计：PENDING_AUDIT。”，`docs/merge/IMPLEMENTATION-0.2.3-alpha.md:65` 仍为 `PENDING_AUDIT_VERDICT`；本审计只写本报告，请 lead 在后续文档提交中回填最终结论（P0=0/P1=0，本报告第 12 节）。
+6. 测试与实机覆盖限制：XCTest/PokiUITests 未运行、iSH/语音/UI 未实机；建议后续在 Simulator/真机补跑上述测试并记录。
+
+- **归档**：本报告为 0.2.3-alpha build 4（commit `595448c`）最终独立审计记录；task-20/task-23 关闭。
+
+
 
 

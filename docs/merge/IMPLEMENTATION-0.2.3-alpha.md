@@ -1,4 +1,4 @@
-﻿# pokimuse 0.2.3-alpha 实现、根因与验证记录
+# pokimuse 0.2.3-alpha 实现、根因与验证记录
 
 - 基线：`dd2230a`（0.2.2-alpha 文档/审计提交）；分支 `pokimuse`；版本 `0.2.3-alpha`（build 4）。
 - 交付：`dist/PokiMuse-0.2.3-alpha.ipa`（81,381,907 B，SHA-256 `ed1fd42730d6de35bd4b73245b5036e8c2f304067b93cfc8c63f7477754a6920`）、`dist/BUILD-INFO-0.2.3-alpha.json`。
@@ -62,16 +62,24 @@
 ## 独立审计
 
 - 报告：`docs/merge/AUDIT-MODE-CLEANUP-2026-12-20.md`
-- PENDING_AUDIT_VERDICT
+- **最终通过（P0=0、P1=0）**：独立代码/项目审计经 4 轮复核，F-1/F-2/F-3 与 P2-A/B/C 均源码关闭；最终 build 4 证据核对一致。验证边界：无 Simulator/真机，XCTest/PokiUITests 及新增测试未实跑（仅解析/随 App 构建编译）；残余 P2 记录项见审计报告第 12 节。
 
 ## 推送与 Release
 
-PENDING_PUSH_DETAIL
+- 提交：`595448c7803e5c69c98358f579684d09ad5296fa`（`feat(pokimuse): enforce strict mode isolation, remove signing/local providers, support Go voice`）。
+- 分支与标签：GitHub `stitchcc626/pokimuse`、Gitee `stitchxin/pokimuse` 的 `refs/heads/pokimuse` 与 `refs/tags/v0.2.3-alpha` 均为 `595448c`；无 force push。
+- Release：GitHub id 489448397 / Gitee id 1481612（`v0.2.3-alpha` prerelease），资产 `PokiMuse-0.2.3-alpha.ipa`（81,381,907 B，SHA-256 `ed1fd42730d6de35bd4b73245b5036e8c2f304067b93cfc8c63f7477754a6920`，GitHub asset id 907706655）与 `BUILD-INFO.json`（528 B，build=4，asset id 907708692）。
+- 仓库 dist：`dist/PokiMuse-0.2.3-alpha.ipa`、`dist/BUILD-INFO-0.2.3-alpha.json` 已提交同步；Q1 默认推送仓库保持 active。
 
 ## 真实更新验证（0.2.2-alpha(3) → 0.2.3-alpha(4)）
 
-PENDING_LIVE_UPDATE_DETAIL
+- 发布核对：GitHub Release 489448397 / Gitee Release 1481612 均 `v0.2.3-alpha` prerelease，资产 IPA 81,381,907 B + BUILD-INFO.json 528 B；两端 IPA HEAD 200。
+- `verify-updates-live`（最终源码同一次 WSL 编译运行）：`SOURCE=gitee COUNT=3`、`LATEST_TAG=v0.2.3-alpha VERSION=0.2.3-alpha PRERELEASE=true`、`IPA_URL_ALLOWED=true`、`BUILD_INFO VERSION=0.2.3-alpha BUILD=4 SIZE=81381907 SHA256=ed1fd427…6920`；`INSTALLED=0.2.2-alpha (3) RELATION=updateAvailable SUMMARY=发现新版本 HAS_UPDATE=true`；`AFTER_INSTALL=0.2.3-alpha (4) RELATION=upToDate SUMMARY=已是最新版本`；`UPDATE_LIVE_OK`（exit 0）。
+- `verify-updates-model-live`：`SOURCE=gitee HAS_LOADED=true LOADING=false LATEST=v0.2.3-alpha BUILD_INFOS=[0.2.3-alpha build 4] ERRORS=0`；`0.2.2-alpha(3) RELATION=updateAvailable HAS_UPDATE=true MODEL_UPDATE_OK`；`0.2.3-alpha(4) RELATION=upToDate HAS_UPDATE=false MODEL_STATE_OK`。
 
 ## 未执行 / 限制
 
-PENDING_LIMITATIONS
+- 无 iOS Simulator/真机：`PokiTests`（ModeRoutingTests/MuseConnectorIsolationTests/VoiceGoSelectionTests/VoiceModeGateTests/ModelUsesTests/MuseSandboxToolsTests/SigningProfileTests/AppModelTests 等）与 `PokiUITests` 未实际运行，仅 parse 并随 App 构建编译；模式/设置/模型/Go 语音未实机点按。
+- OpenCode Go 无 Realtime API；Go 语音为按住听写 + Go 文本回答 + iOS 朗读，非连续实时对话。
+- 残余 P2：共享 ModeController.active 的 Auto 并发竞态（fail-closed 可能误拒工具/中断任务）；VoiceView 在 Go 下沿用 “Talk back and forth in real time” 通用文案；Localizable 残留旧签名/本地模型死 key；AppModelTests 两个旧签名兼容测试名称过时；History 本机 Backtape/Apple 内部设施保留但不再是模型提供商选项。
+- 审计报告：`docs/merge/AUDIT-MODE-CLEANUP-2026-12-20.md`。
