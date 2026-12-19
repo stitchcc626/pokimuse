@@ -162,16 +162,6 @@ struct RootView: View {
     @State private var museTerminalOpen = false
     /// A setup step a link opened while the first run is up: it opens there.
     @State private var welcomeLink: SetupStep?
-    /// The Apple Account sign-in for a free account's install, as a sheet after setup (`RenewSignIn`).
-    /// `-pokiScreen renewSignIn` opens it at launch for screenshots.
-    @State private var renewAsk = UserDefaults.standard.string(forKey: "pokiScreen") == "renewSignIn"
-    /// The welcome closed at this launch, or Poki Setup put Poki here just before it.
-    @State private var afterSetup = false
-    private var renewDue: Bool {
-        RenewSignIn.shouldAsk(freeSigning: model.signer.freeSigning, needsAccount: model.signer.needsAppleAccountForRenewal,
-                              statusKnown: model.signer.status != nil, afterSetup: afterSetup && !welcoming && !curtain && !whatsNewOpen,
-                              expiry: model.signer.expiry, askedFor: RenewSignIn.askedFor())
-    }
     /// The post-update What's New card, presented after Home has appeared.
     @State private var whatsNewOpen = false
     @State private var whatsNewGate = WhatsNewLaunchGate()
@@ -490,12 +480,7 @@ struct RootView: View {
             Text("The update is almost in. Poki will close to finish it. Open Poki again afterwards.")
         }
         .modifier(AutomationNotices(enabled: !detailsOpen))
-        .modifier(LoopbackPrompt(enabled: !detailsOpen && !welcoming && !renewAsk && model.signer.installMessage == nil))
-        .sheet(isPresented: $renewAsk) { RenewSignInSheet() }
-        .onChange(of: welcoming) { was, now in if was, !now { afterSetup = true } }
-        .onChange(of: renewDue, initial: true) { _, due in if due { renewAsk = true } }
-        .onChange(of: renewAsk) { _, up in if !up { scheduleWhatsNewIfDue() } }
-        .task { if model.signer.handedAtLaunch { afterSetup = true } }
+        .modifier(LoopbackPrompt(enabled: !detailsOpen && !welcoming && model.signer.installMessage == nil))
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active {
                 sceneHasBeenActive = true
@@ -625,7 +610,9 @@ struct RootView: View {
             show(.chat)
             // A link never turns on the microphone: it brings the chat to the front, where the message
             // field's button starts a talk, and says what Talk with Poki is missing when it has no key.
-            if !model.voice.isOn, !model.voice.canTalkLive { model.voice.keyAsked = true }
+            if !model.voice.isOn, let notice = model.voice.phoneVoiceBlockedNotice {
+                model.voice.modeBlockedNotice = notice
+            } else if !model.voice.isOn, !model.voice.canTalkLive { model.voice.keyAsked = true }
         } else {
             // poki://chat?text=…: the Memory page's Tell Poki in Chat starts the message for the owner,
             // who finishes and sends it. Nothing is sent by the link.
@@ -650,6 +637,7 @@ struct RootView: View {
     }
 
     static func openLiveVoice(_ voice: VoiceModel, prepare: () -> Void) {
+        if let notice = voice.phoneVoiceBlockedNotice { voice.modeBlockedNotice = notice; return }
         guard voice.canTalkLive else { voice.keyAsked = true; return }
         guard !voice.isOn else { return }
         prepare()
@@ -676,6 +664,10 @@ struct RootView: View {
         if let handoff = AskPoki.liveSessionID { show(.session(handoff)); return }
         show(.chat)
         guard request != .show, !chat.running, ChatModel.delegatedBusy == nil, !model.voice.isOn else { return }
+        if let notice = model.voice.phoneVoiceBlockedNotice {
+            model.voice.modeBlockedNotice = notice
+            return
+        }
         if case .recoverTalk(let id) = request {
             retryScheduled = true
             AppLog.shared.add("voice", "Poki Voice: active scene received retry")
@@ -857,8 +849,7 @@ struct RootView: View {
             firstFrameDisplayed: firstFrameDisplayed,
             curtainUp: curtain,
             sceneActive: sceneHasBeenActive && scenePhase == .active,
-            // The Apple Account sign-in after setup holds What's New back like the welcome does.
-            welcoming: welcoming || renewAsk,
+            welcoming: welcoming,
             detailsOpen: detailsOpen,
             installMessageActive: model.signer.installMessage != nil,
             pairingUnderWay: model.pairingUnderWay,

@@ -839,6 +839,7 @@ final class FastVoiceActions {
     private let storage: PokiStorage
     private let tool: ToolRunner
     private let openLink: OpenLinkHandler?
+    private let phoneActionsAllowed: @MainActor () -> Bool
     private let streamTurn: StreamTurnHandler
     private let resolveModelOverride: (@MainActor () -> FastVoiceModelSelection?)?
     private let onCancelOperation: (@MainActor () -> Void)?
@@ -871,6 +872,7 @@ final class FastVoiceActions {
         sessionID: String? = nil,
         tool: @escaping ToolRunner,
         openLink: OpenLinkHandler? = nil,
+        phoneActionsAllowed: @escaping @MainActor () -> Bool = { true },
         resolveModel: (@MainActor () -> FastVoiceModelSelection?)? = nil,
         streamTurn: StreamTurnHandler? = nil,
         onCancelOperation: (@MainActor () -> Void)? = nil
@@ -884,6 +886,7 @@ final class FastVoiceActions {
         self.voiceSessionID = resolvedSessionID
         self.tool = tool
         self.openLink = openLink
+        self.phoneActionsAllowed = phoneActionsAllowed
         self.resolveModelOverride = resolveModel
         self.onCancelOperation = onCancelOperation
         let cache = self.credentialCache
@@ -1005,6 +1008,7 @@ final class FastVoiceActions {
     /// Never dispatches `do`, skips screen-independent app-launch/home prefixes, and runs at most once per turn.
     func prewarm(_ partial: String) async {
         let cleaned = partial.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard phoneActionsAllowed() else { return }
         guard !permanentlyCancelled, activeRunGeneration == nil, cleaned.count >= 2 else { return }
         guard !FastVoiceFastPath.shouldSkipScreenPrewarm(cleaned) else { return }
         let generation = activeGeneration
@@ -1082,6 +1086,11 @@ final class FastVoiceActions {
         let goal = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !goal.isEmpty else { return .completed }
         guard !permanentlyCancelled, !Task.isCancelled else { return .cancelled }
+        guard phoneActionsAllowed() else {
+            cancelInFlightPrewarm()
+            onEvent(.stateChanged(isTyping: false))
+            return .failed(PhoneVoiceModeGate.blockedNotice)
+        }
 
         let supersedingPriorRun = activeRunGeneration != nil
         let priorPrewarmGeneration = activeGeneration
@@ -1202,6 +1211,7 @@ final class FastVoiceActions {
         generation: UInt64,
         opCancel: PhoneOperationCancellation
     ) async -> PokiCore.ToolAnswer? {
+        guard phoneActionsAllowed() else { return nil }
         guard isCurrentRun(generation, opCancel: opCancel) else { return nil }
         let answer = await PhoneOperationCancellation.$current.withValue(opCancel) {
             await tool(name, arguments)
@@ -1218,6 +1228,7 @@ final class FastVoiceActions {
         opCancel: PhoneOperationCancellation,
         onEvent: @escaping @MainActor (FastVoiceActionEvent) -> Void
     ) async -> FastVoiceRunOutcome? {
+        guard phoneActionsAllowed() else { return .failed(PhoneVoiceModeGate.blockedNotice) }
         let input: JSON
         let kind: String
         switch action {
@@ -1270,6 +1281,7 @@ final class FastVoiceActions {
         opCancel: PhoneOperationCancellation,
         onEvent: @escaping @MainActor (FastVoiceActionEvent) -> Void
     ) async -> DirectActionResult {
+        guard phoneActionsAllowed() else { return .terminal(.failed(PhoneVoiceModeGate.blockedNotice)) }
         cancelInFlightPrewarm()
         onEvent(.stateChanged(isTyping: false))
         var fields: [String: JSON] = [

@@ -2501,18 +2501,18 @@ final class FrontendSubtractionTests: XCTestCase {
         XCTAssertEqual(island.face.content, "Ready", "the Live Activity while standing by")
     }
 
-    /// 752's home warned in the last two days of signing (ESP-222); the redesigned home only notifies.
-    /// The home line says it again, under 752's headline and ahead of an open setup step, and links to
-    /// Updates. The drawer's reminder row says the same.
-    func testHomeLineAndDrawerWarnInTheLastTwoDaysOfSigning() {
+    /// The home line and the conversations drawer no longer show a signing expiry reminder: in
+    /// the last two days of signing they fall through to the usual setup or connection hint.
+    func testHomeLineAndDrawerDoNotWarnInTheLastTwoDaysOfSigning() {
         defer { UserDefaults.standard.removeObject(forKey: "pokiSigningDays") }
         UserDefaults.standard.set(1.0, forKey: "pokiSigningDays")
         let ending = AppModel(launcher: FakeLauncher(), pairer: FakePairing())
         ending.setup.loopback = .none
         let hint = SetupIssueHint.homeLine(model: ending)
-        XCTAssertEqual(hint?.target, .updates)
-        let warning = ExpiryWarning(expiry: ending.signer.expiry)?.message ?? "no warning"
-        XCTAssertEqual(hint?.message, "Poki’s signing ends soon\n" + warning)
+        XCTAssertNotEqual(hint?.target, .updates, "signing expiry no longer links to Updates")
+        XCTAssertFalse(hint?.message.contains("Poki’s signing ends soon") ?? false, "no signing expiry warning")
+        XCTAssertEqual(hint, SetupIssueHint.first(model: ending) ?? SetupIssueHint.relayIssue(model: ending),
+                       "the home line falls back to the usual hint")
         XCTAssertEqual(SetupIssueHint.home(model: ending), hint, "the drawer's reminder")
 
         UserDefaults.standard.set(3.0, forKey: "pokiSigningDays")

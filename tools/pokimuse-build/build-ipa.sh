@@ -70,7 +70,7 @@ run_xcodebuild() {
   xcodebuild build -project native/ios-app/PokiExternal.xcodeproj -scheme Poki -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED" -jobs 6 \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= \
-    ARCHS=arm64 MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${POKIMUSE_BUILD_NUMBER:-3}" \
+    ARCHS=arm64 MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${POKIMUSE_BUILD_NUMBER:-4}" \
     SWIFT_COMPILATION_MODE=incremental -skipPackagePluginValidation -skipMacroValidation \
     > "$1" 2>&1
 }

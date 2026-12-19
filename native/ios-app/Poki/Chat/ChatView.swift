@@ -449,7 +449,7 @@ struct SetupIssueHint: Equatable {
         case setup
         /// Agents and Relay (Home only).
         case agents
-        /// Health › Updates, where the renewed build installs (Home only).
+        /// Retained for source compatibility; no chat hint targets it.
         case updates
     }
     var message: String
@@ -586,21 +586,16 @@ struct SetupIssueHint: Equatable {
 }
 
 extension SetupIssueHint {
-    /// The home page's line. In the last two days of signing it says Poki stops opening (main's home
-    /// warning, ESP-222): after what keeps the current task from running, ahead of open setup steps.
+    /// The home page's line: what keeps the current task from running, ahead of open setup steps.
     @MainActor static func homeLine(model: AppModel) -> SetupIssueHint? {
         if let now = runnerIssue(model: model) ?? localSessionIssue(model: model) { return now }
-        if let warning = ExpiryWarning(expiry: model.signer.expiry) {
-            return SetupIssueHint(message: AppLocalization.text(LocalizedStringResource("Poki’s signing ends soon")) + "\n" + warning.message,
-                                  link: AppLocalization.text(LocalizedStringResource("Open Updates ›")), target: .updates)
-        }
         return first(model: model) ?? relayIssue(model: model)
     }
 
     /// The conversations drawer's reminder row (ESP-321): what main's two tab dots said, one problem at
-    /// a time, in the home line's order. A runner or pairing failure, then the last two days of signing,
-    /// then an open setup step (Setup's dot), then no chat account, then the relay offline (the Agents
-    /// dot). The chat doesn't show the relay: it needs no relay to reply.
+    /// a time, in the home line's order. A runner or pairing failure, then an open setup step (Setup's
+    /// dot), then no chat account, then the relay offline (the Agents dot). The chat doesn't show the
+    /// relay: it needs no relay to reply.
     @MainActor static func home(model: AppModel) -> SetupIssueHint? {
         homeLine(model: model)
     }
@@ -1792,6 +1787,9 @@ struct ComposerInputView: View {
             voice.keyAsked = false
             focused = false
             needsKey = true
+        }
+        .alert(Text(verbatim: voice.modeBlockedNotice ?? ""), isPresented: Binding(get: { voice.modeBlockedNotice != nil }, set: { if !$0 { voice.modeBlockedNotice = nil } })) {
+            Button("Done") { voice.modeBlockedNotice = nil }
         }
         // The talk's bar stands where the field was: the keyboard goes down with the field.
         .onChange(of: talking) { _, talking in if talking { focused = false; needsKey = false } }

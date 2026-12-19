@@ -12,6 +12,7 @@ final class ModelUsesTests: XCTestCase {
         "models.enabled.openai", "models.listed.openai", "decisions.offered.openai", "decisions.offered.custom",
         "senses.model", "local.offered.senses", "local.offered.decision", "quickFixes.choice",
         "quickFixes.account.provider", "quickFixes.account.model",
+        "models.localProvider.removed", "local.useWhenReady",
     ]
 
     override func setUp() {
@@ -57,17 +58,35 @@ final class ModelUsesTests: XCTestCase {
         XCTAssertNotEqual(first.id, second.id)
     }
 
-    func testSensesOffersOnlyLocalModels() {
-        XCTAssertTrue(ModelPicks.groups(.senses).allSatisfy { $0.id == "local" })
-        XCTAssertFalse(ProviderRef.account(.openai).uses.contains(.senses))
-        XCTAssertEqual(ProviderRef.local.uses, [.decision, .senses])
-        SensesLocalModel.set(nil)
-        XCTAssertNil(SensesLocalModel.current)
-        XCTAssertEqual(ModelPicks.current(.senses), .off)
-    }
+    func testLocalProviderIsGoneAndLegacyLocalPicksMigrateSafely() throws {
+        let fixture = try IsolatedTestStorage()
+        defer { XCTAssertNoThrow(try fixture.tearDown()) }
+        let defaults = fixture.defaults
+        defaults.set("apple", forKey: "quickFixes.choice")
+        defaults.set("apple", forKey: "senses.model")
+        defaults.set(["apple"], forKey: "local.offered.senses")
+        defaults.set(["apple"], forKey: "local.offered.decision")
+        defaults.set(true, forKey: "local.useWhenReady")
 
-    func testLocalIsAlwaysListedFirst() {
-        XCTAssertEqual(ProviderRef.all.first, .local)
+        XCTAssertFalse(ProviderRef.all(storage: fixture.storage).contains { $0.id == "local" })
+        XCTAssertFalse(ProviderRef.account(.openai).uses.contains(.senses))
+        XCTAssertFalse(ModelPicks.groups(.decision, storage: fixture.storage).contains { $0.id == "local" })
+        XCTAssertFalse(ModelPicks.groups(.senses, storage: fixture.storage).contains { $0.id == "local" })
+        // A legacy Apple Intelligence decision and local Senses choice fall back to Off, never local.
+        XCTAssertEqual(ModelPicks.current(.decision, storage: fixture.storage), .off)
+        XCTAssertEqual(ModelPicks.current(.senses, storage: fixture.storage), .off)
+        XCTAssertEqual(defaults.string(forKey: "quickFixes.choice"), "none")
+        XCTAssertNil(defaults.string(forKey: "senses.model"))
+        XCTAssertNil(defaults.string(forKey: "local.offered.senses"))
+        XCTAssertNil(defaults.string(forKey: "local.offered.decision"))
+        XCTAssertNil(defaults.object(forKey: "local.useWhenReady"))
+
+        // A legacy downloaded decision choice migrates the same way.
+        defaults.removeObject(forKey: "models.localProvider.removed")
+        defaults.set("downloaded", forKey: "quickFixes.choice")
+        XCTAssertEqual(QuickFixes.choice(in: fixture.storage), .none)
+        XCTAssertEqual(ModelPicks.current(.decision, storage: fixture.storage), .off)
+        XCTAssertEqual(defaults.string(forKey: "quickFixes.choice"), "none")
     }
 
     func testChatGPTLiveVoiceFollowsTheSignedInChatAccountWithoutAVoicePicker() throws {

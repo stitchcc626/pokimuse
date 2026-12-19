@@ -10,7 +10,7 @@ import SwiftUI
 
 /// Models: what each use runs on (Chat, Voice, Decisions, Senses), each picked from the models ticked
 /// under the providers, in sections by provider; and the providers, as the Mail app lists mail
-/// accounts. Local, the models on this iPhone, is always there. Each custom provider is one of its own.
+/// accounts. Each custom provider is one of its own.
 /// The sections are `ModelSettingsSections`, which the start flow's Connect a Model page shows too.
 struct ModelSettingsView: View {
     /// Opened from Talk with Poki without a key: the OpenAI key's form at once, or its voice models
@@ -40,8 +40,8 @@ struct ModelSettingsView: View {
     }
 }
 
-/// The Models page's sections, for a List or a Form: In Use, the local recommendation, and the
-/// providers with Add Provider. One copy, on Settings' Models page and the start flow's page.
+/// The Models page's sections, for a List or a Form: In Use, and the providers with Add Provider.
+/// One copy, on Settings' Models page and the start flow's page.
 struct ModelSettingsSections: View {
     @State private var adding = false
     @State private var version = ModelKeys.saved
@@ -63,13 +63,7 @@ struct ModelSettingsSections: View {
             .settingsFooter()
         }
 
-        if LocalModels.recommends {
-            Section { LocalRecommendation() }
-        }
-
         Section {
-            NavigationLink { LocalProviderDetail() } label: { LocalProviderRow() }
-                .accessibilityIdentifier("models.provider.local")
             ForEach(ModelProvider.allCases.filter { $0 != .custom && ModelAccounts.isSetUp($0) }) { provider in
                 let usage = ProviderUseValue.summary(.account(provider))
                 NavigationLink { AccountDetail(provider: provider) } label: {
@@ -451,7 +445,7 @@ struct AddAccount: View {
                     }
                 } footer: {
                     Group {
-                        Text("Chat works with every provider. Decisions work with the built-in providers and OpenCode Go. Voice works with ChatGPT, OpenAI, Gemini, a custom endpoint with the Realtime API, or OpenCode Go (hold to dictate; the reply is read aloud). Add as many custom endpoints as you like. Local is always there.")
+                        Text("Chat works with every provider. Decisions work with the built-in providers and OpenCode Go. Voice works with ChatGPT, OpenAI, Gemini, a custom endpoint with the Realtime API, or OpenCode Go (hold to dictate; the reply is read aloud). Add as many custom endpoints as you like.")
                     }
                     .settingsFooter()
                 }
@@ -720,5 +714,30 @@ struct CustomModelPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
+    }
+}
+
+/// What a provider's rows say about a use: the model it runs on now when this provider has it, else
+/// how many models are ticked.
+enum ProviderUseValue {
+    @MainActor static func text(_ use: ModelUse, for provider: ProviderRef) -> String {
+        let pick = ModelPicks.current(use)
+        if let item = ModelPicks.groups(use).first(where: { $0.id == provider.id })?.items.first(where: { $0.pick == pick }) {
+            return item.name
+        }
+        let count = ModelPicks.groups(use).first { $0.id == provider.id }?.items.count ?? 0
+        return count == 0 ? AppLocalization.text("Off") : AppLocalization.text(LocalizedStringResource("\(count) Models"))
+    }
+
+    /// "Chat, Decisions", "Not in use": the uses a provider runs now.
+    @MainActor static func summary(_ provider: ProviderRef) -> String {
+        let uses = ModelUse.allCases.filter { use in
+            if use == .voice, provider == .account(.chatgpt) {
+                return ModelAccounts.chatGPTVoiceStatus() == .active
+            }
+            let pick = ModelPicks.current(use)
+            return ModelPicks.groups(use).first { $0.id == provider.id }?.items.contains { $0.pick == pick } ?? false
+        }
+        return uses.isEmpty ? AppLocalization.text(LocalizedStringResource("Not in use")) : uses.map(\.name).joined(separator: ", ")
     }
 }

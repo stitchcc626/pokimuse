@@ -14,6 +14,20 @@ enum VoiceRoutePreference: String, Equatable, Sendable {
     case off
 }
 
+/// The single phone-voice mode gate. Muse Sandbox never runs phone controls, so Standard Talk,
+/// Fast Voice, their phone-tool closures and their direct app launches all ask this first.
+/// The preference (not the current Auto route) decides: fixed Muse Sandbox is blocked, while
+/// Auto keeps its automatic Poki choice for voice even when Muse was its initial active mode.
+enum PhoneVoiceModeGate {
+    static func blocks(_ mode: PokiMode) -> Bool { mode == .muse }
+
+    static let blockedNotice = ModeCopy.text(
+        en: "Phone voice is off in Muse Sandbox. Switch to Poki Automation or Auto to talk and control the phone, or use the chat for sandbox work.",
+        zhHans: "Muse 沙箱中已关闭手机语音。请切换到 Poki 自动化或自动模式后再用语音控制手机，或在聊天中使用沙箱。",
+        zhHant: "Muse 沙箱中已關閉手機語音。請切換到 Poki 自動化或自動模式後再用語音控制手機，或在聊天中使用沙箱。"
+    )
+}
+
 /// An account live voice can run on: an OpenAI API key, a Gemini API key, or a custom provider whose
 /// service has the Realtime API (at its first address).
 enum VoiceAccount: Hashable, Sendable {
@@ -91,6 +105,9 @@ enum VoiceDirect {
     static var account: VoiceAccount? { account(in: .live) }
 
     static func account(in storage: PokiStorage = .live) -> VoiceAccount? {
+        // Live voice explicitly off (including when an OpenCode Go model holds the Voice pick):
+        // no live account runs, so Voice falls back to dictation and a spoken reply.
+        guard routePreference(in: storage) != .off else { return nil }
         if let custom = CustomProviders.all(in: storage).first(where: { $0.liveVoice && $0.primary != nil }) { return .custom(custom.id) }
         if isGeminiEnabled(in: storage), ModelKeys.hasKey(.gemini, storage: storage) { return .gemini }
         return isEnabled(in: storage) && ModelKeys.hasKey(.openai, storage: storage) ? .openai : nil
@@ -164,7 +181,10 @@ enum VoiceDirect {
             }
         }
         if on {
-            if explicit || account == .gemini || ModelKeys.selectedProvider(in: storage) == .chatgpt {
+            // A live voice account is on: an old Go Voice pick must not come back later.
+            ModelUseGoStore.clear(.voice, in: storage)
+            if explicit || account == .gemini || ModelKeys.selectedProvider(in: storage) == .chatgpt
+                || routePreference(in: storage) == .off {
                 storage.defaults.set(VoiceRoutePreference.direct.rawValue, forKey: routePreferenceKey)
             }
         } else if routePreference(in: storage) == .direct, Self.account(in: storage) == nil {
@@ -173,10 +193,31 @@ enum VoiceDirect {
         ModelKeys.saved += 1
     }
 
-    /// Dictation into the chat works with any model the chat can use.
+    /// Turns every live voice account off and sets the route preference off, so no live account or
+    /// ChatGPT subscription can preempt an OpenCode Go Voice pick (or an explicit Voice Off).
+    static func disableAllLive(in storage: PokiStorage = .live) {
+        var providers = CustomProviders.all(in: storage)
+        var changed = false
+        for index in providers.indices where providers[index].liveVoice {
+            providers[index].liveVoice = false
+            changed = true
+        }
+        if changed { CustomProviders.setAll(providers, in: storage) }
+        storage.defaults.set(false, forKey: "voice.openai.enabled")
+        storage.defaults.set(false, forKey: "voice.gemini.enabled")
+        storage.defaults.set(VoiceRoutePreference.off.rawValue, forKey: routePreferenceKey)
+        ModelKeys.saved += 1
+    }
+
+    /// Dictation into the chat works with any model the chat can use, or with the OpenCode Go model
+    /// picked for Voice (the dictation turn is answered by that Go model, then read aloud).
     static var canDictate: Bool { canDictate(in: .live) }
 
-    static func canDictate(in storage: PokiStorage = .live) -> Bool { ModelKeys.hasUsableKey(in: storage) }
+    static func canDictate(in storage: PokiStorage = .live) -> Bool {
+        if ModelKeys.hasUsableKey(in: storage) { return true }
+        guard let go = ModelUseGoStore.pick(.voice, in: storage) else { return false }
+        return CustomProviders.key(go.provider, storage: storage) != nil
+    }
 
     static var realtimeInstructions: String {
         VoiceBehaviorSpec.shared.build(role: .realtime, language: AppLocalization.language, tools: localTools, host: .phone).text

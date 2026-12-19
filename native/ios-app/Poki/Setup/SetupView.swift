@@ -540,7 +540,6 @@ struct BackgroundPage: View {
 /// wrong, and a tap opens its fix. It is on the Chats page (the steps still open) and in the Poki tab.
 struct SetupChecklist: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.pokiDetailsOpen) private var detailsOpen
 
     var body: some View {
         List {
@@ -554,7 +553,6 @@ struct SetupChecklist: View {
                 }
                 .settingsFooter()
             }
-            SigningSection()
             Section {
                 SetupGuideMe()
             } footer: {
@@ -567,7 +565,6 @@ struct SetupChecklist: View {
         .listStyle(.insetGrouped)
         .navigationTitle(AppLocalization.text("Setup"))
         .onAppear { model.loopback.resume() }
-        .background(EmptyView().sheet(isPresented: Binding(get: { model.signer.needsCodeSheet && !detailsOpen }, set: { model.signer.needsCodeSheet = $0 })) { VerificationCodeSheet() })
     }
 }
 

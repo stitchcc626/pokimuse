@@ -53,29 +53,40 @@ struct HomeModePicker: View {
 
     @ViewBuilder private var caption: some View {
         if modes.preference == .auto {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if modes.isDeciding { ProgressView().controlSize(.mini) }
-                Text(verbatim: modes.autoStatusText)
-                    .font(.allo(.caption))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !modes.isDeciding {
-                    Button { modes.rerunAutoDecision() } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 11, weight: .semibold))
-                            .padding(6)
-                            .contentShape(.rect)
+            VStack(spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if modes.isDeciding { ProgressView().controlSize(.mini) }
+                    Text(verbatim: modes.autoStatusText)
+                        .font(.allo(.caption))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !modes.isDeciding {
+                        Button { modes.rerunAutoDecision() } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11, weight: .semibold))
+                                .padding(6)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Tint.blueText)
+                        .accessibilityLabel(Text(verbatim: ModeCopy.text(en: "Decide again", zhHans: "重新决策", zhHant: "重新決策")))
+                        .accessibilityIdentifier("modes.auto.retry")
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Tint.blueText)
-                    .accessibilityLabel(Text(verbatim: ModeCopy.text(en: "Decide again", zhHans: "重新决策", zhHant: "重新決策")))
-                    .accessibilityIdentifier("modes.auto.retry")
                 }
+                .frame(maxWidth: 330)
+                .accessibilityIdentifier("modes.auto.status")
+                Text(verbatim: ModeCopy.text(
+                    en: "Auto routes every message: @沙箱执行 forces Muse Sandbox, @poki执行 forces Poki Automation.",
+                    zhHans: "自动模式逐条消息路由：@沙箱执行 强制 Muse 沙箱，@poki执行 强制 Poki 自动化。",
+                    zhHant: "自動模式逐條訊息路由：@沙箱执行 強制 Muse 沙箱，@poki执行 強制 Poki 自動化。"))
+                    .font(.allo(.caption2))
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 330)
             }
-            .frame(maxWidth: 330)
-            .accessibilityIdentifier("modes.auto.status")
         } else {
             VStack(spacing: 8) {
                 Text(verbatim: modes.preference.detail)

@@ -83,6 +83,53 @@ final class MuseSandboxToolsTests: XCTestCase {
         XCTAssertTrue(on.contains(MuseSandboxTools.instructions))
     }
 
+    func testMuseOnlyToolSpecsDeclareOnlyTheFourSandboxTools() {
+        let names = Harness.toolSpecs(inSplitView: false,
+                                     includeScreenHistory: false,
+                                     includeMemoryAttribution: true,
+                                     includeAskUser: true,
+                                     resultCardMode: .all,
+                                     museOnly: true).map(\.name)
+        XCTAssertEqual(Set(names), Self.museNames, "Muse mode declares only its four sandbox tools")
+        XCTAssertEqual(names.count, MuseSandboxTools.specs.count)
+        for name in ["do", "look", "open_app", "finish_task", "report_plan", "status", "find_app",
+                     "screenshot", "hide_live_activity", "ask_user", "web_open", "personal_context",
+                     "shell", "skills", "tasks", "memory"] {
+            XCTAssertFalse(names.contains(name), "Muse tool catalog must not include \(name)")
+        }
+        let splitNames = Harness.toolSpecs(inSplitView: true, includeScreenHistory: false, museOnly: true).map(\.name)
+        XCTAssertEqual(Set(splitNames), Self.museNames, "museOnly stays sandbox-only even when split-view flags are passed")
+    }
+
+    func testPokiToolSpecsDeclareNoSandboxTools() {
+        let poki = Harness.toolSpecs(inSplitView: false, includeScreenHistory: false).map(\.name)
+        XCTAssertTrue(Set(poki).isDisjoint(with: Self.museNames), "Default chat catalog is Poki and never declares sandbox tools")
+        let explicitPoki = Harness.toolSpecs(inSplitView: false,
+                                             includeScreenHistory: false,
+                                             includeMuseSandbox: false,
+                                             museOnly: false).map(\.name)
+        XCTAssertTrue(Set(explicitPoki).isDisjoint(with: Self.museNames), "Poki never appends sandbox tools")
+        XCTAssertTrue(poki.contains("do") && poki.contains("look"), "Poki keeps its phone tools")
+    }
+
+    func testMuseTaskInstructionsAreSandboxOnly() {
+        let result = Harness.taskInstructions(for: "打开微信", museSandbox: true)
+        let text = result.text
+        XCTAssertTrue(result.notes.isEmpty, "Muse instructions attach no Poki memory notes")
+        XCTAssertTrue(text.contains(MuseSandboxTools.instructions), "Muse instructions include the sandbox tool instructions")
+        XCTAssertTrue(text.contains("/var/poki/workspace"))
+        XCTAssertTrue(text.contains("Muse 沙箱"), "Muse identity is present")
+        XCTAssertTrue(text.contains("只处理沙箱内任务"))
+        for phone in ["do {", "find_app", "finish_task", "report_plan", "open_app",
+                      "web_open", "screen_history", "hide_live_activity", "Use these iPhone bundle ids",
+                      "bundle id", "look"] {
+            XCTAssertFalse(text.contains(phone), "Muse instructions must not describe Poki phone tool: \(phone)")
+        }
+        let poki = Harness.taskInstructions(for: "打开微信", museSandbox: false).text
+        XCTAssertTrue(poki.contains("find_app"), "Poki instructions still carry the phone tool guidance")
+        XCTAssertFalse(poki.contains("你是 Muse 沙箱"))
+    }
+
     // MARK: - Validation (fails before any guest process starts)
 
     func testInvalidArgumentsReturnErrorsWithoutStartingSandbox() async {

@@ -7,11 +7,10 @@ import MLXLMCommon
 import Tokenizers
 #endif
 
-/// The model the owner downloads to this iPhone (the owner, 2026-11-15 and 2026-11-18). It can be the
-/// decision model of skills and paths, and it writes Screen History's notes on an iPhone without
-/// Apple Intelligence. It can be downloaded whether or not the iPhone has Apple Intelligence. The
-/// weights come from Hugging Face at one pinned revision, are kept in the app's own folder, and run
-/// on the phone with MLX. Nothing it is given leaves the phone.
+/// The model downloaded to this iPhone for Screen History's notes where Apple Intelligence is not
+/// available. It is no longer a model-provider or Decisions choice. The weights come from Hugging
+/// Face at one pinned revision, are kept in the app's own folder, and run on the phone with MLX.
+/// Nothing it is given leaves the phone.
 @MainActor
 @Observable
 final class BacktapeModel {

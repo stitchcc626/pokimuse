@@ -449,6 +449,52 @@ final class AppModel {
         setup.loopback == .builtIn && (!isLocalVPNAvailable || (loopback.isWorking && !tunnel.connected && !tunnel.busy))
     }
 
+    /// Phone voice runs the same mode gate for Standard Talk, Fast Voice and their phone tools:
+    /// Muse Sandbox refuses before any PokiCore action is asked for.
+    @MainActor
+    static func runVoicePhoneTool(_ name: String, _ arguments: String, _ cancellation: PhoneOperationCancellation?,
+                                  core: LiveCore, modePreference: PokiMode) async -> VoicePhoneResult {
+        if PhoneVoiceModeGate.blocks(modePreference) {
+            return VoicePhoneResult(text: PhoneVoiceModeGate.blockedNotice, failed: true, screen: nil)
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if TalkRehearsal.asked { return VoicePhoneResult(await TalkRehearsal.step(name: name, arguments: arguments)) }
+        #endif
+        return await PhoneOperationCancellation.$current.withValue(cancellation) {
+            let tool = { (name: String, arguments: String) async -> VoicePhoneResult in
+                VoicePhoneResult(await core.tool(name, arguments: arguments))
+            }
+            guard name == "open_app" else { return await tool(name, arguments) }
+            return await VoiceApps.openResult(arguments, tool: tool, openLink: { url in
+                guard cancellation?.isCancelled != true, UIApplication.shared.applicationState == .active else { return false }
+                return await UIApplication.shared.open(url)
+            })
+        }
+    }
+
+    @MainActor
+    static func runFastVoicePhoneTool(_ name: String, _ arguments: String, _ cancellation: PhoneOperationCancellation?,
+                                      core: LiveCore, modePreference: PokiMode) async -> VoicePhoneResult {
+        if PhoneVoiceModeGate.blocks(modePreference) {
+            return VoicePhoneResult(text: PhoneVoiceModeGate.blockedNotice, failed: true, screen: nil)
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if TalkRehearsal.asked { return VoicePhoneResult(fastVoice: await TalkRehearsal.step(name: name, arguments: arguments)) }
+        #endif
+        return await PhoneOperationCancellation.$current.withValue(cancellation) {
+            VoicePhoneResult(fastVoice: await core.fastVoiceTool(name, arguments: arguments))
+        }
+    }
+
+    /// The live phone-tool closures as the app runs them, reachable from tests.
+    func phoneVoiceTool(_ name: String, _ arguments: String, cancellation: PhoneOperationCancellation? = nil) async -> VoicePhoneResult {
+        await Self.runVoicePhoneTool(name, arguments, cancellation, core: core, modePreference: modes.preference)
+    }
+
+    func fastPhoneVoiceTool(_ name: String, _ arguments: String, cancellation: PhoneOperationCancellation? = nil) async -> VoicePhoneResult {
+        await Self.runFastVoicePhoneTool(name, arguments, cancellation, core: core, modePreference: modes.preference)
+    }
+
     init(launcher: RunnerLauncher = RustLauncher(), pairer: DevicePairing = RustPairing(),
          automation: InProcessAutomation = PKInProcess.shared(), transport: HTTPTransport? = nil,
          systemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
@@ -457,7 +503,8 @@ final class AppModel {
          loopback monitor: LoopbackMonitor? = nil, prepareDiskImageOnLaunch: Bool = true) {
         let resolvedStorage = storage ?? .live
         self.storage = resolvedStorage
-        self.modes = ModeController(defaults: resolvedStorage.defaults)
+        let modes = ModeController(defaults: resolvedStorage.defaults)
+        self.modes = modes
         self.loopback = monitor ?? LoopbackMonitor()
         self.setup = SetupState.load(storage: resolvedStorage)
         self.identity = RelayIdentity(storage: resolvedStorage, deferLoad: storage == nil)
@@ -495,29 +542,15 @@ final class AppModel {
         // instances must inject an explicit SubscriptionVoice bridge instead of falling back to `.shared`.
         let subscriptionBridge: (any SubscriptionVoice)? = codex ?? (storage == nil ? CodexVoice.shared : nil)
         let runVoicePhoneTool: @MainActor (String, String, PhoneOperationCancellation?) async -> VoicePhoneResult = { name, arguments, cancellation in
-            #if DEBUG && targetEnvironment(simulator)
-            if TalkRehearsal.asked { return VoicePhoneResult(await TalkRehearsal.step(name: name, arguments: arguments)) }
-            #endif
-            return await PhoneOperationCancellation.$current.withValue(cancellation) {
-                let tool = { (name: String, arguments: String) async -> VoicePhoneResult in
-                    VoicePhoneResult(await core.tool(name, arguments: arguments))
-                }
-                guard name == "open_app" else { return await tool(name, arguments) }
-                return await VoiceApps.openResult(arguments, tool: tool, openLink: { url in
-                    guard cancellation?.isCancelled != true, UIApplication.shared.applicationState == .active else { return false }
-                    return await UIApplication.shared.open(url)
-                })
-            }
+            await AppModel.runVoicePhoneTool(name, arguments, cancellation, core: core, modePreference: modes.preference)
         }
         let runFastVoicePhoneTool: @MainActor (String, String, PhoneOperationCancellation?) async -> VoicePhoneResult = { name, arguments, cancellation in
-            #if DEBUG && targetEnvironment(simulator)
-            if TalkRehearsal.asked { return VoicePhoneResult(fastVoice: await TalkRehearsal.step(name: name, arguments: arguments)) }
-            #endif
-            return await PhoneOperationCancellation.$current.withValue(cancellation) {
-                VoicePhoneResult(fastVoice: await core.fastVoiceTool(name, arguments: arguments))
-            }
+            await AppModel.runFastVoicePhoneTool(name, arguments, cancellation, core: core, modePreference: modes.preference)
         }
-        voice = VoiceModel(clearTap: { text, bundle, name in await core.clearTap(on: text, inApp: bundle, named: name, waiting: VoiceModel.approvalWait) },
+        voice = VoiceModel(clearTap: { text, bundle, name in
+            if PhoneVoiceModeGate.blocks(modes.preference) { return .refused(PhoneVoiceModeGate.blockedNotice) }
+                               return await core.clearTap(on: text, inApp: bundle, named: name, waiting: VoiceModel.approvalWait)
+                           },
                            phoneTool: { name, arguments, cancellation in
                                let result = await runVoicePhoneTool(name, arguments, cancellation)
                                return (result.text, result.failed, result.screen)
@@ -526,6 +559,7 @@ final class AppModel {
                            fastVoicePhoneToolResult: runFastVoicePhoneTool,
                            holdMicrophone: { [background] on in on ? background.pauseAudio() : background.resumeAudio() },
                            codex: subscriptionBridge,
+                           phoneActionsAllowed: { !PhoneVoiceModeGate.blocks(modes.preference) },
                            storage: resolvedStorage)
         self.launcher = launcher
         self.pairer = pairer

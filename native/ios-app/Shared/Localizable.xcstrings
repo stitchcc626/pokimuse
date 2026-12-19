@@ -195,22 +195,6 @@
         }
       }
     },
-    "%@ (Free, 7-day signing)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@（免费，7 天安装签名）"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@（免費，7 天安裝簽名）"
-          }
-        }
-      }
-    },
     "%@ / %@": {
       "localizations": {
         "zh-Hans": {
@@ -1669,22 +1653,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld %lld 或更高版本。"
-          }
-        }
-      }
-    },
-    "%lld (Free, 7-day signing)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld（免费，7 天安装签名）"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld（免費，7 天安裝簽名）"
           }
         }
       }
@@ -7393,23 +7361,6 @@
         }
       }
     },
-    "Apple Intelligence is still getting ready on this iPhone. Until then, a downloaded model can make decisions and write Senses’ notes on the phone.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 iPhone 上的 Apple 智能仍在准备中。在此之前，下载的模型可以在手机上做决定并撰写感知的记录。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "這部 iPhone 上的 Apple Intelligence 仍在準備中。在此之前，下載的模型可以在手機上做決定並撰寫感知的紀錄。"
-          }
-        }
-      }
-    },
     "Apple Intelligence is turned off on this iPhone. Turn it on in Settings, or download a model to make decisions and write Senses’ notes on the phone.": {
       "extractionState": "manual",
       "localizations": {
@@ -10396,61 +10347,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "聊天和語音"
-          }
-        }
-      }
-    },
-    "Chat works with every provider. Decisions work with the built-in providers and OpenCode Go. Voice works with ChatGPT, OpenAI, Gemini, a custom endpoint with the Realtime API, or OpenCode Go (hold to dictate; the reply is read aloud). Add as many custom endpoints as you like. Local is always there.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "聊天支持所有提供商。决策支持内置提供商和 OpenCode Go。语音支持 ChatGPT、OpenAI、Gemini、提供 Realtime API 的自定义端点，或 OpenCode Go（按住听写，回复会朗读）。可添加任意多个自定义端点。本地模型始终可用。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "聊天支持所有提供商。決策支持內置提供商和 OpenCode Go。語音支持 ChatGPT、OpenAI、Gemini、提供 Realtime API 的自定義端點，或 OpenCode Go（按住聽寫，回覆會朗讀）。可添加任意多個自定義端點。本地模型始終可用。"
-          }
-        }
-      }
-    },
-    "Chat works with every provider. Decisions work with the built-in providers. Voice needs ChatGPT, an OpenAI API key or a custom endpoint with the Realtime API. Add as many custom endpoints as you like. Local is always there.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每个提供商都可用于聊天。内置提供商可用于决定。语音需要 ChatGPT、OpenAI API 密钥，或支持 Realtime API 的自定端点。自定端点可以添加任意多个。本地始终都在。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每個供應商都可用於聊天。內建供應商可用於決定。語音需要 ChatGPT、OpenAI API 金鑰，或支援 Realtime API 的自訂端點。自訂端點可以新增任意多個。本機始終都在。"
-          }
-        }
-      }
-    },
-    "Chat works with every provider. Decisions work with the built-in providers. Voice works with ChatGPT, OpenAI, Gemini, or a custom endpoint with the Realtime API. Add as many custom endpoints as you like. Local is always there.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chat works with every provider. Decisions work with the built-in providers. Voice works with ChatGPT, OpenAI, Gemini, or a custom endpoint with the Realtime API. Add as many custom endpoints as you like. Local is always there."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "对话适用于所有服务商；快速判断适用于内置服务商；语音适用于 ChatGPT、OpenAI、Gemini 或支持 Realtime API 的自定义服务。自定义服务不限数量，本地模型始终可用。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "對話適用於所有服務商；快速判斷適用於內建服務商；語音適用於 ChatGPT、OpenAI、Gemini 或支援 Realtime API 的自訂服務。自訂服務不限數量，本機模型始終可用。"
           }
         }
       }
@@ -18729,70 +18625,6 @@
         }
       }
     },
-    "Go to Settings > Signing & Installation to install it when Poki isn’t running a task.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当 Poki 未在执行任务时，前往“设置”>“签名与安装”进行安装。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "當 Poki 未在執行任務時，前往“設置”>“簽名與安裝”進行安裝。"
-          }
-        }
-      }
-    },
-    "Go to Settings > Signing & Installation to renew Poki before %@.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请在 %@ 前前往“设置”>“签名与安装”续签 Poki。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請在 %@ 前前往“設置”>“簽名與安裝”續簽 Poki。"
-          }
-        }
-      }
-    },
-    "Go to Settings > Signing & Updates to install it when Poki isn’t running a task.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请在 Poki 未运行任务时，前往“设置”>“安装签名与更新”进行安装。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請在 Poki 未執行任務時，前往「設定」>「安裝簽名與更新」進行安裝。"
-          }
-        }
-      }
-    },
-    "Go to Settings > Signing & Updates to renew Poki before %@.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请在 %@ 前前往“设置”>“安装签名与更新”为 Poki 续期。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請在 %@ 前前往「設定」>「安裝簽名與更新」為 Poki 續期。"
-          }
-        }
-      }
-    },
     "Go to Settings › Other and turn on Include route 10.7.0.1/32 (update Shadowrocket if missing).": {
       "extractionState": "manual",
       "localizations": {
@@ -23623,22 +23455,6 @@
         }
       }
     },
-    "Local Models": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地模型"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本機模型"
-          }
-        }
-      }
-    },
     "Local Network": {
       "localizations": {
         "en": {
@@ -23733,22 +23549,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "本機自動化可用"
-          }
-        }
-      }
-    },
-    "Local models can be used for decisions and for Senses, which reads the screen and checks privacy on this iPhone.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地模型可用于决定和感知。感知在这台 iPhone 上读取屏幕并检查隐私。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本機模型可用於決定和感知。感知在這部 iPhone 上讀取螢幕並檢查隱私。"
           }
         }
       }
@@ -29376,56 +29176,6 @@
         }
       }
     },
-    "Only one downloaded model is kept, and downloading this one removes the one before. Keep Poki open while it downloads.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只保留一个下载的模型，下载这个会移除之前的。下载时请保持 Poki 打开。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只保留一個下載的模型，下載這個會移除之前的。下載時請保持 Poki 開啟。"
-          }
-        }
-      }
-    },
-    "Only one downloaded model is kept, and downloading this one removes the one before. Screen History uses it for its notes where the iPhone has no Apple Intelligence.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只保留一个已下载的模型，下载此模型会移除之前的那个。在没有 Apple 智能的 iPhone 上，屏幕历史用它来撰写记录。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只保留一個已下載的模型，下載此模型會移除之前的那個。在沒有 Apple Intelligence 的 iPhone 上，螢幕歷史用它來撰寫記錄。"
-          }
-        }
-      }
-    },
-    "Only one downloaded model is kept. What a local model is asked never leaves the phone.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只保留一个下载的模型。向本地模型提出的内容不会离开手机。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只保留一個下載的模型。向本機模型提出的內容不會離開手機。"
-          }
-        }
-      }
-    },
     "Only photos and PDFs can be added.": {
       "localizations": {
         "zh-Hans": {
@@ -33578,38 +33328,6 @@
         }
       }
     },
-    "Poki automatically prepares a renewal %lld days before signing expires, or prepares an update when one is available. Nothing is installed until you tap Install.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 会在安装签名到期前 %lld 天自动准备续期，或在有可用更新时提前准备。轻点“安装”后才会开始安装。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 會在安裝簽名到期前 %lld 天自動準備續期，或在有可用更新時提前準備。點一下「安裝」後才會開始安裝。"
-          }
-        }
-      }
-    },
-    "Poki automatically prepares a renewal %lld days before signing expires. Nothing is installed until you tap Install.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 会在签名到期前 %lld 天自动准备续签。在你轻点“安装”前不会安装任何内容。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 會在簽名到期前 %lld 天自動準備續簽。在你輕點“安裝”前不會安裝任何內容。"
-          }
-        }
-      }
-    },
     "Poki can hide its Live Activity for a screenshot or recording. It returns after the task ends and you reopen Poki. Approvals and hand-offs still appear in notifications.": {
       "localizations": {
         "zh-Hans": {
@@ -36123,60 +35841,6 @@
         }
       }
     },
-    "Poki signs in again when its signing is due, and asks you for the password then.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安装签名到期时 Poki 会重新登录，届时会向你询问密码。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安裝簽名到期時 Poki 會重新登入，屆時會向你詢問密碼。"
-          }
-        }
-      }
-    },
-    "Poki signs itself with your Apple Account to renew and update without a Mac. Sign in again to keep that working.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki signs itself with your Apple Account to renew and update without a Mac. Sign in again to keep that working."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 使用你的 Apple 账户为自己生成安装签名，无需 Mac 即可续期和更新。请重新登录以继续使用。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 使用你的 Apple 帳號為自己產生安裝簽名，無需 Mac 即可續期和更新。請重新登入以繼續使用。"
-          }
-        }
-      }
-    },
-    "Poki signs itself with your Apple Account to renew without a Mac. Sign in again to keep that working.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 使用你的 Apple 账户自行签名，无需 Mac 即可续签。请重新登录以保持此功能可用。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 使用你的 Apple 賬戶自行簽名，無需 Mac 即可續簽。請重新登錄以保持此功能可用。"
-          }
-        }
-      }
-    },
     "Poki starts it again on the next agent request.": {
       "localizations": {
         "zh-Hans": {
@@ -36303,24 +35967,24 @@
         }
       }
     },
-    "Poki thinks with a model from your own account. Local models run on this iPhone and keep what they read on it.": {
+    "Poki thinks with a model from your own account.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Poki thinks with a model from your own account. Local models run on this iPhone and keep what they read on it."
+            "value": "Poki thinks with a model from your own account."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Poki 使用你自己账户中的模型思考。本地模型在此 iPhone 上运行，读取的内容不会离开手机。"
+            "value": "Poki 使用你自己账户中的模型思考。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Poki 使用你自己帳號中的模型思考。本機模型在此 iPhone 上執行，讀取的內容不會離開手機。"
+            "value": "Poki 使用你自己帳號中的模型思考。"
           }
         }
       }
@@ -36781,54 +36445,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Poki 自身的控制項目"
-          }
-        }
-      }
-    },
-    "Poki’s renewal is ready. Go to Settings > Signing & Installation and tap Install before %@.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 续签已就绪。请前往“设置”>“签名与安装”，在 %@ 前轻点“安装”。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 續簽已就緒。請前往“設置”>“簽名與安裝”，在 %@ 前輕點“安裝”。"
-          }
-        }
-      }
-    },
-    "Poki’s renewal is ready. Go to Settings > Signing & Updates and tap Install before %@.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 续期已就绪。请在 %@ 前前往“设置”>“安装签名与更新”并轻点“安装”。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 續期已就緒。請在 %@ 前前往「設定」>「安裝簽名與更新」並點一下「安裝」。"
-          }
-        }
-      }
-    },
-    "Poki’s signing ends soon": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 的安装签名快到期了"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 的安裝簽名快到期了"
           }
         }
       }
@@ -39670,28 +39286,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在執行…"
-          }
-        }
-      }
-    },
-    "SIGNING · OPTIONAL": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安装签名（可选）"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SIGNING (OPTIONAL)"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安裝簽名（可選）"
           }
         }
       }
@@ -43198,22 +42792,6 @@
         }
       }
     },
-    "Signed Until": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安装签名有效期至"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安裝簽名有效期至"
-          }
-        }
-      }
-    },
     "Signed in": {
       "localizations": {
         "zh-Hans": {
@@ -43243,38 +42821,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在簽名"
-          }
-        }
-      }
-    },
-    "Signing & Installation": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安装与签名"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安裝與簽名"
-          }
-        }
-      }
-    },
-    "Signing & Updates": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安装签名与更新"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安裝簽名與更新"
           }
         }
       }
@@ -50379,40 +49925,6 @@
         }
       }
     },
-    "This iPhone does not have the memory to run a downloaded model.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 iPhone 的内存不足以运行下载的模型。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "這部 iPhone 的記憶體不足以執行下載的模型。"
-          }
-        }
-      }
-    },
-    "This iPhone has no Apple Intelligence. A downloaded model can make decisions and write Senses’ notes instead.": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 iPhone 没有 Apple 智能。下载的模型可以代为做决定并撰写感知的记录。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "這部 iPhone 沒有 Apple Intelligence。下載的模型可以代為做決定並撰寫感知的紀錄。"
-          }
-        }
-      }
-    },
     "This iPhone has no Apple Intelligence. Download a model to make decisions and write Senses’ notes on the phone. It is used for decisions once it is downloaded.": {
       "extractionState": "manual",
       "localizations": {
@@ -56084,22 +55596,6 @@
         }
       }
     },
-    "You can use a free Apple Account. Signing lasts 7 days, and Poki automatically prepares a renewal before it expires. Your Apple Account and password are sent only to Apple.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用免费 Apple 账户即可。安装签名每次有效期为 7 天，Poki 会在到期前自动准备续期。你的 Apple 账户和密码只会发送给 Apple。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "使用免費 Apple 帳號即可。安裝簽名每次有效期限為 7 天，Poki 會在到期前自動準備續期。你的 Apple 帳號和密碼只會傳送給 Apple。"
-          }
-        }
-      }
-    },
     "You did not allow it": {
       "localizations": {
         "zh-Hans": {
@@ -58437,6 +57933,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "‹ 更多設定"
+          }
+        }
+      }
+    },
+    "Chat works with every provider. Decisions work with the built-in providers and OpenCode Go. Voice works with ChatGPT, OpenAI, Gemini, a custom endpoint with the Realtime API, or OpenCode Go (hold to dictate; the reply is read aloud). Add as many custom endpoints as you like.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聊天支持所有提供商。决策支持内置提供商和 OpenCode Go。语音支持 ChatGPT、OpenAI、Gemini、提供 Realtime API 的自定义端点，或 OpenCode Go（按住听写，回复会朗读）。可添加任意多个自定义端点。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聊天支持所有提供商。決策支持內置提供商和 OpenCode Go。語音支持 ChatGPT、OpenAI、Gemini、提供 Realtime API 的自定義端點，或 OpenCode Go（按住聽寫，回覆會朗讀）。可添加任意多個自定義端點。"
+          }
+        }
+      }
+    },
+    "Ticked models are offered under Senses on the Models page. Senses' online insights use the Go model picked there. On-device notes stay on this iPhone.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "勾选的模型会出现在模型页面的感知中。感知的在线洞察使用在那里选择的 Go 模型。设备上的笔记留在本机。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "勾選的模型會出現在模型頁面的感知中。感知的線上洞察使用在那裡選擇的 Go 模型。裝置上的筆記留在本機。"
           }
         }
       }

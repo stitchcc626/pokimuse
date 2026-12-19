@@ -105,11 +105,11 @@ final class SettingsRowLayoutTests: XCTestCase {
         AppLocalization.shared.preference = "en"
         let locale = AppLocalization.locale
 
-        let signingRow = UIHostingController(
-            rootView: SettingsRow(title: "Signing & Updates", symbol: "signature", value: "Sign In Again", warns: true)
+        let warningRow = UIHostingController(
+            rootView: SettingsRow(title: "Notifications", symbol: "bell.badge", value: "Sign In Again", warns: true)
                 .environment(\.locale, locale)
         )
-        XCTAssertLessThan(signingRow.sizeThatFits(in: CGSize(width: 321, height: 2_000)).height, 60)
+        XCTAssertLessThan(warningRow.sizeThatFits(in: CGSize(width: 321, height: 2_000)).height, 60)
 
         let baselineAllowWindow = try host.show(
             SettingsRow(title: "Notifications", symbol: "bell.badge", value: "Allow", valueIsAction: true)
@@ -277,7 +277,7 @@ final class SettingsRowLayoutTests: XCTestCase {
         )
 
         let shortWarningWindow = try host.show(
-            SettingsRow(title: "Signing & Updates", symbol: "signature", value: "On", warns: true)
+            SettingsRow(title: "Notifications", symbol: "bell.badge", value: "On", warns: true)
                 .frame(width: rowWidth)
                 .environment(\.locale, locale)
                 .environment(\.dynamicTypeSize, .accessibility5)
@@ -286,7 +286,7 @@ final class SettingsRowLayoutTests: XCTestCase {
         let singleLineWarningFrame = try XCTUnwrap(TestAccessibility.frame(label: "On", in: shortWarningWindow))
 
         let warningWindow = try host.show(
-            SettingsRow(title: "Signing & Updates", symbol: "signature", value: "Sign In Again", warns: true)
+            SettingsRow(title: "Notifications", symbol: "bell.badge", value: "Sign In Again", warns: true)
                 .frame(width: rowWidth)
                 .environment(\.locale, locale)
                 .environment(\.dynamicTypeSize, .accessibility5)

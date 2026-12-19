@@ -5,8 +5,8 @@ import SwiftUI
 
 // What each model is used for, in one place (the owner, 2026-11-20): the Models page has one picker
 // per use (Chat, Voice, Decisions, Senses), each in sections by provider, and every provider has a
-// tick list per use of the models those pickers offer. Local models can only decide and write
-// Senses' notes; Senses only ever runs on a local model.
+// tick list per use of the models those pickers offer. Providers are the owner's online accounts
+// and custom endpoints (OpenCode Go among them); the Local provider is no longer offered.
 
 /// What a model can be used for.
 enum ModelUse: String, CaseIterable, Identifiable, Hashable {
@@ -40,24 +40,17 @@ enum ModelUse: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    /// Local models decide and write Senses' notes.
-    var local: Bool { self == .decision || self == .senses }
-    /// Senses runs on the phone by default; its online insights use the Chat model, which can be an
-    /// OpenCode Go model the owner picks under Senses (see SensesModel).
-    var accounts: Bool { true }
 }
 
-/// A provider as the Models page lists it: one of the hosted types, one custom provider, or Local.
+/// A provider as the Models page lists it: one of the hosted types or one custom provider.
 enum ProviderRef: Hashable, Identifiable {
     case account(ModelProvider)
     case custom(UUID)
-    case local
 
     var id: String {
         switch self {
         case .account(let provider): provider.rawValue
         case .custom(let id): "custom." + id.uuidString
-        case .local: "local"
         }
     }
 
@@ -65,14 +58,12 @@ enum ProviderRef: Hashable, Identifiable {
         switch self {
         case .account(let provider): provider.name
         case .custom(let id): CustomProviders.provider(id)?.displayName ?? ModelProvider.custom.name
-        case .local: AppLocalization.text(LocalizedStringResource("Local"))
         }
     }
 
     /// The uses this provider can serve.
     var uses: [ModelUse] {
         switch self {
-        case .local: return [.decision, .senses]
         case .custom(let id):
             // OpenCode Go serves all four uses: Chat, Voice (dictation with spoken replies), Decisions
             // and Senses. Other custom endpoints still chat and, with the Realtime API, speak live.
@@ -92,13 +83,11 @@ enum ProviderRef: Hashable, Identifiable {
         }
     }
 
-    /// Every provider on the page: Local first, always there, then the hosted ones set up, then each
-    /// custom provider.
+    /// Every provider on the page: the hosted ones set up, then each custom provider.
     static var all: [ProviderRef] { all(storage: .live) }
 
     static func all(storage: PokiStorage) -> [ProviderRef] {
-        [.local]
-            + ModelProvider.allCases.filter { $0 != .custom && ModelAccounts.isSetUp($0, storage: storage) }.map(ProviderRef.account)
+        ModelProvider.allCases.filter { $0 != .custom && ModelAccounts.isSetUp($0, storage: storage) }.map(ProviderRef.account)
             + CustomProviders.all(in: storage).map { .custom($0.id) }
     }
 }
@@ -160,7 +149,8 @@ enum AppleIntelligence: Equatable {
 }
 
 enum LocalModels {
-    /// The local models on the phone now.
+    /// The local models on the phone now, kept for Screen History's on-device notes. They are not a
+    /// model-provider choice any more.
     @MainActor static var onPhone: [LocalModel] {
         var out: [LocalModel] = []
         if LocalModel.apple.onPhone { out.append(.apple) }
@@ -168,74 +158,25 @@ enum LocalModels {
         return out
     }
 
-    private static func offeredKey(_ use: ModelUse) -> String { "local.offered.\(use.rawValue)" }
-
-    /// The local models a use's picker offers: all of them until the owner unticks one.
-    static func offered(_ use: ModelUse) -> Set<String>? {
-        UserDefaults.standard.stringArray(forKey: offeredKey(use)).map(Set.init)
-    }
-
-    @MainActor static func isOffered(_ model: LocalModel, for use: ModelUse) -> Bool {
-        offered(use)?.contains(model.id) ?? true
-    }
-
-    @MainActor static func setOffered(_ model: LocalModel, _ on: Bool, for use: ModelUse) {
-        var ids = offered(use) ?? Set(onPhone.map(\.id))
-        if on { ids.insert(model.id) } else { ids.remove(model.id) }
-        UserDefaults.standard.set(Array(ids), forKey: offeredKey(use))
-        // A use's model is always one its picker offers.
-        if !on, ModelPicks.current(use) == .local(model) { ModelPicks.pick(.off, for: use) }
-        ModelKeys.saved += 1
-    }
-
-    @MainActor static func available(for use: ModelUse) -> [LocalModel] {
-        onPhone.filter { isOffered($0, for: use) }
-    }
-
-    /// The model offered first where the iPhone has no Apple Intelligence: the smaller one.
-    @MainActor static var recommended: BacktapeModel.Choice { BacktapeModel.choices[0] }
-
-    private static let useWhenReadyKey = "local.useWhenReady"
-
-    /// Downloads the recommended model, to decide and write Senses' notes once it is on the phone.
-    @MainActor static func downloadRecommended() {
-        let model = BacktapeModel.shared
-        if model.choice != recommended {
-            if QuickFixes.choice == .downloaded { QuickFixes.choice = .none }
-            model.choice = recommended
-        }
-        UserDefaults.standard.set(true, forKey: useWhenReadyKey)
-        model.download()
-        if model.ready { downloadFinished() }
-    }
-
-    /// Called when a download finishes: a model downloaded from the recommendation takes over the
-    /// decisions where none was picked.
+    /// Called when a download finishes: Screen History's notes model is now ready.
     @MainActor static func downloadFinished() {
-        guard UserDefaults.standard.bool(forKey: useWhenReadyKey) else { return }
-        UserDefaults.standard.removeObject(forKey: useWhenReadyKey)
-        if QuickFixes.choice == .none { QuickFixes.choice = .downloaded }
         ModelKeys.saved += 1
-    }
-
-    /// The recommendation is shown: no Apple Intelligence, no downloaded model yet, and the iPhone can
-    /// run one.
-    @MainActor static var recommends: Bool {
-        AppleIntelligence.status != .available && BacktapeModel.supported && !BacktapeModel.shared.ready
     }
 }
 
-/// The local model that writes Senses' notes: the owner's pick, else Apple Intelligence, else the
-/// downloaded model. Nothing it is given leaves the phone.
+/// The local model that writes Screen History's notes: the owner's old pick, else Apple Intelligence,
+/// else the downloaded model. Nothing it is given leaves the phone. This is an internal History
+/// facility only; the Models page no longer offers local models as a provider or picker choice.
 enum SensesLocalModel {
     private static let key = "senses.model"
 
     @MainActor static var current: LocalModel? { current(in: .live) }
 
     @MainActor static func current(in storage: PokiStorage) -> LocalModel? {
+        LocalProviderMigration.runIfNeeded(in: storage)
         let saved = storage.defaults.string(forKey: key)
         if saved == "off" { return nil }
-        let models = LocalModels.available(for: .senses)
+        let models = LocalModels.onPhone
         if let saved, let match = models.first(where: { $0.id == saved || (saved == "downloaded" && $0 != .apple) }) { return match }
         return models.first
     }
@@ -314,7 +255,6 @@ enum ModelUseGoStore {
 /// One choice in a use's picker.
 enum ModelPick: Hashable {
     case off
-    case local(LocalModel)
     case account(ModelProvider, String)
     case voice(VoiceAccount, String)
     case chatgptVoice
@@ -322,6 +262,33 @@ enum ModelPick: Hashable {
     /// Realtime endpoint) or Senses (online insights). It is stored under the use's own keys, never
     /// as the Chat model.
     case go(UUID, String)
+}
+
+/// One-time migration after the Local model provider was removed. A stored local Decisions pick
+/// (Apple Intelligence or a downloaded model) reads as Off, and the old local picker keys are
+/// cleared. Screen History keeps its own on-device notes model internally (SensesLocalModel).
+enum LocalProviderMigration {
+    private static let doneKey = "models.localProvider.removed"
+
+    @MainActor static func runIfNeeded(in storage: PokiStorage = .live) {
+        let defaults = storage.defaults
+        guard !defaults.bool(forKey: doneKey) else { return }
+        defaults.set(true, forKey: doneKey)
+        // QuickFixes reads a legacy local value as Off and writes the neutral value back.
+        _ = QuickFixes.choice(in: storage)
+        if let savedSenses = defaults.string(forKey: "senses.model"), savedSenses != "off" {
+            defaults.removeObject(forKey: "senses.model")
+        }
+        defaults.removeObject(forKey: "local.offered.senses")
+        defaults.removeObject(forKey: "local.offered.decision")
+        defaults.removeObject(forKey: "local.useWhenReady")
+        // An older build stored a Go Voice pick while leaving the route automatic, which let a
+        // ChatGPT chat sign-in override it. A Go pick now turns every live route off.
+        if VoiceDirect.routePreference(in: storage) == .automatic, ModelUseGoStore.pick(.voice, in: storage) != nil {
+            VoiceDirect.disableAllLive(in: storage)
+        }
+        ModelKeys.saved += 1
+    }
 }
 
 /// A provider's section in a picker.
@@ -347,15 +314,10 @@ enum ModelPicks {
 
     /// A use's sections, one per provider, each with the models ticked under it.
     @MainActor static func groups(_ use: ModelUse, storage: PokiStorage = .live) -> [ModelGroup] {
+        LocalProviderMigration.runIfNeeded(in: storage)
         var groups: [ModelGroup] = []
-        if use.local {
-            let items = LocalModels.available(for: use).map { ModelGroup.Item(name: $0.name, pick: .local($0)) }
-            if !items.isEmpty { groups.append(ModelGroup(id: "local", name: ProviderRef.local.name, items: items)) }
-        }
-        guard use.accounts else { return groups }
         for ref in ProviderRef.all(storage: storage) {
             switch ref {
-            case .local: continue
             case .account(let provider):
                 if use == .voice, provider == .chatgpt {
                     guard CodexAccount.hasStoredCredential(service: storage.codexService, home: storage.codexHome) else { continue }
@@ -433,8 +395,9 @@ enum ModelPicks {
     }
 
     /// What a use runs on now. Each use reads its own selection: Chat from ModelKeys, Voice and
-    /// Senses from their own Go keys (or the local model), Decisions from QuickFixes.
+    /// Senses from their own Go keys, Decisions from QuickFixes. A legacy local pick reads as Off.
     @MainActor static func current(_ use: ModelUse, storage: PokiStorage = .live) -> ModelPick {
+        LocalProviderMigration.runIfNeeded(in: storage)
         switch use {
         case .chat:
             return ModelKeys.hasUsableKey(in: storage) ? .account(ModelKeys.selectedProvider(in: storage), ModelKeys.selectedModel(in: storage)) : .off
@@ -452,8 +415,6 @@ enum ModelPicks {
         case .decision:
             switch QuickFixes.choice(in: storage) {
             case .none: return .off
-            case .apple: return .local(.apple)
-            case .downloaded: return .local(.downloaded(BacktapeModel.shared.choice.id))
             case .account:
                 guard let pick = QuickFixes.accountPick(in: storage), AccountDecisions.canDecide(pick.provider, storage: storage) else { return .off }
                 return .account(pick.provider, pick.model)
@@ -462,7 +423,7 @@ enum ModelPicks {
             if SensesModel.isUsingGoModel(in: storage), let go = ModelUseGoStore.pick(.senses, in: storage) {
                 return .go(go.provider, go.model)
             }
-            return SensesLocalModel.current(in: storage).map(ModelPick.local) ?? .off
+            return .off
         }
     }
 
@@ -476,33 +437,30 @@ enum ModelPicks {
         case (.voice, .voice(let account, let id)):
             ModelCatalog.setVoiceModelID(id, for: account, storage: storage)
             VoiceDirect.set(account, on: true, explicit: true, storage: storage)
+            ModelUseGoStore.clear(.voice, in: storage)
             return
         case (.voice, .chatgptVoice):
             VoiceDirect.setRoutePreference(.chatgpt, in: storage)
+            ModelUseGoStore.clear(.voice, in: storage)
             return
         case (.voice, .off):
-            if let account = VoiceDirect.account(in: storage) { VoiceDirect.set(account, on: false, storage: storage) }
-            VoiceDirect.setRoutePreference(.off, in: storage)
+            VoiceDirect.disableAllLive(in: storage)
+            ModelUseGoStore.clear(.voice, in: storage)
             return
         case (.voice, .go(let id, let model)):
             // OpenCode Go has no Realtime endpoint. Voice with a Go model is hold-to-dictate on this
             // iPhone (Apple's speech recognition), the Go model's text answer, and iOS speaking it.
-            // The pick is Voice's own: VoiceDirect routes off the live accounts, and Chat keeps its model.
+            // The pick is Voice's own: live voice is turned off, every live account is disabled, and
+            // Chat keeps its model.
             guard let custom = CustomProviders.provider(id, storage: storage), OpenCodeGo.isGo(custom),
                   OpenCodeGoModels.isChatModel(model, providerID: id, storage: storage) else { return }
-            if let active = VoiceDirect.account(in: storage) { VoiceDirect.set(active, on: false, storage: storage) }
-            VoiceDirect.setRoutePreference(.automatic, in: storage)
+            VoiceDirect.disableAllLive(in: storage)
             ModelUseGoStore.set(.voice, provider: id, model: model, in: storage)
             return
-        case (.decision, .local(.apple)): QuickFixes.setChoice(.apple, in: storage)
-        case (.decision, .local(.downloaded)): QuickFixes.setChoice(.downloaded, in: storage)
         case (.decision, .account(let provider, let id)): QuickFixes.pickAccount(provider, model: id, in: storage)
         case (.decision, .off): QuickFixes.setChoice(.none, in: storage)
-        case (.senses, .local(let model)):
-            SensesLocalModel.set(model, in: storage)
-            setSensesInsight(.onDevice, in: storage)
         case (.senses, .off):
-            SensesLocalModel.set(nil, in: storage)
+            ModelUseGoStore.clear(.senses, in: storage)
             setSensesInsight(.onDevice, in: storage)
         case (.senses, .go(let id, let model)):
             // Senses' online insights run on the Go model picked for Senses, held in Senses' own keys:
@@ -686,8 +644,6 @@ struct ModelTickList: View {
 
     private var rows: [Row] {
         switch (provider, use) {
-        case (.local, _):
-            return LocalModels.onPhone.map { Row(id: $0.id, name: $0.name, fast: false, on: LocalModels.isOffered($0, for: use)) }
         case (.account(let p), .chat):
             let on = ModelCatalog.enabled(p)
             return ModelCatalog.all(p).map { Row(id: $0.id, name: $0.shortName, fast: ModelCatalog.fast($0.id), on: on.contains($0.id)) }
@@ -753,8 +709,6 @@ struct ModelTickList: View {
         // ticking here changes neither Chat nor another use.
         if goCustom != nil, use == .voice || use == .senses { return }
         switch (provider, use) {
-        case (.local, _):
-            if let model = LocalModels.onPhone.first(where: { $0.id == row.id }) { LocalModels.setOffered(model, on, for: use) }
         case (.account(let p), .chat): ModelCatalog.set(row.id, on: on, for: p)
         case (.custom, .chat): ModelCatalog.set(row.id, on: on, for: .custom)
         case (_, .voice):
@@ -769,7 +723,6 @@ struct ModelTickList: View {
 
     private var refreshes: Bool {
         switch provider {
-        case .local: false
         // A ChatGPT sign-in has a model list only through Codex.
         case .account(let p): (p != .chatgpt || ModelCatalog.listable().contains(.chatgpt)) && use != .decision
         case .custom: use != .decision
@@ -779,7 +732,6 @@ struct ModelTickList: View {
     private var stale: Bool {
         let list: ModelCatalog.ModelList
         switch provider {
-        case .local: return false
         case .account(let p): list = .provider(p)
         case .custom(let id): list = .custom(id)
         }
@@ -788,14 +740,12 @@ struct ModelTickList: View {
 
     private var listEmpty: Bool {
         switch provider {
-        case .local: false
         case .account(let p): ModelCatalog.listed(p).isEmpty
         case .custom(let id): ModelCatalog.listedCustom(id).isEmpty
         }
     }
 
     private var emptyText: LocalizedStringKey {
-        if case .local = provider { return "No model is on this iPhone yet. Download one under Models." }
         return "No models yet."
     }
 
@@ -821,7 +771,7 @@ struct ModelTickList: View {
                 return AppLocalization.text(LocalizedStringResource("Ticked models are offered under Voice on the Models page. Live voice needs the Realtime API."))
             }
         case .decision: return AppLocalization.text(LocalizedStringResource("Ticked models are offered under Decisions on the Models page. A small, fast model works best."))
-        case .senses: return AppLocalization.text(LocalizedStringResource("Ticked models are offered under Senses on the Models page. Senses only runs on this iPhone."))
+        case .senses: return AppLocalization.text(LocalizedStringResource("Ticked models are offered under Senses on the Models page. Senses' online insights use the Go model picked there. On-device notes stay on this iPhone."))
         }
     }
 
@@ -839,7 +789,6 @@ struct ModelTickList: View {
                     switch provider {
                     case .account(let p): _ = try await ModelCatalog.refresh(p)
                     case .custom(let id): _ = try await ModelCatalog.refresh(custom: id)
-                    case .local: break
                     }
                 }
             }

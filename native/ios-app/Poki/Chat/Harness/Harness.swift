@@ -290,6 +290,7 @@ enum Harness {
                                             includeCountedScrollReply: Bool? = nil,
                                             includeAutomaticUnlock: Bool = AppModel.automaticUnlockAvailable,
                                             museSandbox: Bool = false) -> (text: String, notes: [MemoryNote]) {
+        if museSandbox { return museSandboxInstructions(for: task) }
         let countedScroll = includeCountedScroll ?? (MessageScrollTarget.messageCount(in: task) != nil)
         let countedScrollReply = includeCountedScrollReply ?? countedScroll
         if inSplitView {
@@ -355,6 +356,23 @@ enum Harness {
         return (parts.joined(separator: "\n\n"), brief.notes)
     }
 
+    /// Instructions for Muse Sandbox mode: sandbox-only identity and tools. No phone tools, app
+    /// bundle ids, saved app skills or automation guidance are described, and no memory notes are
+    /// attached; only the optional Muse goals, jailbreak additions and plugin sections remain.
+    @MainActor private static func museSandboxInstructions(for task: String) -> (text: String, notes: [MemoryNote]) {
+        var parts = [museSandboxIdentity, MuseSandboxTools.instructions]
+        if let museGoals = MuseGoalStore.promptText() { parts.append(museGoals) }
+        if let owner = JailbreakMode.promptAdditions(for: .task) { parts.append(owner) }
+        if let plugins = PluginCenter.shared.promptSection(for: task) { parts.append(plugins) }
+        return (parts.joined(separator: "\n\n"), [])
+    }
+
+    /// Strict Muse Sandbox identity statement: the model may only use the Linux sandbox tools.
+    static let museSandboxIdentity = """
+    Muse Sandbox mode is active. You are the Muse Sandbox agent for this chat. 你是 Muse 沙箱：只可用 /var/poki/workspace 的 Linux 沙箱工具，不能操作/打开 iPhone 应用。遇到打开微信等请求，须说明 Muse 沙箱只处理沙箱内任务，并提示切换到 Poki 自动化模式；不可声称已操作 iPhone。
+    The only available tools are the Muse sandbox tools shell_execute, file_read, file_write and file_edit inside the built-in iSH/Alpine Linux sandbox on this iPhone. Never claim that an iPhone app was opened or operated. Never mention or invent phone automation tools or saved app skills.
+    """
+
     /// A result card's send button names the recipient only when the notes do (the card's description).
     private static let recipients = "When the owner asks to send something and neither the request nor the long-term notes name the recipient, ask the owner who to send it to before acting."
 
@@ -407,7 +425,11 @@ enum Harness {
                           includePersonalContext: Bool = true,
                           includeAskUser: Bool = false,
                           resultCardMode: ResultCardMode = .all,
-                          includeMuseSandbox: Bool = false) -> [ToolSpec] {
+                          includeMuseSandbox: Bool = false,
+                          museOnly: Bool = false) -> [ToolSpec] {
+        // Muse Sandbox mode declares only its four sandbox tools: no phone, task, web, senses or
+        // memory tools at all. Fixed Poki mode keeps the normal catalog and never adds sandbox tools.
+        if museOnly { return MuseSandboxTools.specs }
         let senses = includePersonalContext ? [SensesContext.spec] : []
         let taskTools = Self.taskTools(includeCountedScroll: includeCountedScroll,
                                        includeCountedScrollReply: includeCountedScrollReply,

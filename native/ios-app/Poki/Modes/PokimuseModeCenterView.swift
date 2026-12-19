@@ -18,9 +18,9 @@ struct PokimuseModeCenterView: View {
                 header(ModeCopy.text(en: "Starting mode", zhHans: "启动模式", zhHant: "啟動模式"))
             } footer: {
                 Text(verbatim: ModeCopy.text(
-                    en: "The choice is saved and applies at the next launch. Auto asks the configured model once at launch.",
-                    zhHans: "选择会保存，并在下次启动时生效。自动模式会在启动时请求当前模型决策一次。",
-                    zhHant: "選擇會儲存，並在下次啟動時生效。自動模式會在啟動時請求目前模型決策一次。"))
+                    en: "The choice is saved. Muse only runs sandbox tools and never opens iPhone apps; Poki only operates iPhone apps and never runs sandbox tools. Auto asks the configured model once at launch, then routes each message (tags first, then quick open-app requests to Poki, then sandbox keywords to Muse, else the current mode).",
+                    zhHans: "选择会保存。Muse 只运行沙箱工具，绝不打开 iPhone 应用；Poki 只操作 iPhone 应用，绝不运行沙箱工具。自动模式在启动时请求当前模型决策一次，之后逐条消息路由（先看标签，其次打开应用等快捷请求走 Poki，沙箱关键词走 Muse，否则保持当前模式）。",
+                    zhHant: "選擇會儲存。Muse 只執行沙箱工具，絕不開啟 iPhone 應用；Poki 只操作 iPhone 應用，絕不執行沙箱工具。自動模式在啟動時請求目前模型決策一次，之後逐條訊息路由（先看標籤，其次開啟應用等快捷請求走 Poki，沙箱關鍵詞走 Muse，否則保持目前模式）。"))
                     .settingsFooter()
             }
 
@@ -49,6 +49,13 @@ struct PokimuseModeCenterView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .accessibilityIdentifier("modes.center.auto")
+                    Text(verbatim: ModeCopy.text(
+                        en: "Force one turn with @沙箱执行 (Muse Sandbox) or @poki执行 (Poki Automation).",
+                        zhHans: "用 @沙箱执行（Muse 沙箱）或 @poki执行（Poki 自动化）指定单轮模式。",
+                        zhHant: "用 @沙箱执行（Muse 沙箱）或 @poki执行（Poki 自動化）指定單輪模式。"))
+                        .font(.allo(.footnote))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } header: {
                 header(ModeCopy.text(en: "Auto mode", zhHans: "自动模式", zhHant: "自動模式"))

@@ -437,7 +437,6 @@ final class SelfSigner {
         if let days = daysLeft, days <= Self.refreshWithDaysLeft, ready["refresh"] == nil {
             await prepare(kind: "refresh", automatic: true)
         }
-        remindIfExpiring()
     }
 
     func prepare(kind: String, automatic: Bool = false) async {
@@ -470,8 +469,6 @@ final class SelfSigner {
             self.sessionExpired = false
             self.ready[kind] = p
             self.log.add("signing", "prepared renewal: \(p.version) (\(p.build)), profile until \(p.expires)")
-            self.notify(title: AppLocalization.text(LocalizedStringResource("Poki Renewal Ready")),
-                        body: AppLocalization.text(LocalizedStringResource("Go to Settings > Signing & Installation to install it when Poki isn’t running a task.")))
         }
         if lastError != nil, automatic || needsCode || rateLimited {
             lastPrepareFailure = Date()
@@ -711,17 +708,6 @@ final class SelfSigner {
 
     private func scheduleReopenNotice(id: String) {
         notify(title: AppLocalization.text(LocalizedStringResource("Poki Was Updated")), body: AppLocalization.text(LocalizedStringResource("Tap to open Poki again.")), id: id, after: 20)
-    }
-
-    /// Once a day in the last two days: the build is ready (or can't be made) and nothing installed it.
-    private func remindIfExpiring() {
-        guard let days = daysLeft, days <= Self.warnWithDaysLeft else { return }
-        let key = "signing.reminded"
-        if let last = UserDefaults.standard.object(forKey: key) as? Date, Date().timeIntervalSince(last) < 20 * 3600 { return }
-        UserDefaults.standard.set(Date(), forKey: key)
-        let when = expiry.map { $0.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale)) } ?? ""
-        notify(title: AppLocalization.text(LocalizedStringResource("Poki Expires Soon")),
-        body: next != nil ? AppLocalization.text(LocalizedStringResource("Poki’s renewal is ready. Go to Settings > Signing & Installation and tap Install before \(when).")) : AppLocalization.text(LocalizedStringResource("Go to Settings > Signing & Installation to renew Poki before \(when).")))
     }
 
     /// `-pokiSigningDays 1`: a simulator has no profile, so a screenshot gives Poki one that ends then.

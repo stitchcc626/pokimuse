@@ -4,7 +4,7 @@ import SwiftUI
 // Settings (ESP-469; before it Poki's profile, ESP-326 board "09 Poki") opens from the bottom of the
 // conversations. It replaced the earlier details screen and its "More Settings" layer. Every part of Poki a
 // person looks for by name is a row of its own on this page (Connection, Models, Voice Interaction,
-// Approvals, Screen History, Activity Log, Face ID & Passcode, Automatic Unlock, Agents, Senses, Memory, Archived Conversations, Signing & Updates, Notifications, Appearance, Language), and
+// Approvals, Screen History, Activity Log, Face ID & Passcode, Automatic Unlock, Agents, Senses, Memory, Archived Conversations, Notifications, Appearance, Language), and
 // what only a few need is on one page, Advanced, by where it came from. Nothing has two ways in: the
 // approval method is changed on Poki's card in the chat only. The rows are PokiSettingsKit's.
 
@@ -188,10 +188,6 @@ struct PokiDetailsView: View {
                         SettingsRow(title: "Archived Conversations", symbol: "archivebox", value: isSample ? "3" : archivedValue)
                     }
                     .accessibilityIdentifier("details.searchConversations")
-                    NavigationLink(value: DetailsRoute.updates) {
-                        SettingsRow(title: "Signing & Installation", symbol: "signature", value: updatesValue, warns: updateWaits)
-                    }
-                    .accessibilityIdentifier("moreSettings.updates")
                     SettingsNotificationsRow()
                         .accessibilityIdentifier("moreSettings.notifications")
                     NavigationLink(value: DetailsRoute.appearance) {
@@ -291,8 +287,6 @@ struct PokiDetailsView: View {
                     AdvancedSettingsView()
                 case .agents:
                     AgentsAndRelayView(path: $path)
-                case .updates:
-                    SigningUpdatesPage()
                 case .approvals:
                     ApprovalsSettingsView()
                 case .screenHistorySettings:
@@ -332,7 +326,6 @@ struct PokiDetailsView: View {
                 guard !isSample else { return }
                 await model.voice.probeMacForwardConnectionIfNeeded()
             }
-            .sheet(isPresented: Bindable(model.signer).needsCodeSheet) { VerificationCodeSheet() }
         }
         .modifier(MacPairingStatusBanner())
     }
@@ -398,20 +391,12 @@ struct PokiDetailsView: View {
         return AppLocalization.text(model.autoUnlock.enabled ? LocalizedStringResource("On") : LocalizedStringResource("Off"))
     }
 
-    private var updateWaits: Bool { !isSample && model.signer.sessionExpired }
-    /// The row only speaks up when Apple's sign-in ran out and nothing renews until the owner signs
-    /// in again. Updates come from the Update Center, never from the signing page.
-    private var updatesValue: String? {
-        if !isSample, model.signer.sessionExpired { return AppLocalization.text(LocalizedStringResource("Sign In Again")) }
-        return nil
-    }
-
     @AppStorage(Appearance.key) private var appearanceChoice = Appearance.automatic.rawValue
     private var appearance: Appearance { Appearance(rawValue: appearanceChoice) ?? .automatic }
 }
 
 enum DetailsRoute: Hashable {
-    case model, connectors, goals, mac, history, conversations, screenHistory, voice, connection, advanced, agents, updates, approvals, appearance, language, interfaceSize, composer, about
+    case model, connectors, goals, mac, history, conversations, screenHistory, voice, connection, advanced, agents, approvals, appearance, language, interfaceSize, composer, about
     /// PokiMuse 0.1.0-alpha additions.
     case filesSandbox, pluginsSkills, permissionsCenter, backupRestore, logCenter, modelBreakout
     // Keep the selected message with this read-only destination after its one-shot scroll.

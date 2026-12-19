@@ -23,8 +23,8 @@ enum BacktapeWriter {
         return false
     }
 
-    /// The model picked under Settings › Models › Senses: Apple's first, the downloaded one where
-    /// Apple's is missing, unless the owner picked otherwise or turned it off.
+    /// The on-device notes model (SensesLocalModel): Apple's first, the downloaded one where Apple's
+    /// is missing. Internal to Screen History; not a Models page choice.
     @MainActor
     static var available: Bool { testModel != nil || SensesLocalModel.current != nil }
 

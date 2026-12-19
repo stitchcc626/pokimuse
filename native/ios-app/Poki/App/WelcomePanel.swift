@@ -13,15 +13,10 @@ enum SetupItem: Hashable {
     case models
     /// Screen History, Memory, Dictation, Notifications and Agents, all optional.
     case features
-    /// The Apple Account, last, when a free Apple Account signed Poki (7-day signing): signed in
-    /// here, Poki renews itself before it stops opening (issue #740).
-    case appleAccount
 
-    static var all: [SetupItem] { all(freeSigning: SelfSigner.installedFreeSigning) }
-
-    static func all(freeSigning: Bool) -> [SetupItem] {
+    static var all: [SetupItem] {
         SetupStep.shown.flatMap { $0 == .loopback ? [SetupItem.step($0), .shortcut] : [SetupItem.step($0)] }
-            + [.models, .features] + (freeSigning ? [.appleAccount] : [])
+            + [.models, .features]
     }
 
     /// Still to do: Guide Me starts at the first of these. The features are optional, never open.
@@ -31,7 +26,6 @@ enum SetupItem: Hashable {
         case .shortcut: !HistoryReconnect.shared.isSetUp
         case .models: !ModelKeys.hasUsableKey
         case .features: false
-        case .appleAccount: model.signer.needsAppleAccountForRenewal
         }
     }
 
@@ -83,7 +77,6 @@ struct SetupSections: View {
                             accessory: hasModel ? .done : nil)
             }
             .accessibilityIdentifier("firstRun.models")
-            WelcomeLocalModels()
         } header: {
             Group {
                 SettingsHeader("Models")
@@ -91,14 +84,12 @@ struct SetupSections: View {
             .settingsHeader()
         } footer: {
             Group {
-                Text("Poki thinks with a model from your own account. Local models run on this iPhone and keep what they read on it.")
+                Text("Poki thinks with a model from your own account.")
             }
             .settingsFooter()
         }
 
         WelcomeFeaturesSection(openSenses: { path.append(DetailsRoute.screenHistory) })
-
-        if model.signer.freeSigning { appleAccountSection }
 
         Section {
             NavigationLink(value: DetailsRoute.agents) {
@@ -116,30 +107,6 @@ struct SetupSections: View {
         } footer: {
             Group {
                 Text("Let Claude, ChatGPT and other agents use this iPhone")
-            }
-            .settingsFooter()
-        }
-    }
-
-    /// A free Apple Account's install: the sign-in that lets Poki renew itself.
-    private var appleAccountSection: some View {
-        let needs = model.signer.needsAppleAccountForRenewal
-        return Section {
-            // Settings' own page, in the system's look, as the steps open from this list.
-            NavigationLink { AppleAccountPage().outsideStartFlow() } label: {
-                SettingsRow(title: "Apple Account", caption: needs ? "Sign in so Poki keeps opening" : nil,
-                            symbol: "person.crop.circle", value: needs ? nil : model.signer.status?.apple_id,
-                            warns: needs, accessory: needs ? nil : .done)
-            }
-            .accessibilityIdentifier("firstRun.appleAccount")
-        } header: {
-            Group {
-                SettingsHeader("Signing & Updates")
-            }
-            .settingsHeader()
-        } footer: {
-            Group {
-                Text("A free Apple Account signs Poki for 7 days. Signed in here, Poki renews itself.")
             }
             .settingsFooter()
         }

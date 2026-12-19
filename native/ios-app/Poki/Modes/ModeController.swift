@@ -95,17 +95,17 @@ final class ModeController {
         }
         guard let decision else {
             return ModeCopy.text(
-                en: "Auto: waiting for a decision; Poki Automation is shown for now.",
-                zhHans: "自动模式：等待决策，暂以 Poki 自动化进入。",
-                zhHant: "自動模式：等待決策，暫以 Poki 自動化進入。")
+                en: "Auto: waiting for the starting decision; Poki Automation is used for now.",
+                zhHans: "自动模式：等待初始决策，暂以 Poki 自动化进入。",
+                zhHant: "自動模式：等待初始決策，暫以 Poki 自動化進入。")
         }
         let reason = decision.reason.isEmpty
             ? ModeCopy.text(en: "no reason given", zhHans: "未给出理由", zhHant: "未給出理由")
             : decision.reason
         return ModeCopy.text(
-            en: "Auto → \(decision.mode.title) (\(decision.sourceLabel)): \(reason)",
-            zhHans: "自动 → \(decision.mode.title)（\(decision.sourceLabel)）：\(reason)",
-            zhHant: "自動 → \(decision.mode.title)（\(decision.sourceLabel)）：\(reason)")
+            en: "Auto start → \(decision.mode.title) (\(decision.sourceLabel)): \(reason)",
+            zhHans: "自动初始 → \(decision.mode.title)（\(decision.sourceLabel)）：\(reason)",
+            zhHant: "自動初始 → \(decision.mode.title)（\(decision.sourceLabel)）：\(reason)")
     }
 
     /// The minimal read-only object injected into the bundled Muse page as `window.__POKIMUSE__`.
@@ -165,6 +165,17 @@ final class ModeController {
     func rerunAutoDecision() {
         guard preference == .auto else { return }
         runAutoDecision()
+    }
+
+    /// Applies the concrete mode routed for this turn. Only Auto uses this: fixed preferences
+    /// keep their mode, and the saved preference decides nothing here. Does not persist the
+    /// preference; the next Auto routing decision starts from the new `active` value.
+    @MainActor
+    func applyActive(_ mode: PokiMode) {
+        guard preference == .auto, mode != .auto else { return }
+        let changed = active != mode
+        if changed { active = mode }
+        appendLog("auto routed: active=\(mode.rawValue)\(changed ? " (changed)" : "")")
     }
 
     // MARK: Relay configuration

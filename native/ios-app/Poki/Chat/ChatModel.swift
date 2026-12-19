@@ -4,6 +4,67 @@ import PiSwiftAgent
 import PokiCore
 import SwiftUI
 
+/// Model-facing text for one routed chat message: always the tag-stripped body, including an
+/// empty body (routing tags only, or pictures without words). Never falls back to the tag text;
+/// an empty message keeps the loop's existing pictures-only prompt path.
+enum ChatTurnText {
+    static func modelText(_ route: ModeRoute) -> String { route.body }
+    static func loopPrompt(for message: String, picturesOnly: String) -> String {
+        message.isEmpty ? picturesOnly : message
+    }
+}
+
+/// Carry-over policy for one chat turn. Muse Sandbox starts clean: it never resolves or resumes
+/// saved Poki tasks, and old Poki tool results (restoredContext) or continuation lines are not
+/// injected into its instructions.
+enum ChatTurnCarryover {
+    static func resolvesContinuation(museActive: Bool, again: Bool, replyRequestID: UUID?,
+                                     kind: SavedSession.Kind, hasThumbnails: Bool,
+                                     hasLastImages: Bool) -> Bool {
+        !museActive && !again && replyRequestID == nil && kind == .poki && !hasThumbnails && !hasLastImages
+    }
+
+    static func resumedTask(museActive: Bool, candidate: String?) -> String? {
+        museActive ? nil : candidate
+    }
+
+    static func instructionSections(museActive: Bool, context: String,
+                                    restoredContext: String?, continuation: String?,
+                                    connector: String?) -> String {
+        var parts: [String] = [context]
+        if !museActive {
+            parts.append(contentsOf: [restoredContext, continuation].compactMap { $0 })
+        }
+        if !museActive, let connector { parts.append(connector) }
+        return parts.joined(separator: "\n\n")
+    }
+}
+
+/// Connector tools and their instruction block for one chat turn. Muse Sandbox is strictly the
+/// four sandbox tools, so connectors are never mentioned, prepared, declared or described: their
+/// AgentTools call MCP directly and would bypass performCall's Muse gate.
+@MainActor
+struct ChatTurnConnectors {
+    var tools: [AgentTool] = []
+    var instructions: String?
+
+    static func resolve(museActive: Bool,
+                        splitSession: String?,
+                        message: String,
+                        mentioned: (String) -> Set<UUID>,
+                        prepare: (Set<UUID>) async -> Void,
+                        tools: (Set<UUID>, @escaping ConnectorTools.Clearance) -> [AgentTool],
+                        clear: @escaping ConnectorTools.Clearance,
+                        connectedNames: () -> [String]) async -> ChatTurnConnectors {
+        guard !museActive else { return ChatTurnConnectors(tools: [], instructions: nil) }
+        let accounts = mentioned(message)
+        await prepare(accounts)
+        let resolved = splitSession == nil ? tools(accounts, clear) : []
+        let instructions = resolved.isEmpty ? nil : Harness.connectorInstructions(connectedNames())
+        return ChatTurnConnectors(tools: resolved, instructions: instructions)
+    }
+}
+
 struct TaskMemoryUse: Equatable, Codable {
     struct Note: Equatable, Codable {
         var id: String
@@ -781,11 +842,23 @@ final class ChatModel {
                              inSplitView: Bool, chooseWorkspace: Bool, replyingTo: UUID?,
                              asking: Bool = true, voiceModel: (provider: ModelProvider, model: String)? = nil) -> PreparedSend? {
         expireAskingQuestions()
+        // Route this turn before anything branches on the mode. Tags are stripped from the body
+        // the model sees; in Auto the resolved mode becomes active for this turn only (the saved
+        // preference stays Auto). Fixed Muse/Poki ignore opposite tags and keep their own mode.
+        let modeRoute = ModeRouting.resolve(preference: app.modes.preference,
+                                            active: app.modes.active,
+                                            text: text)
+        if app.modes.preference == .auto { app.modes.applyActive(modeRoute.mode) }
+        let routedText = ChatTurnText.modelText(modeRoute)
         let replyRequestID = replyingTo.flatMap { $0 == countedScrollQuestion ? entries.last?.countedScrollRequestID : nil }
         let previousRequest = again ? entries.last(where: { if case .you = $0.kind { true } else { false } }) : nil
-        var resumedTask = previousRequest?.countedScrollRequestID == nil ? previousRequest?.continuedTask : nil
-        if !again, replyRequestID == nil, kind == .poki, thumbnails.isEmpty, lastImages.isEmpty {
-            switch ChatContinuation.resolve(text, current: sessionID, choices: entries.last?.continuationChoices,
+        var resumedTask = ChatTurnCarryover.resumedTask(museActive: museActive,
+                                                        candidate: previousRequest?.countedScrollRequestID == nil ? previousRequest?.continuedTask : nil)
+        if ChatTurnCarryover.resolvesContinuation(museActive: museActive, again: again,
+                                                  replyRequestID: replyRequestID, kind: kind,
+                                                  hasThumbnails: !thumbnails.isEmpty,
+                                                  hasLastImages: !lastImages.isEmpty) {
+            switch ChatContinuation.resolve(routedText, current: sessionID, choices: entries.last?.continuationChoices,
                                             sessions: store.sessions) {
             case .newTask: break
             case .resume(let session):
@@ -833,7 +906,7 @@ final class ChatModel {
             }
             continuation = "The owner's latest message answers your question about this task: \(requestedText). Recheck the current screen before continuing. Verify the requested count before completing it."
         } else {
-            countedScroll = MessageScroll(request: text)
+            countedScroll = MessageScroll(request: routedText)
             linkedTask = nil
             continuation = nil
         }
@@ -848,7 +921,7 @@ final class ChatModel {
         if !documents.isEmpty { entry.textDocuments = documents }
         entries.append(entry)
         let you = entry
-        let message = you.requestText
+        let message = routedText
         usesSplitView = inSplitView
         splitViewSession = inSplitView ? UUID().uuidString : nil
         expectedSplitViewApps = nil
@@ -868,8 +941,8 @@ final class ChatModel {
         let runSession = sessionID
         let model = voiceModel?.model ?? ModelKeys.selectedModel
         let quickRequest = SpeedOptions.instant && kind == .poki && asking && !again && !inSplitView && !app.hasVisibleDuoCompanion
-            && replyingTo == nil && continuation == nil && countedScroll == nil && thumbnails.isEmpty && documents.isEmpty && lastImages.isEmpty
-            && !Self.direct ? QuickRequest.match(text) : nil
+            && !museActive && replyingTo == nil && continuation == nil && countedScroll == nil && thumbnails.isEmpty && documents.isEmpty && lastImages.isEmpty
+            && !Self.direct ? QuickRequest.match(routedText) : nil
         // The first message names the chat: a few words from the chat's own model, in the background.
         if quickRequest == nil, kind == .poki, !again, entries.filter({ if case .you = $0.kind { return true }; return false }).count == 1,
            let piModel = provider.piModel(model) {
@@ -880,13 +953,16 @@ final class ChatModel {
         planID = nil; noteID = nil; cardID = nil; modelPlan = nil
         taskRequestID = you.id
         taskApp = nil
-        taskApps = TaskApps(); taskRequest = linkedTask ?? text; toolRoute = nil
+        taskApps = TaskApps(); taskRequest = linkedTask ?? routedText; toolRoute = nil
         let taskAsks = asks && asking && !inSplitView
         self.taskAsks = taskAsks
         secretQuestionRefusals = 0
         let images = lastImages
         let namedApps = chooseWorkspace && kind == .poki && app.canPlanSplitView
-            ? AppIconStore.bundleIDs(namedIn: text) : []
+            ? AppIconStore.bundleIDs(namedIn: routedText) : []
+        // Muse Sandbox turns start clean: a continuation line from an earlier Poki turn is never
+        // carried into the model prompt or chosen as the task prompt.
+        let modelContinuation = museActive ? nil : continuation
         if !inSplitView, namedApps.count < 2, Self.direct, provider == .anthropic || provider == .openai, let key {
             let context = Harness.taskInstructions(for: taskRequest,
                                                    asking: taskAsks,
@@ -894,14 +970,18 @@ final class ChatModel {
                                                    includeCountedScroll: countedScroll != nil,
                                                    includeCountedScrollReply: kind == .poki && countedScroll != nil,
                                                    museSandbox: museActive)
-            let instructions = [context.text, restoredContext, continuation].compactMap { $0 }.joined(separator: "\n\n")
+            let instructions = ChatTurnCarryover.instructionSections(museActive: museActive,
+                                                                     context: context.text,
+                                                                     restoredContext: restoredContext,
+                                                                     continuation: modelContinuation,
+                                                                     connector: nil)
             // Another model starts a new conversation on the model's side; the chat on screen stays.
             if client?.signature != "\(provider.rawValue)/\(model)" {
                 client = provider == .openai ? OpenAIClient(key: key, model: model) : AnthropicClient(key: key, model: model)
             }
             guard let client else { return nil }
             return PreparedSend(text: text, you: you, message: message, runSession: runSession, provider: provider, model: model,
-                                continuation: continuation, countedScroll: countedScroll, isRetry: again,
+                                continuation: modelContinuation, countedScroll: countedScroll, isRetry: again,
                                 inSplitView: inSplitView, asking: taskAsks, images: images, namedApps: namedApps,
                                 engine: .direct(client, instructions, context.notes))
         }
@@ -911,7 +991,7 @@ final class ChatModel {
         }
         autoCompactContextIfNeeded(model: piModel)
         return PreparedSend(text: text, you: you, message: message, runSession: runSession, provider: provider, model: model,
-                            continuation: continuation, countedScroll: countedScroll, isRetry: again,
+                            continuation: modelContinuation, countedScroll: countedScroll, isRetry: again,
                             inSplitView: inSplitView, asking: taskAsks, images: images, namedApps: namedApps,
                             engine: .pi(piModel), quickRequest: quickRequest)
     }
@@ -1022,7 +1102,7 @@ final class ChatModel {
             }
             let loop = modelLoop(provider: prepared.provider, model: piModel, inSplitView: splitSession != nil, sessionID: prepared.runSession)
             let outcome: PiLoop.Outcome
-            if let request = prepared.quickRequest, splitSession == nil, !app.drivesDuoCompanion {
+            if let request = prepared.quickRequest, splitSession == nil, !museActive, !app.drivesDuoCompanion {
                 var quickHandled = false
                 var quickSucceeded = false
                 let reply: String
@@ -1101,14 +1181,26 @@ final class ChatModel {
                                                museSandbox: museActive)
         offeredMemories = context.notes
         // Connectors: the accounts used automatically and those the message mentions with @.
-        let mentioned = ConnectorTools.mentioned(in: prepared.message)
-        await ConnectorTools.prepare(mentioned)
-        loop.connectorTools = splitSession != nil ? [] : ConnectorTools.tools(mentioned: mentioned) { [weak self] connector, summary, always in
-            await self?.app.clearConnectorStep(connector: connector, summary: summary, always: always) ?? false
-        }
-        let instructions = [context.text, restoredContext, prepared.continuation,
-                            Harness.connectorInstructions(loop.connectorTools.isEmpty ? [] : MCPConnectors.shared.connected.map(\.name))].compactMap { $0 }.joined(separator: "\n\n")
-        return await loop.run(prepared.message.isEmpty ? Self.picturesOnly : prepared.message,
+        // Muse Sandbox skips mentioning, preparing and declaring them entirely.
+        let connectors = await ChatTurnConnectors.resolve(
+            museActive: museActive,
+            splitSession: splitSession,
+            message: prepared.message,
+            mentioned: { ConnectorTools.mentioned(in: $0) },
+            prepare: { await ConnectorTools.prepare($0) },
+            tools: { accounts, clear in ConnectorTools.tools(mentioned: accounts, clear: clear) },
+            clear: { [weak self] connector, summary, always in
+                await self?.app.clearConnectorStep(connector: connector, summary: summary, always: always) ?? false
+            },
+            connectedNames: { MCPConnectors.shared.connected.map(\.name) })
+        loop.connectorTools = connectors.tools
+        let instructions = ChatTurnCarryover.instructionSections(museActive: museActive,
+                                                                 context: context.text,
+                                                                 restoredContext: restoredContext,
+                                                                 continuation: prepared.continuation,
+                                                                 connector: connectors.instructions)
+        let loopText = ChatTurnText.loopPrompt(for: prepared.message, picturesOnly: Self.picturesOnly)
+        return await loop.run(loopText,
                                      images: prepared.images, instructions: instructions, maxTurns: Self.maxTurns,
                                      includeMemoryAttribution: includeMemoryAttribution,
                                      includeCountedScroll: includeCountedScroll,
@@ -1411,7 +1503,7 @@ final class ChatModel {
                                                    includeMemoryAttribution: true,
                                                    includeAskUser: asks && !inSplitView,
                                                    resultCardMode: .all,
-                                                   includeMuseSandbox: museActive),
+                                                   museOnly: museActive),
                           inSplitView: inSplitView, museSandbox: museActive, carrying: carried) { [weak self] call in
             guard let self else { return PokiCore.ToolAnswer(text: "Task stopped. Action not executed.", jpeg: nil, isError: true) }
             return await self.perform(call)
@@ -1766,7 +1858,7 @@ final class ChatModel {
                                              includePersonalContext: SensesContext.offered,
                                              includeAskUser: taskAsks,
                                              resultCardMode: taskResultCardMode,
-                                             includeMuseSandbox: museActive)
+                                             museOnly: museActive)
             do {
                 turn = try await client.next(instructions: Harness.historyInstructions(instructions, allowed: HistoryCapture.agentQueryAllowed),
                                              tools: declared)
@@ -1936,6 +2028,11 @@ final class ChatModel {
                 Task { await MuseSandboxRuntime.shared.refreshReadiness() }
                 return answer
             }
+        }
+        // Strict mode boundary: while Muse Sandbox is active no Poki/phone tool may run, even if
+        // a model names one. Only the four Muse sandbox tools above are reachable.
+        if museActive {
+            return PokiCore.ToolAnswer(text: "Muse Sandbox mode is active: only the Muse sandbox tools (shell_execute, file_read, file_write, file_edit) are available. Poki phone tools are disabled in this mode.", jpeg: nil, isError: true)
         }
         switch call.name {
         case Harness.hideLiveActivity.name:

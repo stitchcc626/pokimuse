@@ -1015,6 +1015,8 @@ final class VoiceModel {
     private let log = AppLog.shared
     /// Poki's approval for a tap (PokiCore's rules and approval card): text, app bundle id, app name.
     private let clearTap: @MainActor (String, String?, String?) async -> TapClearance
+    /// Muse Sandbox turns phone voice and its phone tools off; the app injects the live mode.
+    private let phoneActionsAllowed: @MainActor () -> Bool
 
     /// How long a tap waits for the owner's OK on the phone: about as long as the card says it lasts.
     static let approvalWait: Double = 115
@@ -1085,6 +1087,7 @@ final class VoiceModel {
          recentAppAudio: @escaping @MainActor () async -> AppAudioContext? = { await AppAudioContext.recent() },
          codex: (any SubscriptionVoice)? = nil,
          localExecutor: (any VoiceTaskExecuting)? = nil,
+         phoneActionsAllowed: @escaping @MainActor () -> Bool = { !PhoneVoiceModeGate.blocks(ModeController.shared.preference) },
          storage: PokiStorage,
          audioNotificationCenter: NotificationCenter = .default,
          fastVoiceAudioFactory: (@MainActor () -> FastVoiceAudio)? = nil,
@@ -1123,6 +1126,7 @@ final class VoiceModel {
         self.hasSubscriptionBridge = codex != nil
         self.codex = codex ?? UnavailableSubscriptionVoice()
         self.localExecutor = localExecutor ?? VoiceLocalExecutor()
+        self.phoneActionsAllowed = phoneActionsAllowed
         // In the foreground silence stays open until the owner ends it. In the background, active
         // tasks and initial background capture keep running, while completed turns or idle sessions
         // release the microphone and audio session immediately.
@@ -1285,8 +1289,9 @@ final class VoiceModel {
     /// Voice can start: Fast Voice requires a usable on-device chat/vision model key (never the Mac
     /// voice bridge alone); standard Voice uses OpenAI/Gemini/ChatGPT, the Mac voice bridge, or dictation.
     var canTalk: Bool {
+        guard phoneActionsAllowed() else { return false }
         if fastVoiceEnabled {
-            return ModelKeys.hasUsableKey(in: storage)
+            return ModelKeys.hasUsableKey(in: storage) || VoiceDirect.canDictate(in: storage)
         }
         return usesChatGPTSubscription || VoiceDirect.apiKey(in: storage) != nil || bridge != nil || VoiceDirect.canDictate(in: storage)
     }
@@ -1294,10 +1299,12 @@ final class VoiceModel {
     /// A live conversation can start: Fast Voice requires a usable chat/vision model key; standard Voice
     /// uses OpenAI/Gemini, ChatGPT voice, or the Mac voice bridge.
     var canTalkLive: Bool {
+        guard phoneActionsAllowed() else { return false }
         if fastVoiceEnabled {
-            return ModelKeys.hasUsableKey(in: storage) || rehearsing
+            return ModelKeys.hasUsableKey(in: storage) || VoiceDirect.canDictate(in: storage) || rehearsing
         }
-        return usesChatGPTSubscription || VoiceDirect.apiKey(in: storage) != nil || bridge != nil || rehearsing
+        return usesChatGPTSubscription || VoiceDirect.apiKey(in: storage) != nil || bridge != nil
+            || VoiceDirect.canDictate(in: storage) || rehearsing
     }
 
     var usesChatGPTSubscription: Bool {
@@ -1319,6 +1326,10 @@ final class VoiceModel {
     /// field's button, Poki's profile or `poki://voice`: the message field says what is missing, with
     /// the way to the key, and sets this back.
     var keyAsked = false
+    /// Set when phone voice is refused in Muse Sandbox; the chat shows this notice.
+    var modeBlockedNotice: String?
+    /// Non-nil while the current mode refuses phone voice.
+    var phoneVoiceBlockedNotice: String? { phoneActionsAllowed() ? nil : PhoneVoiceModeGate.blockedNotice }
 
     /// A simulator's development build that asked for TalkRehearsal: talks connect to it, with no key.
     var rehearsing: Bool {
@@ -1483,6 +1494,12 @@ final class VoiceModel {
                presentSpeechPermission: SpeechPermissionPresenter = { request in await request() },
                onSessionClaimed: (@MainActor (Int) -> Bool)? = nil) async -> Int? {
         guard !Task.isCancelled else { return nil }
+        guard phoneActionsAllowed() else {
+            modeBlockedNotice = PhoneVoiceModeGate.blockedNotice
+            log.add("voice", "phone voice blocked in Muse Sandbox")
+            return nil
+        }
+        if !isOn { modeBlockedNotice = nil }
         var expectedSessionAfterClose: Int?
         if liveCloseTimeout != nil {
             expectedSessionAfterClose = session + 1
@@ -5097,6 +5114,9 @@ final class VoiceModel {
     private static let mediaToolRefusal = "This is a media question. Phone tools are unavailable. Answer the user's question from the media excerpt."
 
     private func runPhoneToolResult(_ name: String, arguments: String, cancellation: PhoneOperationCancellation?) async -> VoicePhoneResult {
+        guard phoneActionsAllowed() else {
+            return VoicePhoneResult(text: PhoneVoiceModeGate.blockedNotice, failed: true, screen: nil)
+        }
         guard appAudio == nil else {
             log.add("voice", "tool refused during media questions")
             return VoicePhoneResult(text: Self.mediaToolRefusal, failed: true, screen: nil)
@@ -5108,6 +5128,9 @@ final class VoiceModel {
     }
 
     private func runFastVoicePhoneToolResult(_ name: String, arguments: String, cancellation: PhoneOperationCancellation?) async -> VoicePhoneResult {
+        guard phoneActionsAllowed() else {
+            return VoicePhoneResult(text: PhoneVoiceModeGate.blockedNotice, failed: true, screen: nil)
+        }
         if let fastVoicePhoneToolResult {
             return await fastVoicePhoneToolResult(name, arguments, cancellation)
         }
@@ -5912,7 +5935,7 @@ extension VoiceModel {
         canStartBackgroundCapture: (@MainActor () -> Bool)?,
         onBackgroundCaptureFailure: (@MainActor () -> Void)?
     ) async -> Int? {
-        guard ModelKeys.hasUsableKey(in: storage) || fastVoiceActionsFactory != nil else {
+        guard ModelKeys.hasUsableKey(in: storage) || VoiceDirect.canDictate(in: storage) || fastVoiceActionsFactory != nil else {
             setLost(VoiceError.noBridge.words, session: number)
             return nil
         }
@@ -5953,6 +5976,9 @@ extension VoiceModel {
             guard let self else {
                 return PokiCore.ToolAnswer(text: "Voice session ended.", jpeg: nil, isError: true)
             }
+            guard self.phoneActionsAllowed() else {
+                return PokiCore.ToolAnswer(text: PhoneVoiceModeGate.blockedNotice, jpeg: nil, isError: true)
+            }
             let scopedCancellation = PhoneOperationCancellation.current ?? cancellation
             if cancellation.isCancelled {
                 scopedCancellation.cancel()
@@ -5978,8 +6004,8 @@ extension VoiceModel {
                 pictureQuality: result.pictureQuality
             )
         }
-        let openLinkHandler: FastVoiceActions.OpenLinkHandler = { [cancellation] url in
-            guard !cancellation.isCancelled,
+        let openLinkHandler: FastVoiceActions.OpenLinkHandler = { [weak self, cancellation] url in
+            guard self?.phoneActionsAllowed() == true, !cancellation.isCancelled,
                   PhoneOperationCancellation.current?.isCancelled != true,
                   UIApplication.shared.applicationState == .active else { return false }
             return await UIApplication.shared.open(url)
@@ -5989,6 +6015,7 @@ extension VoiceModel {
                 storage: storage,
                 tool: toolRunner,
                 openLink: openLinkHandler,
+                phoneActionsAllowed: phoneActionsAllowed,
                 onCancelOperation: { cancellation.cancel() }
             )
         actions.decisionLog = { [weak self] decision in
