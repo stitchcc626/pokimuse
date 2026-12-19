@@ -5,7 +5,7 @@
 - 范围：工作区 `D:\workspaces\deepseekworkspace\pokimuse` 当前 git diff + 未跟踪文件（task-24..27），对应 v8 需求四块 + 多智能体/独立审计。
 - 约束：只读审计，唯一写入本文件；未改源码、未 commit。
 - 结论口径：**P0 无；P1 见下（需主控处置/补证）；P2 为规格偏差、可维护性与测试质量问题**。静态结论与待验证证据分开列出，最终验收 verdict 待主控补齐构建/IPA/Release/真机证据后再定。
-- **第三轮复审（task-33，2026-12-20）见文末 H 节：P1-1 已关闭（隔离前先同卷移动宿主数据树、失败零改动、DB 失败回滚宿主移动、Step5 仅清真空隔离）；P1-2、P1-3 维持静态关闭；P0 无。** 正文第 0/A/C 节与 G 节保留前两轮记录，结论以 H 节为准。
+- **最终验收（task-34，2026-12-20）见文末 I 节：最终判定 P0=0 / P1=0；P1-1/2/3 均已关闭（P1-2/P1-3 为静态关闭，限制如实记录）；残余为已记录的 P2/P3 与未执行的 XCTest/真机验证。** 正文第 0/A/C 节与 G/H 节保留前几轮记录，最终结论以 I 节为准。
 
 ## 0. 结论摘要
 
@@ -221,3 +221,47 @@
 2. 最终 IPA 路径 + SHA256、实际 entitlements（预期仅 app group + get-task-allow 或签名器等价集合）、非越狱设备安装+冷启动。
 3. `docs/releases/0.2.4-alpha.md` / Release 页面，需写入：运行时 libfakefs 同事务边界、shell prelude 仅启发式、开机 repair 保证不丢子行/文件、elevated 仅越狱设备可用及 fallback 行为、P2 未做项（表头吸顶/首列固定/图片块等按最终实现如实记录）。
 4. Muse 时间线/满宽气泡/状态条嵌入的真机或模拟器 live 截图/录屏证据，以及（若可得）elevated 真机动作证据。
+
+## I. 最终验收与结论（task-34，2026-12-20）
+
+### I0 最终判定
+
+- **P0 = 0，P1 = 0。**
+- P1-1（workspace/fakefs 数据丢失）/**关闭**：隔离前同卷移动宿主数据树，失败零改动/回滚，Step5 只清真空隔离，保留子行/inode/stat/文件；已由 task-33 静态复审并经最终重建包含该修复（2b03f72）。
+- P1-2（elevated 接线与工具目录刷新）/**关闭（静态）**：4 个 elevated 工具接入真实 `DevicePrivilege` API，basic/elevated 4↔8 动态目录、真实 unavailable 原因、`fileURL` 根路径修复；本轮 `PiLoop.museToolSignature` + `ChatModel.modelLoop` 缓存签名使 elevated 变化重建工具目录。越狱真机上的 root shell/系统目录写/launchctl 实际执行仍未验证（限制已记录）。
+- P1-3（entitlements）/**关闭（静态）**：默认 `project-base.yml` 仅 app group + `get-task-allow`，受限/私有键只存在于未被引用的 `Poki/Poki-Jailbreak.entitlements`；最终 IPA 为无签名 `signed=false`，实际签名后 entitlements 与非越狱安装未验证（限制已记录）。
+- 残余为已如实记录的 P2/P3（见 I3）以及未执行的 XCTest/真机验证；不阻断本次交付定稿，但最终验收属于“静态代码审计 + 构建产物 + 更新链路 live 证据”，不是真机功能验证。
+
+### I1 本次在本工作区独立核实的最终证据
+
+- Git：`git log` 顶部为 `2b03f72 fix(pokimuse): prevent workspace quarantine data loss and refresh elevated tool loop`，其父为 `55f9516 feat(pokimuse): repair workspace fakefs, add timeline cards, privilege paths and full-width canvas`；`git show-ref --tags v0.2.4-alpha` = `2b03f72540dc683552459ecbfcb218dc1239c1d7 refs/tags/v0.2.4-alpha`，tag 指向最终修复提交，与主控汇报一致。当前工作区仅 `docs/merge/IMPLEMENTATION-0.2.4-alpha.md`、`docs/releases/0.2.4-alpha.md` 有未提交的文档定稿改动（主控说明随后顺延提交分支 HEAD；本审计报告更新亦随后提交），源码/产物与 tag 一致。
+- 最终 IPA：`dist/PokiMuse-0.2.4-alpha.ipa` 实测大小 **81,624,998 字节**，`Get-FileHash -Algorithm SHA256` = **f435a72af4f5118ababfed40457271551a1a32f59b881402d38b0b65c358f02a**，与主控汇报及 Release 文档一致。解包核对 `Payload/Poki.app/Info.plist`：`CFBundleShortVersionString=0.2.4-alpha`、`CFBundleVersion=5`、`MinimumOSVersion=18.0`、`CFBundleIdentifier=io.github.stitchcc626.pokimuse`；IPA 内无 entitlements 文件（无签名包，符合 `signed=false`）。
+- `dist/BUILD-INFO-0.2.4-alpha.json`：version `0.2.4-alpha`、build `5`、bundle_id `io.github.stitchcc626.pokimuse`、minimum_os `18.0`、arch `arm64`、signed `false`、ipa `PokiMuse-0.2.4-alpha.ipa`、size_bytes `81624998`、sha256 `f435a72a…f02a`，与 IPA 实测一致。注意 `dist/BUILD-INFO.json`（旧名）仍是 0.0.1 历史文件，不是本次 release 资产；Release 使用的是 `BUILD-INFO.json` 上传名对应内容为 build 5 的 `dist/BUILD-INFO-0.2.4-alpha.json`（由主控证据说明）。
+- 源码 entitlements：`native/ios-app/project-base.yml` 默认 target 仅 `com.apple.security.application-groups: [$(POKI_APP_GROUP)]` + `get-task-allow: true`，并注释私有键位置；全仓库无 `Poki-Jailbreak.entitlements` 引用。生成物 `native/ios-app/Poki/Poki.entitlements` 在当前工作区不存在（gitignore/构建目录产物），由 `project-base.yml` 配置与主控构建证据（仅 app group + get-task-allow）共同确认。
+- 文档：`docs/releases/0.2.4-alpha.md` 与 `docs/merge/IMPLEMENTATION-0.2.4-alpha.md` 已存在并含版本、IPA 大小/SHA-256、构建/验证摘要、live 更新结果与未验证/限制章节（XCTest 未实跑、iSH libfakefs 运行时边界、shell prelude 仅启发式、越狱真机未验证、表头吸顶/首列冻结未实现、无图片块、部分文案硬编码等），与实际实现一致。
+
+### I2 主控提供、本审计未独立复现的交付证据（按汇报接受）
+
+- 构建：WSL `xcodebuild` `BUILD SUCCEEDED=1`、日志 838 行、`LM_SKIP=0`、`errors=0`；`verify-ipa.sh` `IPA_VERIFY_OK`（0.2.4-alpha/build 5/arm64/signature none）。
+- 远端：GitHub/Gitee 的 `refs/heads/pokimuse` 与 `refs/tags/v0.2.4-alpha` 均指向 `2b03f72`（无 force push，后续文档定稿提交顺延分支 HEAD）；GitHub Release id 489507759（prerelease，资产 IPA id 907988352 / BUILD-INFO id 907991496 528B）、Gitee Release id 1481685（prerelease，同名资产）、两端 IPA HEAD 200。
+- Live 更新链路（同一 WSL 编译最终源码）：`SOURCE=gitee COUNT=4`、`LATEST_TAG=v0.2.4-alpha`、`VERSION=0.2.4-alpha`、`PRERELEASE=true`、`IPA_URL_ALLOWED=true`、build 5/size 81624998/sha f435a72a…f02a；`INSTALLED=0.2.3-alpha(4)` → `updateAvailable`/`HAS_UPDATE=true` → `AFTER_INSTALL=0.2.4-alpha(5)` → `upToDate`；`UPDATE_LIVE_OK`（exit 0）；`verify-updates-model-live`：`LATEST=v0.2.4-alpha BUILD_INFOS=[0.2.4-alpha build 5] ERRORS=0`、`MODEL_UPDATE_OK`、`MODEL_STATE_OK`。
+- 上述远端/Release/live/构建日志本环境无法独立重放；与已独立核实的 IPA 哈希、Info.plist、BUILD-INFO、git tag 以及文档内容互相一致，按交付证据接受。
+
+### I3 残余 P2 / P3（已记录、不阻断本次定稿）
+
+**P2**
+1. 时间线：思考卡橙色灯泡/命令卡 terminal 图标非蓝灯泡与 `>_`；思考流式增长与输出增长不触发自动滚底；命令卡展开把完整命令+输出一起展开（无“输出默认收起”的二级折叠）；多会话共享 runtime/thinking token；直观/交互只经代码审查，未实机截图。
+2. 气泡：无独立图片块解析；表头纵向吸顶/首列冻结如实未实现（`tablePinsHeaderRow=true` 仅配置常量/首行强调，测试断言的是常量，不应视作功能覆盖）；助手左右 10pt 与用户/其他行 16pt 不一致；代码块与时间线部分文案硬编码未进 xcstrings（Release 文档已如实注明）。
+3. 权限/资源：`host_exec` 捕获输出临时文件无大小上限、整文件读入 String 且不响应任务取消（elevated 下大输出有 OOM/占盘风险）；elevated 工具卡不写 timeline output；测试替换进程级 `DevicePrivilege.shared` 需串行；`get-task-allow` 保留为调试 entitlement（Alpha 侧载可接受，Release 文档可注明）；流式生成中途 elevated 状态变化要到下次 send 重建 loop。
+4. 测试：所有 PokiTests/PokiUITests（含新增 fakefs/elevated/timeline/bubble/guard/fileURL 测试）未实跑（无 Simulator/真机），仅 parse + 随 App 编译；因此单测“预期通过”未经执行验证，相关测试断言的正确性依赖静态审查与主控 WSL SQLite3 夹具实跑（6 组 + 真实 meta.db 副本 PASS 为主控汇报）。
+
+**P3**
+5. 隔离崩溃窗口：宿主 move 成功后、`renamePath` 提交前进程被杀，旧时间戳 quarantine 宿主树将无 DB 行（宿主字节未删、guest 不可见，需手工恢复）；已在 `IMPLEMENTATION-0.2.4-alpha.md` 如实记录。
+6. 坏 workspace 下自身缺 stats 的悬空子行仍按既有语义被 `orphanPathsRemoved` 删除（本轮仅补隔离根 inode 的 stat）；shell prelude 可被相对路径/`//`/`find -delete`/直接 syscall 绕过（已声明仅启发式、非安全边界且有下次启动 repair 兜底）；iSH libfakefs 运行时 mkdir/rename 同事务边界未改（已声明）。
+
+### I4 最终验收范围声明
+
+- 本次最终判定（P0=0/P1=0）的范围是：0.2.4-alpha build 5 最终源码（2b03f72）的静态代码审计、可独立核实的构建产物（IPA 大小/SHA-256/Info.plist/BUILD-INFO）、文档与实际实现的一致性，以及主控提供的构建/Release/live 更新证据。
+- 未覆盖：XCTest/PokiUITests 实跑、真机或模拟器 UI 点按/截图、越狱真机 elevated root shell/系统目录写/launchctl、非越狱设备实际签名 entitlements 与安装启动。上述限制已在 `docs/releases/0.2.4-alpha.md` 与 `IMPLEMENTATION-0.2.4-alpha.md` 如实写明；如后续获得真机/Simulator，应优先补跑全部 PokiTests 并验证时间线/气泡 UI、elevated 动作与 fallback、以及实际签名后的 entitlements。
+
+（报告定稿：2026-12-20，auditor-r5。）

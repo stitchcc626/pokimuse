@@ -1,4 +1,4 @@
-﻿# pokimuse 0.2.4-alpha 实现、根因与验证记录
+# pokimuse 0.2.4-alpha 实现、根因与验证记录
 
 - 基线：0.2.3-alpha 文档提交 `8952ff1`；版本 `0.2.4-alpha`（build 5）。
 - 交付：`dist/PokiMuse-0.2.4-alpha.ipa`（81,624,998 B，SHA-256 `f435a72af4f5118ababfed40457271551a1a32f59b881402d38b0b65c358f02a`）、`dist/BUILD-INFO-0.2.4-alpha.json`。
@@ -60,9 +60,13 @@
 - l10n 3459 keys/0 gap/0 unresolved；28 个改动/新增 Swift parse exit 0；生成 `Poki.entitlements` 仅 app group + get-task-allow。
 - WSL `xcodebuild`（0.2.4-alpha build 5）：`BUILD SUCCEEDED=1`、`LM_SKIP=0`、`errors=0`（日志 838 行）；`verify-ipa.sh`：`IPA_VERIFY_OK`（0.2.4-alpha/build 5/arm64/signature=none）。
 - IPA 81,624,998 B，SHA-256 `f435a72af4f5118ababfed40457271551a1a32f59b881402d38b0b65c358f02a`；`BUILD-INFO` version/build/size/sha 一致。
-- PENDING_PUSH_DETAIL
-- PENDING_LIVE_UPDATE_DETAIL
-- PENDING_AUDIT_VERDICT
+- - 代码/产物提交：`55f9516521fb8f3941fb183d5c345d3163cb9de7` → P1 修复 `2b03f72540dc683552459ecbfcb218dc1239c1d7`；标签 `v0.2.4-alpha` 指向 `2b03f72`；GitHub/Gitee 的 `refs/heads/pokimuse` 与 `refs/tags/v0.2.4-alpha` 均指 `2b03f72`（后续文档/审计定稿提交顺延分支 HEAD），无 force push。
+- Release：GitHub id 489507759 / Gitee id 1481685（`v0.2.4-alpha` prerelease）；资产 `PokiMuse-0.2.4-alpha.ipa`（81,624,998 B，SHA-256 `f435a72af4f5118ababfed40457271551a1a32f59b881402d38b0b65c358f02a`，GitHub asset id 907988352）与 `BUILD-INFO.json`（528 B，build 5，asset id 907991496）；两端 IPA HEAD 200。
+- 仓库 `dist/PokiMuse-0.2.4-alpha.ipa`、`dist/BUILD-INFO-0.2.4-alpha.json` 已同步；Q1 保持 active。
+- - 发布核对：GitHub Release 489507759 / Gitee Release 1481685 均 `v0.2.4-alpha` prerelease，资产 IPA 81,624,998 B + BUILD-INFO.json 528 B；两端 IPA HEAD 200。
+- `verify-updates-live`：`SOURCE=gitee COUNT=4`、`LATEST_TAG=v0.2.4-alpha VERSION=0.2.4-alpha PRERELEASE=true`、`IPA_URL_ALLOWED=true`、`BUILD_INFO VERSION=0.2.4-alpha BUILD=5 SIZE=81624998 SHA256=f435a72a…f02a`；`INSTALLED=0.2.3-alpha (4) RELATION=updateAvailable SUMMARY=发现新版本 HAS_UPDATE=true`；`AFTER_INSTALL=0.2.4-alpha (5) RELATION=upToDate SUMMARY=已是最新版本`；`UPDATE_LIVE_OK`（exit 0）。
+- `verify-updates-model-live`：`SOURCE=gitee HAS_LOADED=true LOADING=false LATEST=v0.2.4-alpha BUILD_INFOS=[0.2.4-alpha build 5] ERRORS=0`；`0.2.3-alpha(4) RELATION=updateAvailable HAS_UPDATE=true MODEL_UPDATE_OK`；`0.2.4-alpha(5) RELATION=upToDate HAS_UPDATE=false MODEL_STATE_OK`。
+- **最终通过（P0=0、P1=0）**：审计最终判定记录于报告 I 节；P1-1 数据丢失（隔离同步移动宿主树/失败零改动/rename 回滚/非空保留）、P1-2（elevated 4 工具接线 + fileURL / 前缀 + PiLoop 签名缓存）、P1-3（默认 entitlements 仅 app group+get-task-allow，私有键仅未引用 Poki-Jailbreak.entitlements）均关闭。验收边界：仅静态审计 + 可核实产物/构建/live 证据，不含真机 XCTest/UI/越狱 root/非越狱签名安装验证；残余 P2/P3 见报告。
 
 ## 6. 未执行 / 限制
 
