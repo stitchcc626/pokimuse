@@ -168,85 +168,57 @@
 ### 5.14 A14 协作与最终报告
 - [ ] 至少一名独立审计完成最终 diff/安全/交付审计，问题关闭或有明确风险接受记录；本报告更新阶段二结论。
 
-## 6. 阶段二：最终提交前复核（2026-12-19，提交前快照）
+## 6. 最终提交终审（08697a1，2026-12-19）
 
-- 复核对象：当前未提交工作树（29 个跟踪文件修改 + 新模块 `Advanced/Backup/Context/LogsUI/Modes/Permissions/Plugins/Sandbox/Updates`、OpenCode 新路由文件、`muse/`、`dist/PokiMuse-0.1.0-alpha.ipa`）。
-- 独立复核到的产物事实：IPA 大小 77,038,499 字节，自身计算的 SHA-256 为 `fcaa913f678a3af4f1af6ed3c2e1c297bb896c8a02bbff3d31eaee21159cc3cc`；ZIP 共 456 项；`Payload/Poki.app/Info.plist` 为 `PokiMuse` / `io.github.stitchcc626.pokimuse` / `0.1.0` / build `1` / iOS 18.0；含 `Poki.app/Metadata.appintents/{extract.actionsdata,version.json,root.ssu.yaml}`、Widget 的 `extract.actionsdata` 与 `version.json`，以及 `MuseStaticManifest.json` 与扁平化静态资源。
-- 构建日志证据：审计在 WSL 路径 `/home/simbox/projects/pokimuse-ios/build/pokimuse-xcodebuild.log` 找到日志（277,340 字节，mtime 2026-12-19 11:36:26 CST），独立核对 `LM_SKIP_METADATA_EXTRACTION` 计数 **0**、`BUILD SUCCEEDED` 计数 **1**。该日志位于 Windows 工作区之外的构建副本；其时间早于 11:39 的 Muse 修改，因此只能证明 11:36 的旧产物通过，最终重建后仍需保留新日志。
-- 当前结论：**P0 未发现已证实的远程未授权执行/密钥直泄；但存在必须修复或重跑证据的 P1 阻断项，当前状态不得宣称 A1–A14 全部验收通过。**
+- 终审对象：分支 `pokimuse` 的本地提交 `08697a10475ff01f691e6f5ebd528a768664862f`（`feat: deliver PokiMuse 0.1.0-alpha iteration`）；终审开始时工作树干净。
+- 终审结论：**同意提交/推送 `08697a1`；无剩余代码级阻断项。** 阶段性验收按本报告及 `docs/merge/IMPLEMENTATION-0.1.0-alpha.md` 所列“已执行层级”表述，真机未验证项继续如实保留。
 
-### 6.1 P0
+### 6.1 最终产物与 App Intents 证据（独立复核）
 
-- 无已确认 P0。
+- 最终 IPA：`dist/PokiMuse-0.1.0-alpha.ipa`，77,048,660 字节；独立计算 SHA-256 = `79d0f9d92dc7d39bd04a001170cd8af4700920adb897b1930de6c39565a11d7a`，与 `dist/BUILD-INFO-0.1.0-alpha.json` 一致（`built_at=2026-12-19T11:53:14+08:00`，`launcher=real`，`codex_voice=fallback`）。
+- 最终构建日志：`/home/simbox/projects/pokimuse-ios/build/pokimuse-xcodebuild.log`，mtime 11:53:07、125,997 字节；独立计数 `LM_SKIP_METADATA_EXTRACTION` = 0、`BUILD SUCCEEDED` = 1。日志时间晚于全部 Muse/文件管理器/更新修复，产物与提交源码对应关系成立。
+- IPA 独立结构检查：456 个条目；`Info.plist` 为 `PokiMuse` / `io.github.stitchcc626.pokimuse` / `0.1.0` / build `1`；含 `Poki.app` 与 `PokiWidgets.appex` 的 `Metadata.appintents`（`extract.actionsdata`、`version.json`，App 另有 `root.ssu.yaml`）；App actions=12，App Shortcuts=`TalkHereIntent`、`SendTaskToPokiIntent`；Muse 静态资源（manifest、字体、头像媒体等）在包内。lead 报告 `verify-ipa.sh=IPA_VERIFY_OK`。
 
-### 6.2 P1（提交前必须处理）
+### 6.2 P0 / P1 关闭情况
 
-**P1-1 产物过期：当前 alpha IPA 早于最新 Muse 改动，不能作为最终交付。**
-- `dist/BUILD-INFO-0.1.0-alpha.json` 的 `built_at=2026-12-19T11:36:34+08:00`，IPA 修改时间 11:36:49；但 `Modes/MuseWebView.swift`、`Modes/ModeController.swift`、`Modes/MuseModeView.swift` 的修改时间均为 **11:39:29**（新增 relay 同源 UI 加载）。
-- 影响：A3 的新行为和 A13 的产物对应关系不成立；当前 SHA-256 只覆盖旧构建。修复下列代码后必须重新构建、重算摘要、重跑 `verify-ipa.sh` 并更新 `BUILD-INFO-*.json` 与文档。
+- **P0**：无已确认 P0。
 
-**P1-2 应用文件管理器越过最小范围，暴露/可分享可删除内部敏感文件。**
-- `Sandbox/AppFileStore.swift:64-69` 把 `Documents`、整个 `Application Support`、`Caches`、`Temporary` 都列为根；`:117-155` 列出全部条目且无敏感名排除；`:204-208` 可预览任意可读文件；`Sandbox/AppFilesView.swift:289-299` 对任意条目提供 `ShareLink(item: item.url)` 与删除/重命名，保护逻辑只保护容器根与根目录（`AppFileStore.swift:214-219`）。
-- 实际敏感目标：`App/SetupState.swift:124-128` 的 `pairing.plist`/`pairing-phone.plist` 位于 Application Support；`Context/ContextArchiveStore.swift:26-29` 的私有上下文归档位于 `Application Support/PokiMuse/ContextArchives`；`Backup/PokiMuseBackupLive.swift:33-37` 的快照位于 `Application Support/Poki/Backups`（含完整会话/记忆/沙箱文件）；日志位于 Caches；更新历史位于 Documents/Updates。
-- 违反 A7 的“应用文档与沙箱目录”最小面，并形成配对凭据外带、上下文/备份全量导出和关键数据误删面。提交前必须把根限制为 Documents（且隐藏 `PokiSetup` 等内部项）、专用用户文件目录与 Sandbox；对 `pairing*.plist`、`Backups`、`ContextArchives`、日志、更新目录、偏好/内部目录做列表隐藏与操作拒绝，并补回归测试。
-
-**P1-3 更新中心在无摘要/无 BUILD-INFO 时接受未校验安装包（完整性校验可被空期望绕过）。**
-- `Updates/PokimuseUpdateVerification.swift:164-174` 允许 `byteCounts=[]` 且 `sha256Digests=[]`；`:186-194` 只加入实际存在的 size/digest；`:221-239` 在两项都为空时只计算并返回摘要，任何匹配条件都不检查。
-- `Updates/PokimuseUpdatesModel.swift:204-218` 仅在 release 自带 `BUILD-INFO.json` 时才强制获取；`Updates/PokimuseUpdateLibrary.swift:247-250` 对空 expectation 直接通过并入历史。Gitee 源可能无 API digest（`PokimuseRelease.swift:17` 注释），因此无 manifest 的 Gitee 发布包会被“校验成功”保存。
-- `Updates/PokimuseUpdateVerification.swift:39-48` 还把 manifest 中任意 HTTPS 主机加入允许下载域名；在缺失摘要时信任面进一步扩大。
-- 提交前必须：任何 IPA 下载/入历史都必须至少有 1 个规范化 SHA-256（建议同时要求字节数）；校验摘要来自同 source 的 release digest 或同 release `BUILD-INFO.json`，不得为满足校验而从待验包内自取；无摘要时明确拒绝并返回可定位错误，补单测。
-
-**P1-4 A1–A12 的“有单元测试”缺少执行证据。**
-- 已确认 10 个新测试文件存在（`ContextUsageTests`、`PokimuseBackupTests`、`PokimuseJailbreakTests`、`PokimuseLogsTests`、`PokimuseModesTests`、`PokimusePermissionsTests`、`PokimusePluginsTests`、`PokimuseSandboxTests`、`PokimuseUpdatesTests`、扩展后的 `OpenCodeGoTests`），但本次证据只有 `xcodebuild build` 编译/打包与 IPA 校验；未看到 `xcodebuild test`/测试报告。
-- 提交前须运行相关测试并记录命令、目标、通过/失败数与失败修复记录；若环境限制不能运行，必须在验收表把对应项标为“未验证”，不得宣称通过。
-
-**P1-5 A3 文案/文档与最新行为冲突，且需同步更新范围说明。**
-- 最新 `MuseWebView.swift:90-116,124-141` 已在可达 relay 时加载 relay 自身页面并只允许同源（scheme+host+port）顶层导航，未注入 JS bridge；不可达时回退静态预览，安全边界总体成立。
-- 但 `Modes/MuseModeView.swift:220-225` 仍写“0.1.0-alpha 离线显示静态 UI，Relay 地址为后续接入保存”；`Modes/ModeModels.swift:45-49` 亦仍称 bundled preview。`docs/merge/MUSE_INTEGRATION.md` 未明确写明 iOS 端现在如何加载、同源限制、持久化 Web 数据与静态回退条件。提交前同步这些文案和 `0.1.0-alpha` 说明，避免验收声明与 App 实际行为矛盾。
-
-### 6.3 P2（强烈建议提交前修复；若保留须记入限制）
-
-- **备份一键替换非原子、无自动回滚**：`Backup/PokiMuseBackupLive.swift:93-100` 在 replace 时先 `clearAll()` 再导入，第二次导入失败会丢当前 Memory（虽有本地快照但不自动恢复）；`Backup/PokiMuseBackupService.swift:154-199` 依次写 Memory/Goals/Sessions/Plugins/Settings/Sandbox，后段失败可能留下半恢复状态。
-- **备份沙箱条目 SHA-256 未验证**：`Backup/BackupSandbox.swift:151-176` 只看 Base64 大小/路径，不比较 `entry.sha256`；`PokimuseBackupFormat.swift:72-78` 的字段仅导出。应在恢复前校验并拒绝不一致；注意顶层 SHA-256 本身不是签名。
-- **更新续传与回滚文件完整性**：`Updates/PokimuseUpdateVerification.swift:269-281` 与 `PokimuseUpdateDownloader.swift:901-907` 在服务端缺失 ETag/Last-Modified/长度时仍允许续传；最终摘要落地后尚可拦截，但应改为缺验证即重下。`Updates/PokimuseUpdateLibrary.swift:188-195` 回滚/分享旧 IPA 前只检查路径与常规文件，没有按 sidecar `sha256` 复核文件是否被改动。
-- **Muse/模式日志与远程 WebView 隐私**：`Modes/ModeController.swift` 会把 relay 地址标签写入 `AppLog`，虽去除凭据/query，仍记录内网主机；远程 WebView 使用默认持久化 `WKWebsiteDataStore`（`MuseWebView.swift:37-42` 未设置 `.nonPersistent()`），relay 登录态/cookie 会落盘。需确认这是预期并记入隐私说明，或改非持久化。
-- **Muse 本地登录验证码会进入 relay 日志**：`muse/bin/muse-relay.sh:34-35` 默认 `CODE_SENDER=log`，`docs/merge/MUSE_INTEGRATION.md:141` 已说明；仅回环时可接受，必须确保日志不外传/不入库。`_common.sh` 的日志脱敏只覆盖 `#token=` 与 `Authorization: Bearer`，未覆盖 JSON 字段形式 token。
-- **历史品牌/身份残留**：`native/ios-app/project-base.yml:89-122` 仍用 `nz.zheha.poki` URL 类型/配对 UTI 与 `poki` scheme，`Connect/RelayIdentity.swift:240-242` Keychain service 仍为 `nz.zheha.poki`；与上游 Poki 双装时存在回调/文件路由冲突，建议本轮改名或明确兼容限制。
-- **ATS/自定义端点明文风险仍在**：`project-base.yml:100-108` 对 `100.64.0.0/10`、`ts.net` 放开明文 HTTP；`Chat/ModelCatalog.swift:505-515` 允许任意 `http://` 自定义端点并发送 Bearer Key。OpenCode Go 新路由已严格钉在 `https://opencode.ai` 且拒绝重定向，风险仅限用户自配端点，但应补明确告警/限制。
-- **测试与证据归档**：`build/pokimuse-xcodebuild.log` 不在提交候选工作区；`tools/pokimuse-build/build-ipa.sh:153-155` 在验证脚本缺失时仍成功结束，最终交付至少保存构建日志 grep 摘要、`verify-ipa.sh` 输出、SHA-256；`OpenCodeGo` 的多 API 路由单测需补运行结果，历史 200 实测仅覆盖 `deepseek-v4.1-flash` 与 usage，不代表所有新增 API 路由已实测。
-
-### 6.4 P3（非阻断）
-
-- `muse/.venv` 约 244 MB 被 `muse/.gitignore` 忽略，不会入库，但公开克隆工作区清理可避免误提交；`muse/config/requirements.lock.txt` 只锁版本未锁哈希。
-- `Advanced/JailbreakMode.swift:5-8` 注释声称 `.voice` 也接线，但全仓调用只有 `.task`/`.chat`（`Harness.swift:155,299,347`）；A6 只要求任务/聊天，不阻断，但改注释或补 voice 更一致。
-- `SandboxPath`/`PathConfinement` 对符号链接、前缀兄弟目录、NUL、硬链接写入有针对性防护，未发现直接逃逸；仍建议在测试报告中保留 `..`、绝对路径、悬空链接、链接指向外部、`cp/mv/find/grep` 用例输出。
-- 仓库同时保留 `0.0.1-beta` 与 `0.1.0-alpha` 两个 IPA（约 151 MB），确认是有意发布历史，否则应移出提交。
-
-### 6.5 A1–A14 提交前状态
-
-| 项 | 状态 | 依据/缺口 |
+| 阶段二 P1 | 终审状态 | 终审证据 |
 | --- | --- | --- |
-| A1 | 旧构建通过；最终需重建归档 | IPA 内 App/Widget 元数据非空，App actions=12、Shortcuts=TalkHereIntent/SendTaskToPokiIntent；WSL 日志 `/home/simbox/projects/pokimuse-ios/build/pokimuse-xcodebuild.log` 独立核对为 skip=0、BUILD SUCCEEDED=1。该日志早于最新 Muse 改动，最终产物需重建并重新取证。 |
-| A2 | 实现完成；测试证据待补 | `muse/` 脚本/README/测试与安全闸存在，静态审查通过；未由审计复跑 smoke 输出，需归档 `muse-smoke.sh` 结果。 |
-| A3 | 部分完成/需重建产物 | 三模式/持久化/自动理由/同源 relay 加载均已写；最新改动在 11:39 晚于 IPA 11:36，需重建并修正旧文案、更新范围文档。 |
-| A4 | 代码/编译通过；实测与单测输出待补 | 新 `OpenCodeGoCatalog.swift`/`OpenCodeGoRouting.swift` 将模型按 API 路由；请求钉死 HTTPS opencode.ai 并拒绝重定向；四用途接入和 200 证据需测试执行确认。 |
-| A5 | 实现完成；被 P1-3 阻断 | Gitee→GitHub 回退、说明解析、续传、历史/回滚分享均实现；空校验期望必须修复后再宣称通过。 |
-| A6 | 实现完成；跑测证据待补 | `JailbreakMode` 持久化，Harness `.chat` 与 `.task` 注入已接，原生文本框封套；`.voice` 未接非验收要求。 |
-| A7 | 实现完成；被 P1-2 阻断 | CLI 命令与路径隔离代码齐备且针对穿越/链接有防护；文件管理器暴露内部敏感目录必须收窄。 |
-| A8 | 实现完成；跑测证据待补 | 清单与 ZIP 导入有大小/数量/路径/符号链接/CRC 校验且不执行导入代码；启停/删除/提示词注入接线存在；需测试输出。 |
-| A9 | 实现完成；跑测证据待补 | `SessionUsage`/`TokenEstimator`/压缩归档与 `ContextUsageStrip` 已接；压缩种子与恢复路径存在；需运行测试。 |
-| A10 | 实现完成；跑测证据待补 | 权限中心读取系统/应用状态并跳转，不申请权限，推断项有说明；需测试输出。 |
-| A11 | 实现完成；P2 健壮性未闭环 | 版本/顶层 SHA-256、白名单设置、密钥排除、插件/会话/目标/沙箱恢复均有；优先修文件浏览器暴露，建议补单文件哈希验证与失败回滚。 |
-| A12 | 实现完成；跑测证据待补 | 日志分级/筛选/脱敏导出/清理/轮转/审计保留均有代码与测试源；需运行结果。 |
-| A13 | 未完成最终交付 | 旧 IPA 产物与本轮源码不一致且无提交/推送；重建、重验并同提交推送 GitHub/Gitee `pokimuse` 后方可判定。 |
-| A14 | 进行中 | 计划 14 并发（≤15），独立 auditor 已产出阶段一/二报告；最终提交复核与问题关闭记录待完成。 |
+| P1-1 产物过期 | 已关闭 | 11:53 重建产物与日志均晚于 Muse/修复改动；IPA 哈希、结构、元数据已独立核对。 |
+| P1-2 文件管理器敏感文件暴露 | 已关闭 | `Sandbox/AppFileStore.swift:32-49,102-134` 仅暴露 Documents 与 `Application Support/PokiMuse/Files`；`canView`/`canModify`/`canCreate`（:168-220）统一按规范路径与敏感名过滤；列表、预览、分享（`AppFilesView.swift` 与 `FilePreviewSheet` 的 `canShare`）均走过滤；隐藏目录/配对/备份/上下文/日志/更新/安装包并保护根目录；sandbox 自测 28 tests 通过、iOS typecheck 0 error。 |
+| P1-3 更新空摘要放行 | 已关闭 | `Updates/PokimuseUpdateVerification.swift:186-198` 以 `hasSHA256` 强制可信摘要，`:227-229` 验证入口再次拒绝空期望；模型开始下载前与保存前调用 `PokimuseDownloadPolicy.expectation`（`PokimuseUpdatesModel.swift:204,279`）；`manifestHosts`/`extraHosts` 扩展信任已移除；更新测试 27 passed。 |
+| P1-4 测试证据缺失/夸大 | 已关闭（按真实层级记录） | `IMPLEMENTATION-0.1.0-alpha.md:52-69` 明确区分已执行的 Linux XCTest/harness/真实 API 与未执行的 Xcode XCTest、真机渲染/安装；未把未跑 XCTest 写成通过。 |
+| P1-5 A3 文案/文档冲突 | 已关闭 | `MUSE_INTEGRATION.md`、README、发布说明与 `MuseModeView`/`ModeModels` 已同步 relay 可达时加载同源 UI、不可达回退静态预览；`MuseWebView.swift:41` 使用非持久化 data store，`:90-141` 仅同 scheme+host+port 顶层导航且远程页面不注入 JS bridge/密钥。 |
 
-### 6.6 提交前必须完成的顺序
+### 6.3 P2 残留（不阻断 0.1.0-alpha；已如实记录）
 
-1. 修复 P1-2（文件浏览器最小范围 + 敏感项保护 + 测试）与 P1-3（拒绝空期望更新包 + 摘要/大小强制校验 + 测试）。
-2. 统一 P1-5 文案/文档，明确 relay 远程同源加载、静态回退与未验证限制；保留 P2 为已知风险或快速修复。
-3. 运行并归档单元测试（至少新增 10 个测试文件与 `OpenCodeGoTests`）和 `muse-smoke.sh`；修复失败或用真实“未验证”状态记录。
-4. 重新执行 0.1.0-alpha 构建、`verify-ipa.sh`，确认新 IPA 包含最新源码、元数据非空、日志无 `LM_SKIP_METADATA_EXTRACTION`、哈希与尺寸更新。
-5. 提交并推送 GitHub/Gitee `pokimuse` 至同一提交，再通知 auditor 做最终提交终审核对树/远端/产物哈希。
+- 备份 replace 仍是多存储非原子操作并依赖本地快照恢复；备份内沙箱单文件 SHA-256 未逐条校验；更新续传在服务端缺失 ETag/Last-Modified 时仍可按 Range/长度续传；历史 IPA 分享前未再次按 sidecar 哈希复核。
+- Muse 远程 WebView 使用非持久化数据存储；`CODE_SENDER=log` 的本地登录验证码会进入 relay 日志且仅部分格式脱敏；hub 远端控制沿用上游默认，家庭/公网部署建议显式关闭远程控制。
+- `nz.zheha.poki` 的 URL 类型/Keychain service 仍作为兼容命名保留；自定义端点/ATS 的本地明文 HTTP 例外仍在（UI 有明文警示）；`muse/.venv` 依赖锁未附哈希；Electron/DSH 构建、真机安装与交互未验证。
+- `IMPLEMENTATION-0.1.0-alpha.md:71-85` 已记录上述残留与真机验证缺口；本版不得把“Linux 测试通过/编译通过”表述为“Xcode 全套通过/真机验证通过”。
 
+### 6.4 A1–A14 最终状态
 
+| 项 | 终审状态 | 证据边界 |
+| --- | --- | --- |
+| A1 | 通过（构建与产物层） | 最终 WSL 日志 skip=0/BUILD SUCCEEDED；IPA 元数据完整，App 12 actions/2 Shortcuts、Widget 9 actions；真机系统注册未验证。 |
+| A2 | 通过（离线 smoke 层） | Muse 脚本/README/测试入库，smoke 6 passed、上游离线单测 44 passed；真实模型/渠道/Electron 未验证且文档已述。 |
+| A3 | 通过（alpha 范围、代码/逻辑层） | 三模式与持久化、自动模式理由、relay 可达同源加载/静态回退、同 scheme/host/port 限制、非持久化 WebView；真机渲染未验证，完整原生 Muse/iSH 与执行中往返切换明确延期。 |
+| A4 | 通过（代码/API 实测层） | 按 API 路由及四用途接线；“记录中的真实 API 200（Chat/Responses/Messages/Gemini 翻译/Decisions/Senses）”及重定向拒绝单测；真机端到端未验证。 |
+| A5 | 通过（代码/Linux XCTest 层） | Gitee→GitHub 回退、更新说明、续传一致性、强制可信 SHA-256、历史/回滚分享；更新 27 tests passed；真机续传/分享面板未验证。 |
+| A6 | 通过（代码/逻辑断言层） | 开关、可编辑/恢复 4000 字符上限、任务/聊天注入；104 项逻辑断言；Xcode 模拟器 XCTest 未跑。 |
+| A7 | 通过（代码/Linux XCTest+typecheck 层） | 文件浏览器收窄并过滤敏感项；CLI 命令齐备、路径规范化/符号与硬链接约束；28 tests passed、iOS typecheck 0；真机 UI/点击未验证。 |
+| A8 | 通过（代码/Linux XCTest 层） | JSON/ZIP 导入限制与安全校验、默认停用、启停/删除、提示词与 activeSkills 注入；32 tests；真机文件提供方未验证。 |
+| A9 | 通过（代码/逻辑 harness 层） | 服务端用量与估算区分、占用条、手动/自动压缩、归档/恢复；核心测试通过；Xcode XCTest 未跑。 |
+| A10 | 通过（代码/逻辑+typecheck 层） | 四分组权限中心只读聚合与路由/设置跳转；映射/目录测试与 shim typecheck；真机系统权限状态未验证。 |
+| A11 | 通过（代码/逻辑 harness 层） | 版本/SHA-256 封装、白名单设置、Keychain/配对/日志排除、会话/记忆/目标/插件/沙箱恢复；88 checks；Xcode XCTest 与文件选择器未跑。 |
+| A12 | 通过（代码/Linux driver+typecheck 层） | 级别/来源/日期/搜索、脱敏导出、清理、2MB×5 轮转与审计保留；driver checks 通过；模拟器 XCTest 未跑。 |
+| A13 | 通过（提交/推送层） | 最终 IPA、哈希、元数据与 `verify-ipa.sh` 证据齐全；终审核对 GitHub 与 Gitee 的 `refs/heads/pokimuse` 均已指向 `08697a10475ff01f691e6f5ebd528a768664862f`（终审期间先见 GitHub 更新，随后确认 Gitee 同步完成）。真机未验证项继续保留。 |
+| A14 | 通过（审计与协作层） | 计划 14 并发（≤15），独立 auditor 完成基线、阶段二与最终提交终审；终审更新后的审计文档需随后续文档提交推送双远端以入库。 |
+
+### 6.5 终审签署与未完成动作
+
+- **可以提交/推送 `08697a1`**；无必须修复的代码问题。必须仍如实保留上列 P2、未执行 XCTest/真机验证与延期范围。
+- 终审确认 GitHub 与 Gitee 的 `refs/heads/pokimuse` 均已到达 `08697a10475ff01f691e6f5ebd528a768664862f`，A13 双远端同提交条件满足。
+- 终审后仅修改本审计文档，工作树保留一个待提交文件；请将本次审计终审作为后续文档小提交同步到 GitHub 与 Gitee，并把两端 `refs/heads/pokimuse` 再次核对到同一新提交（该提交不改代码与 IPA）。
