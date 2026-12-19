@@ -40,10 +40,11 @@ enum ModelUse: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    /// Local models only decide and write Senses' notes.
+    /// Local models decide and write Senses' notes.
     var local: Bool { self == .decision || self == .senses }
-    /// Senses never leaves the phone.
-    var accounts: Bool { self != .senses }
+    /// Senses runs on the phone by default; its online insights use the Chat model, which can be an
+    /// OpenCode Go model the owner picks under Senses (see SensesModel).
+    var accounts: Bool { true }
 }
 
 /// A provider as the Models page lists it: one of the hosted types, one custom provider, or Local.
@@ -71,11 +72,16 @@ enum ProviderRef: Hashable, Identifiable {
     /// The uses this provider can serve.
     var uses: [ModelUse] {
         switch self {
-        case .local: [.decision, .senses]
-        // Custom providers cannot decide yet (AccountDecisions.canDecide), so Decisions is not offered.
-        case .custom: [.chat, .voice]
+        case .local: return [.decision, .senses]
+        case .custom(let id):
+            // OpenCode Go serves all four uses: Chat, Voice (dictation with spoken replies), Decisions
+            // and Senses. Other custom endpoints still chat and, with the Realtime API, speak live.
+            if let custom = CustomProviders.provider(id), OpenCodeGo.isGo(custom) {
+                return [.chat, .voice, .decision, .senses]
+            }
+            return [.chat, .voice]
         case .account(let provider):
-            ModelUse.allCases.filter { use in
+            return ModelUse.allCases.filter { use in
                 switch use {
                 case .chat: ModelAccounts.canChat(provider)
                 case .voice: provider == .openai || provider == .gemini
@@ -248,7 +254,10 @@ enum DecisionOffers {
     static func offered(_ provider: ModelProvider) -> Set<String> {
         if let saved = UserDefaults.standard.stringArray(forKey: key(provider)) { return Set(saved) }
         let models = AccountDecisions.models(provider)
-        let picked = models.filter { $0.id == AccountDecisions.luna || ModelCatalog.recommended($0.id) }.map(\.id)
+        // OpenCode Go models all start offered under Decisions; an owner can untick any of them.
+        let picked = provider == .custom
+            ? models.map(\.id)
+            : models.filter { $0.id == AccountDecisions.luna || ModelCatalog.recommended($0.id) }.map(\.id)
         // Each custom provider's own model.
         let own = provider == .custom ? ModelProvider.customChoices(CustomProviders.all).map(\.id) : []
         return Set(picked + own)
@@ -277,6 +286,9 @@ enum ModelPick: Hashable {
     case account(ModelProvider, String)
     case voice(VoiceAccount, String)
     case chatgptVoice
+    /// An OpenCode Go model for a use that runs through the chat model: Voice (dictation and a spoken
+    /// reply, no Realtime endpoint) and Senses (online insights on the Chat model).
+    case go(UUID, String)
 }
 
 /// A provider's section in a picker.
@@ -330,6 +342,29 @@ enum ModelPicks {
                 if !items.isEmpty { groups.append(ModelGroup(id: ref.id, name: ref.name, items: items)) }
             case .custom(let id):
                 guard let custom = CustomProviders.provider(id, storage: storage) else { continue }
+                if OpenCodeGo.isGo(custom) {
+                    // OpenCode Go: Voice and Senses have no separate endpoint or live voice of their own.
+                    // They run through the chat model (hold-to-dictate with a spoken reply; Senses
+                    // insights on the Chat model), so their pickers offer the Go models ticked for chat.
+                    let items: [ModelGroup.Item]
+                    switch use {
+                    case .chat:
+                        items = ModelCatalog.available(.custom, storage: storage).compactMap { choice in
+                            guard let parsed = CustomProviders.parse(choice.id), parsed.provider == id,
+                                  OpenCodeGoModels.isChatModel(parsed.model, providerID: id, storage: storage) else { return nil }
+                            return ModelGroup.Item(name: OpenCodeGoModels.displayName(parsed.model, providerID: id, storage: storage), pick: .account(.custom, choice.id))
+                        }
+                    case .voice, .senses:
+                        items = ModelPicks.goItems(custom: custom, storage: storage)
+                    case .decision:
+                        items = DecisionOffers.available(.custom).compactMap { choice in
+                            guard let parsed = CustomProviders.parse(choice.id), parsed.provider == id else { return nil }
+                            return ModelGroup.Item(name: choice.name, pick: .account(.custom, choice.id))
+                        }
+                    }
+                    if !items.isEmpty { groups.append(ModelGroup(id: ref.id, name: custom.displayName, items: items)) }
+                    continue
+                }
                 let items: [ModelGroup.Item]
                 switch use {
                 case .chat: items = split(ModelCatalog.available(.custom, storage: storage), custom) { .account(.custom, $0) }
@@ -347,6 +382,25 @@ enum ModelPicks {
         return groups
     }
 
+    /// The Go models ticked for chat: the ones Voice and Senses pickers offer for a Go provider.
+    @MainActor static func goItems(custom: CustomProvider, storage: PokiStorage = .live) -> [ModelGroup.Item] {
+        let on = ModelCatalog.enabled(.custom, storage: storage)
+        return OpenCodeGoModels.chatModels(providerID: custom.id, storage: storage).compactMap { model in
+            let id = CustomProviders.choiceID(custom.id, model.id)
+            guard on.contains(id) else { return nil }
+            return ModelGroup.Item(name: model.name, pick: .go(custom.id, model.id))
+        }
+    }
+
+    /// The Go model the chat runs on now, if it is an OpenCode Go model.
+    @MainActor static func goChatModel(in storage: PokiStorage = .live) -> (provider: UUID, model: String)? {
+        guard ModelKeys.selectedProvider(in: storage) == .custom,
+              let parsed = CustomProviders.parse(ModelKeys.selectedModel(in: storage)),
+              let custom = CustomProviders.provider(parsed.provider, storage: storage), OpenCodeGo.isGo(custom),
+              OpenCodeGoModels.isChatModel(parsed.model, providerID: custom.id, storage: storage) else { return nil }
+        return (parsed.provider, parsed.model)
+    }
+
     /// What a use runs on now.
     @MainActor static func current(_ use: ModelUse, storage: PokiStorage = .live) -> ModelPick {
         switch use {
@@ -356,8 +410,13 @@ enum ModelPicks {
             if ModelAccounts.chatGPTVoiceStatus(storage: storage) == .active {
                 return .chatgptVoice
             }
-            guard let account = VoiceDirect.account(in: storage) else { return .off }
-            return .voice(account, ModelCatalog.voiceModelID(for: account, storage: storage))
+            if let account = VoiceDirect.account(in: storage) {
+                return .voice(account, ModelCatalog.voiceModelID(for: account, storage: storage))
+            }
+            // No Realtime account is on: Voice dictates on the iPhone to the chat model and reads the
+            // reply aloud. A Go chat model is that model, so it is this use's pick.
+            if let go = goChatModel(in: storage) { return .go(go.provider, go.model) }
+            return .off
         case .decision:
             switch QuickFixes.choice {
             case .none: return .off
@@ -368,6 +427,9 @@ enum ModelPicks {
                 return .account(pick.provider, pick.model)
             }
         case .senses:
+            if SensesModel.isUsingGoModel(in: storage), let go = goChatModel(in: storage) {
+                return .go(go.provider, go.model)
+            }
             return SensesLocalModel.current.map(ModelPick.local) ?? .off
         }
     }
@@ -389,12 +451,26 @@ enum ModelPicks {
             if let account = VoiceDirect.account(in: storage) { VoiceDirect.set(account, on: false, storage: storage) }
             VoiceDirect.setRoutePreference(.off, in: storage)
             return
+        case (.voice, .go(let id, let model)):
+            // OpenCode Go has no Realtime endpoint. Voice with a Go model is hold-to-dictate on this
+            // iPhone (Apple's speech recognition), the Go model's text answer, and iOS speaking it.
+            guard let custom = CustomProviders.provider(id, storage: storage), OpenCodeGo.isGo(custom),
+                  OpenCodeGoModels.isChatModel(model, providerID: id, storage: storage) else { return }
+            if let active = VoiceDirect.account(in: storage) { VoiceDirect.set(active, on: false, storage: storage) }
+            VoiceDirect.setRoutePreference(.automatic, in: storage)
+            ModelKeys.choose(.custom, model: CustomProviders.choiceID(id, model), in: storage)
+            return
         case (.decision, .local(.apple)): QuickFixes.choice = .apple
         case (.decision, .local(.downloaded)): QuickFixes.choice = .downloaded
         case (.decision, .account(let provider, let id)): QuickFixes.pickAccount(provider, model: id)
         case (.decision, .off): QuickFixes.choice = .none
         case (.senses, .local(let model)): SensesLocalModel.set(model)
         case (.senses, .off): SensesLocalModel.set(nil)
+        case (.senses, .go(let id, let model)):
+            // Senses' online insights run on the Chat model; picking a Go model here makes it the chat
+            // model and puts Senses on the Chat Model insight path.
+            guard SensesModel.useGoModel(providerID: id, model: model, in: storage) else { return }
+            return
         default: return
         }
         ModelKeys.saved += 1
@@ -491,7 +567,9 @@ struct ModelTickList: View {
 
     var body: some View {
         Form {
-            if use == .voice {
+            // OpenCode Go has no Realtime endpoint: its Voice runs by dictation and a spoken reply,
+            // so there is no live speaking-voice picker. Other accounts pick their live voice here.
+            if use == .voice, goCustom == nil {
                 Section {
                     NavigationLink {
                         LiveVoicePickerView(route: liveVoiceRoute)
@@ -550,6 +628,7 @@ struct ModelTickList: View {
         .onReceive(NotificationCenter.default.publisher(for: ModelKeys.changed)) { _ in version = ModelKeys.saved }
         .task {
             // A list that is missing or a day old is read again, so the provider's new models show up.
+            if let goCustom { await OpenCodeGoModels.refreshIfNeeded(providerID: goCustom.id) }
             if refreshes, listEmpty || stale { refresh() }
         }
         .alert("Add Model", isPresented: $adding) {
@@ -570,7 +649,24 @@ struct ModelTickList: View {
             return ModelCatalog.all(p).map { Row(id: $0.id, name: $0.shortName, fast: ModelCatalog.fast($0.id), on: on.contains($0.id)) }
         case (.custom(let id), .chat):
             let on = ModelCatalog.enabled(.custom)
+            if let custom = CustomProviders.provider(id), OpenCodeGo.isGo(custom) {
+                // Go's list also names decision and embedding models; only chat models can chat.
+                return ModelCatalog.all(custom: id).compactMap { choice in
+                    guard let parsed = CustomProviders.parse(choice.id), parsed.provider == id,
+                          OpenCodeGoModels.isChatModel(parsed.model, providerID: id) else { return nil }
+                    return Row(id: choice.id, name: OpenCodeGoModels.displayName(parsed.model, providerID: id),
+                               fast: ModelCatalog.fast(parsed.model), on: on.contains(choice.id))
+                }
+            }
             return ModelCatalog.all(custom: id).map { Row(id: $0.id, name: $0.shortName, fast: ModelCatalog.fast($0.id), on: on.contains($0.id)) }
+        case (.custom(let id), .voice), (.custom(let id), .senses):
+            // Go's Voice and Senses run through the chat model: the same Go chat models, ticked or not.
+            guard let custom = CustomProviders.provider(id), OpenCodeGo.isGo(custom) else { return [] }
+            let on = ModelCatalog.enabled(.custom)
+            return OpenCodeGoModels.chatModels(providerID: id).map { model in
+                Row(id: CustomProviders.choiceID(id, model.id), name: model.name,
+                    fast: ModelCatalog.fast(model.id), on: on.contains(CustomProviders.choiceID(id, model.id)))
+            }
         case (.account, .voice), (.custom, .voice):
             let account = voiceAccount
             let on = ModelCatalog.voiceOn(for: account)
@@ -593,6 +689,12 @@ struct ModelTickList: View {
         provider == .account(.gemini) ? .gemini : .realtimeAPI
     }
 
+    /// The provider when it is an OpenCode Go custom provider.
+    private var goCustom: CustomProvider? {
+        guard case .custom(let id) = provider, let custom = CustomProviders.provider(id), OpenCodeGo.isGo(custom) else { return nil }
+        return custom
+    }
+
     private var voiceAccount: VoiceAccount {
         switch provider {
         case .custom(let id): return .custom(id)
@@ -603,6 +705,11 @@ struct ModelTickList: View {
 
     private func toggle(_ row: Row) {
         let on = !row.on
+        // Go's Voice and Senses offer the same ticked chat models as Chat; ticking anywhere ticks chat.
+        if goCustom != nil, use == .voice || use == .senses {
+            ModelCatalog.set(row.id, on: on, for: .custom)
+            return
+        }
         switch (provider, use) {
         case (.local, _):
             if let model = LocalModels.onPhone.first(where: { $0.id == row.id }) { LocalModels.setOffered(model, on, for: use) }
@@ -651,16 +758,28 @@ struct ModelTickList: View {
     }
 
     private var footer: String {
+        if let goCustom {
+            switch use {
+            case .chat:
+                return AppLocalization.text(LocalizedStringResource("Ticked models are offered under Chat, Voice, Decisions and Senses on the Models page. OpenCode Go sends each model to the API it speaks: Chat Completions, Responses, Messages, or Chat Completions translation for Gemini."))
+            case .voice:
+                return AppLocalization.text(LocalizedStringResource("OpenCode Go has no Realtime endpoint here. Ticked Go models are offered under Voice and spoken with the Chat model: hold to dictate on this iPhone, the model answers as text, and iOS reads the reply aloud."))
+            case .senses:
+                return AppLocalization.text(LocalizedStringResource("Ticked Go models are offered under Senses. Picking one for Senses also makes it your Chat model: Senses’ online insights run on the Chat model."))
+            case .decision:
+                return AppLocalization.text(LocalizedStringResource("Ticked models are offered under Decisions on the Models page. OpenCode Go answers the decision prompt as text through the API the model speaks."))
+            }
+        }
         switch use {
-        case .chat: AppLocalization.text(LocalizedStringResource("Ticked models are offered under Chat on the Models page and on Poki’s card. Fast models without long thinking answer quickest on the phone."))
+        case .chat: return AppLocalization.text(LocalizedStringResource("Ticked models are offered under Chat on the Models page and on Poki’s card. Fast models without long thinking answer quickest on the phone."))
         case .voice:
             if provider == .account(.gemini) {
-                AppLocalization.text(LocalizedStringResource("Ticked models are offered under Voice on the Models page. Live voice connects directly to Gemini Live."))
+                return AppLocalization.text(LocalizedStringResource("Ticked models are offered under Voice on the Models page. Live voice connects directly to Gemini Live."))
             } else {
-                AppLocalization.text(LocalizedStringResource("Ticked models are offered under Voice on the Models page. Live voice needs the Realtime API."))
+                return AppLocalization.text(LocalizedStringResource("Ticked models are offered under Voice on the Models page. Live voice needs the Realtime API."))
             }
-        case .decision: AppLocalization.text(LocalizedStringResource("Ticked models are offered under Decisions on the Models page. A small, fast model works best."))
-        case .senses: AppLocalization.text(LocalizedStringResource("Ticked models are offered under Senses on the Models page. Senses only runs on this iPhone."))
+        case .decision: return AppLocalization.text(LocalizedStringResource("Ticked models are offered under Decisions on the Models page. A small, fast model works best."))
+        case .senses: return AppLocalization.text(LocalizedStringResource("Ticked models are offered under Senses on the Models page. Senses only runs on this iPhone."))
         }
     }
 
@@ -668,16 +787,23 @@ struct ModelTickList: View {
         loading = true
         problem = nil
         let name = provider.name
+        let goCustom = self.goCustom
         Task {
             do {
-                switch provider {
-                case .account(let p): _ = try await ModelCatalog.refresh(p)
-                case .custom(let id): _ = try await ModelCatalog.refresh(custom: id)
-                case .local: break
+                if let goCustom {
+                    // The Go list is read once, pinned to opencode.ai; it fills the chat list's ids too.
+                    _ = try await OpenCodeGoModels.refresh(providerID: goCustom.id)
+                } else {
+                    switch provider {
+                    case .account(let p): _ = try await ModelCatalog.refresh(p)
+                    case .custom(let id): _ = try await ModelCatalog.refresh(custom: id)
+                    case .local: break
+                    }
                 }
             }
             catch is CancellationError { /* The provider changed while loading. */ }
             catch let error as ModelCatalog.DiscoveryError { problem = error.message }
+            catch let error as OpenCodeGo.Failure { problem = error.errorDescription ?? AppLocalization.text(LocalizedStringResource("\(name) didn’t return its model list. The built-in models still work.")) }
             catch { problem = AppLocalization.text(LocalizedStringResource("\(name) didn’t return its model list. The built-in models still work.")) }
             loading = false
         }

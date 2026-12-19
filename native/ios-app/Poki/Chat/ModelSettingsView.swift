@@ -425,7 +425,7 @@ struct AddAccount: View {
                             ProviderTile(provider: .custom)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(verbatim: "OpenCode Go").foregroundStyle(Color(.label))
-                                Text("Go, Go Plus and Go Teams — one-tap preset with usage limits")
+                                Text("Go, Go Plus and Go Teams — Chat, Voice, Decisions and Senses")
                                     .font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel))
                             }
                             Spacer()
@@ -451,7 +451,7 @@ struct AddAccount: View {
                     }
                 } footer: {
                     Group {
-                        Text("Chat works with every provider. Decisions work with the built-in providers. Voice works with ChatGPT, OpenAI, Gemini, or a custom endpoint with the Realtime API. Add as many custom endpoints as you like. Local is always there.")
+                        Text("Chat works with every provider. Decisions work with the built-in providers and OpenCode Go. Voice works with ChatGPT, OpenAI, Gemini, a custom endpoint with the Realtime API, or OpenCode Go (hold to dictate; the reply is read aloud). Add as many custom endpoints as you like. Local is always there.")
                     }
                     .settingsFooter()
                 }

@@ -441,7 +441,7 @@ final class PiLoop {
         self.requestOptions = requestOptions
         let gate = self.gate
         let terminalBox = self.terminalBox
-        let endpoint = provider == .custom ? CustomEndpointClient(for: model, sessionID: sessionID) : nil
+        let endpoint = provider == .custom ? (OpenCodeGoRouting.endpointClient(for: model, sessionID: sessionID) ?? CustomEndpointClient(for: model, sessionID: sessionID)) : nil
         self.endpoint = endpoint
         let diagnosticClientBox = self.diagnosticClientBox
         let stall = self.stall
@@ -671,6 +671,7 @@ final class PiLoop {
              rendersCards: Bool = true,
              resultCardMode: Harness.ResultCardMode = .all,
              timing: ChatStepTiming? = nil,
+             onUsage: (@MainActor (ModelUsageReport) -> Void)? = nil,
              terminalSummaryForTool: (@MainActor (ToolCall, PokiCore.ToolAnswer) -> String?)? = nil,
              onText: @escaping @MainActor (String) -> Void) async -> Outcome {
         gate.reset()
@@ -694,6 +695,10 @@ final class PiLoop {
         let failure = Box()
         let agent = self.agent
         let gate = self.gate
+        let usageReporter = onUsage
+        let usageModelID = model.id
+        let usageProviderName = provider.rawValue
+        let usageContextWindow = model.contextWindow
         let unsubscribe = agent.subscribe { event, _ in
             switch event {
             case .turnStart:
@@ -716,6 +721,12 @@ final class PiLoop {
                 }
                 if !texts.isEmpty { timing?.firstOutput(.text, boundary: "message_end") }
                 timing?.record("model_complete", "stop=\(reply.stopReason.rawValue)")
+                if let usageReporter, reply.stopReason != .error {
+                    let report = ContextBridge.usageReport(reply: reply, transcript: agent.messages,
+                                                           modelID: usageModelID, provider: usageProviderName,
+                                                           contextWindow: usageContextWindow)
+                    await MainActor.run { usageReporter(report) }
+                }
                 if !texts.isEmpty { await MainActor.run { texts.forEach(onText) } }
             default: break
             }

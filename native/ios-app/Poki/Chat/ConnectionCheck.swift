@@ -64,15 +64,15 @@ enum ConnectionCheck {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         // A custom address goes through the client the chat uses for it, which repairs a doubled
         // `data:` stream, so the test passes or fails as the chat would.
-        let endpoint = provider == .custom ? CustomEndpointClient() : nil
+        // A connection check runs before a conversation exists. Match the chat loop's session
+        // cache-key policy so strict custom endpoints fail or pass here the same way as real chat.
+        let probeSessionID = UUID().uuidString
+        let endpoint = provider == .custom ? (OpenCodeGoRouting.endpointClient(for: model, sessionID: probeSessionID) ?? CustomEndpointClient()) : nil
         let probe = Probe(inner: endpoint ?? DefaultProviderHTTPClient())
         let cancel = CancellationToken()
         var options = SimpleStreamOptions()
         options.apiKey = key.isEmpty && provider == .custom ? "none" : key
         if provider == .custom, model.reasoning { options.reasoning = .low }
-        // A connection check runs before a conversation exists. Match the chat loop's session
-        // cache-key policy so strict custom endpoints fail or pass here the same way as real chat.
-        let probeSessionID = UUID().uuidString
         options.sessionId = PiLoop.sessionCacheKey(for: provider, model: model, sessionID: probeSessionID)
         options.headers = openCodeSessionHeaders(model: model, sessionId: probeSessionID, headers: options.headers)
         options.maxTokens = 16

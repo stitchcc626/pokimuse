@@ -1,5 +1,7 @@
 import AppIntents
 
+// `table: nil ?? "Entry"` is the Entry strings table; the `??` keeps the `table:` argument runtime-valued
+// in const-values so x86sim's App Intents metadata extractor accepts it (see Shared/PokiEntry.swift).
 /// Starts a task in Poki's chat without opening Poki, the way a reply from Poki's notification does.
 /// Ordinary tasks can open the chat if they need attention. Split View tasks report an error in the
 /// shortcut itself so a failed start cannot replace one of the owner's two apps.
@@ -15,26 +17,26 @@ struct SendTaskToPokiIntent: ForegroundContinuableIntent {
         var errorDescription: String? { String(localized: words) }
     }
 
-    static let title = LocalizedStringResource("Send Task to Poki", table: "Entry")
-    static let description = IntentDescription(LocalizedStringResource("Gives Poki a task to do on this iPhone. Poki is an assistant that uses the apps on this iPhone the way you would, tapping and typing for you, and tells you when it is done.", table: "Entry"))
+    static let title = LocalizedStringResource("Send Task to Poki", table: nil ?? "Entry")
+    static let description = IntentDescription(LocalizedStringResource("Gives Poki a task to do on this iPhone. Poki is an assistant that uses the apps on this iPhone the way you would, tapping and typing for you, and tells you when it is done.", table: nil ?? "Entry"))
     static let openAppWhenRun = false
     @available(iOS 26.0, *)
     static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
     // The Action Button and the Lock Screen work while the iPhone is locked: no task starts before it is unlocked.
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
-    @Parameter(title: LocalizedStringResource("Task", table: "Entry"),
-               description: LocalizedStringResource("What Poki should do, in your own words, with every detail you gave, such as the app to use, names, times and amounts.", table: "Entry"),
-               requestValueDialog: IntentDialog(LocalizedStringResource("What should Poki do?", table: "Entry")))
+    @Parameter(title: LocalizedStringResource("Task", table: nil ?? "Entry"),
+               description: LocalizedStringResource("What Poki should do, in your own words, with every detail you gave, such as the app to use, names, times and amounts.", table: nil ?? "Entry"),
+               requestValueDialog: IntentDialog(LocalizedStringResource("What should Poki do?", table: nil ?? "Entry")))
     var task: String
 
-    @Parameter(title: LocalizedStringResource("Use Split View", table: "Entry"),
-               description: LocalizedStringResource("Off unless you ask for Split View. When on, Poki works in the two apps open side by side.", table: "Entry"),
+    @Parameter(title: LocalizedStringResource("Use Split View", table: nil ?? "Entry"),
+               description: LocalizedStringResource("Off unless you ask for Split View. When on, Poki works in the two apps open side by side.", table: nil ?? "Entry"),
                default: false)
     var inSplitView: Bool
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Send \(\.$task) to Poki", table: "Entry") { \.$inSplitView }
+        Summary("Send \(\.$task) to Poki", table: nil ?? "Entry") { \.$inSplitView }
     }
 
     init() {}
@@ -44,26 +46,26 @@ struct SendTaskToPokiIntent: ForegroundContinuableIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         guard let chat = AskPoki.chat, let app = AskPoki.app else {
-            return try await needsAttention(LocalizedStringResource("Poki wasn’t ready. Try again in a moment.", table: "Entry"))
+            return try await needsAttention(LocalizedStringResource("Poki wasn’t ready. Try again in a moment.", table: nil ?? "Entry"))
         }
         if chat.running || ChatModel.delegatedBusy != nil || app.voice.isOn {
-            let words = inSplitView ? LocalizedStringResource("Poki is busy. Wait for the current task to finish and try again.", table: "Entry")
-                : LocalizedStringResource("Poki is still busy, so this task didn’t start. Here is what Poki is doing.", table: "Entry")
+            let words = inSplitView ? LocalizedStringResource("Poki is busy. Wait for the current task to finish and try again.", table: nil ?? "Entry")
+                : LocalizedStringResource("Poki is still busy, so this task didn’t start. Here is what Poki is doing.", table: nil ?? "Entry")
             return try await needsAttention(words)
         }
         if inSplitView, !app.sessionOn || app.automationPath != .inProcess {
-            return try await needsAttention(LocalizedStringResource("Turn on Poki with on-device automation, then open the two apps in Split View and run the shortcut again.", table: "Entry"))
+            return try await needsAttention(LocalizedStringResource("Turn on Poki with on-device automation, then open the two apps in Split View and run the shortcut again.", table: nil ?? "Entry"))
         }
         if inSplitView, !ModelKeys.hasUsableKey {
-            return try await needsAttention(LocalizedStringResource("Choose a model in Poki’s settings, then return to Split View and try again.", table: "Entry"))
+            return try await needsAttention(LocalizedStringResource("Choose a model in Poki’s settings, then return to Split View and try again.", table: nil ?? "Entry"))
         }
         AppLog.shared.add("chat", "\(inSplitView ? "Split View task" : "task") from a shortcut (\(task.count) characters)")
         chat.send(task, inSplitView: inSplitView)
         guard chat.running else {
-            return try await needsAttention(LocalizedStringResource("Poki couldn’t start the task. The chat says why.", table: "Entry"))
+            return try await needsAttention(LocalizedStringResource("Poki couldn’t start the task. The chat says why.", table: nil ?? "Entry"))
         }
         guard app.sessionOn else {
-            return try await needsAttention(LocalizedStringResource("Poki started the task. Turn Poki on so it can act on the phone.", table: "Entry"))
+            return try await needsAttention(LocalizedStringResource("Poki started the task. Turn Poki on so it can act on the phone.", table: nil ?? "Entry"))
         }
         return .result()
     }
@@ -87,13 +89,11 @@ struct PokiShortcuts: AppShortcutsProvider {
         AppShortcut(intent: TalkHereIntent(),
                     phrases: ["\(.applicationName) Voice", "Talk to \(.applicationName)", "Start talking to \(.applicationName)",
                               "Hi \(.applicationName)", "Hey \(.applicationName)"],
-                    shortTitle: LocalizedStringResource("Poki Voice", table: "Entry"), systemImageName: "waveform.circle")
+                    shortTitle: LocalizedStringResource("Poki Voice", table: nil ?? "Entry"), systemImageName: "waveform.circle")
         AppShortcut(intent: SendTaskToPokiIntent(),
                     phrases: ["Send a task to \(.applicationName)", "Give \(.applicationName) a task"],
-                    shortTitle: LocalizedStringResource("Send Task", table: "Entry"), systemImageName: "paperplane")
+                    shortTitle: LocalizedStringResource("Send Task", table: nil ?? "Entry"), systemImageName: "paperplane")
     }
-
-    static let shortcutTileColor: ShortcutTileColor = .blue
 }
 
 #if POKI_SIRI_TOOLS

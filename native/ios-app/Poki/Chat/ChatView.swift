@@ -59,6 +59,7 @@ struct ChatView: View {
 
     /// The message field has the keyboard.
     @State private var writing = false
+    @State private var contextSheet = false
     @State private var prepareTask: Task<Void, Never>?
     @State private var composerSettingsPresented = false
     /// Plus's sheet is up: apps, photos, files and connectors.
@@ -205,6 +206,12 @@ struct ChatView: View {
         }
         .bottomBar(softEdge: true) {
             if !bare { VStack(spacing: 8) {
+                if !home {
+                    ContextUsageStrip(usage: chat.tokenUsage, usedTokens: chat.contextUsedTokens,
+                                      budget: chat.contextBudget, onTap: { contextSheet = true })
+                        .frame(maxWidth: 720)
+                        .padding(.horizontal, 18)
+                }
                 asks
                 if chat.waitingForSplitView {
                     Label(ActivityWords.local("Waiting for Split View"), systemImage: "rectangle.split.2x1")
@@ -293,6 +300,9 @@ struct ChatView: View {
             if was, !now, endedWell { DoneLinger.shared.celebrate() }
         }
         .onChange(of: MessageFieldAsk.shared.pending, initial: true) { if MessageFieldAsk.shared.take() { writing = true } }
+        .sheet(isPresented: $contextSheet) {
+            PokimuseContextView(chat: chat)
+        }
     }
 
     /// A result card's taps: select an item, or send a button's sentence as your message.

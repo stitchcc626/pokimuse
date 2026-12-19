@@ -237,6 +237,7 @@ enum ModelProvider: String, CaseIterable, Identifiable, Sendable {
         let provider = self == .chatgpt && CodexAccount.readAccessToken(service: resolvedCodexService, home: resolvedCodexHome) != nil ? "openai-codex" : piProvider
         guard let piProvider = provider else { return nil }
         if self == .custom {
+            if let go = OpenCodeGoRouting.piModel(forChoice: id, storage: resolvedStorage) { return go }
             if let customURL {
                 let base = customURL.trimmingCharacters(in: .whitespaces)
                 guard !base.isEmpty, !id.isEmpty else { return nil }

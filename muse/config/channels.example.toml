@@ -1,0 +1,31 @@
+# Chat channel example (Feishu, DingTalk, WeCom, Telegram).
+# Copy the sections you need into your own config.toml (MUSE_CONFIG=...).
+# Secrets are read from environment variables, never committed. All channels start disabled.
+# SDK extras (only for real bots):
+#   pip install 'lark-oapi>=1.5,<2' 'dingtalk-stream>=0.24,<1' 'wecom-aibot-sdk-python>=0.1.7,<0.2'
+# Telegram needs no extra SDK (httpx long polling).
+
+[channels.feishu]
+enabled = false
+app_id = "${FEISHU_APP_ID}"
+app_secret = "${FEISHU_APP_SECRET}"
+domain = "feishu"
+allow_from = []
+
+[channels.dingtalk]
+enabled = false
+client_id = "${DINGTALK_CLIENT_ID}"
+client_secret = "${DINGTALK_CLIENT_SECRET}"
+allow_from = []
+
+[channels.wecom]
+enabled = false
+bot_id = "${WECOM_BOT_ID}"
+secret = "${WECOM_SECRET}"
+allow_from = []
+
+[channels.telegram]
+enabled = false
+bot_token = "${TELEGRAM_BOT_TOKEN}"
+allow_from = []
+group_policy = "mention"

@@ -11,19 +11,44 @@ enum AccountDecisions {
     /// OpenAI's decision model, on its Decisions API.
     static let luna = "gpt-6-luna"
 
-    /// Custom providers have their own pages now and are not offered here yet: a pick left from when
-    /// the one custom account could decide reads as Off.
-    static func canDecide(_ provider: ModelProvider) -> Bool { provider != .custom && ModelAccounts.canChat(provider) }
+    /// OpenCode Go providers decide like any other account: the prompt goes as text through the same
+    /// per-model routing the chat uses. Other custom providers are not offered here yet.
+    static func canDecide(_ provider: ModelProvider) -> Bool {
+        if provider == .custom { return goProviders().isEmpty == false }
+        return ModelAccounts.canChat(provider)
+    }
+
+    /// The authenticated OpenCode Go providers on this iPhone.
+    private static func goProviders() -> [CustomProvider] {
+        CustomProviders.all.filter { OpenCodeGo.isGo($0) && $0.primary != nil && CustomProviders.key($0.id) != nil }
+    }
 
     /// The account's models that can decide: Luna first for an OpenAI API key, then its chat models,
     /// the fast ones first.
     static func models(_ provider: ModelProvider) -> [ChatModelChoice] {
+        if provider == .custom {
+            // One entry per Go chat model, named by the chat's custom choice id so a pick survives.
+            var seen = Set<String>()
+            var out: [ChatModelChoice] = []
+            for custom in goProviders() where OpenCodeGo.isGo(custom) {
+                for model in OpenCodeGoModels.chatModels(providerID: custom.id) {
+                    let id = CustomProviders.choiceID(custom.id, model.id)
+                    guard seen.insert(id).inserted else { continue }
+                    out.append(ChatModelChoice(id: id, name: model.name.isEmpty ? model.id : model.name))
+                }
+            }
+            return out
+        }
         let own = provider == .openai ? [ChatModelChoice(id: luna, name: "GPT-6 Luna")] : []
         return own + ModelCatalog.all(provider).filter { $0.id != luna }
     }
 
     static func name(_ provider: ModelProvider, _ model: String) -> String {
-        models(provider).first { $0.id == model }?.name ?? CustomProviders.parse(model)?.model ?? model
+        if let known = models(provider).first(where: { $0.id == model })?.name { return known }
+        if let parsed = CustomProviders.parse(model) {
+            return OpenCodeGoModels.displayName(parsed.model, providerID: parsed.provider)
+        }
+        return model
     }
 
     /// The decider for an account's model. An account that is gone gives no answer when asked, which
@@ -46,7 +71,8 @@ enum AccountDecisions {
         var options = SimpleStreamOptions()
         options.apiKey = key
         options.headers = openCodeSessionHeaders(model: model, sessionId: UUID().uuidString, headers: options.headers)
-        options.maxTokens = 400
+        // Go models can spend part of the budget thinking before the one-line decision: leave room.
+        options.maxTokens = provider == .custom ? 1_200 : 400
         options.maxRetries = 0
         options.timeoutMs = 10_000
         let context = Context(messages: [.user(UserMessage(content: .text(instructions + "\n\n" + prompt)))])

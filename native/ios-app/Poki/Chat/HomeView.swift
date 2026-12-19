@@ -580,6 +580,9 @@ struct HomePage<Footer: View>: View {
                     .picturePlace(.home)
                     .padding(.bottom, 4)
                 HomeGreetingView(date: greetedAt)
+                // Mode choice (pokimuse): Poki automation, Muse sandbox, or Auto, persisted; the
+                // Auto line shows the model's pick and sanitized reason, or the heuristic fallback.
+                HomeModePicker()
                 footer()
             }
             .multilineTextAlignment(.center)

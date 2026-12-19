@@ -1,0 +1,39 @@
+# Muse local integration config (no secrets, no real accounts required).
+# Used by muse/bin/*.sh as the default agent config. Override with MUSE_CONFIG=/path
+# or copy this file and edit. Values are upstream nanoMuse config.toml keys.
+
+[llm]
+# Empty on purpose: Web UI / relay smoke tests run without a model key.
+# Set a key through the Web UI (vault), or export DEEPSEEK_API_KEY / OPENAI_API_KEY,
+# or reference an environment variable here: api_key = "${DEEPSEEK_API_KEY}".
+
+[server]
+host = "127.0.0.1"      # loopback only by default; external bind needs explicit opt-in + auth
+port = 8788             # relay uses 8787, so the agent/Web UI uses 8788
+auth = true             # bearer token stored in <data_dir>/server_token (0600)
+token = ""              # empty: generated once on first start
+cors_origins = []       # no cross-origin API access; Web UI is served same-origin
+update_check = false    # no outbound update checks in the local/offline setup
+
+[cloud]
+base_url = "http://127.0.0.1:8787"   # local relay; override with NANOMUSE_CLOUD_BASE_URL
+required = false
+models = false
+sync = false
+
+[hub]
+enabled = true          # hub client connects to the signed-in relay's WS /v1/hub
+remote_control = true   # set false to keep the device visible but refuse remote tasks
+name = ""
+
+[browser]
+enabled = false
+
+[gui]
+enabled = false
+
+[hands]
+enabled = false
+
+[connectors.search]
+# No outbound search during smoke tests; configure a provider/key in the Web UI later.

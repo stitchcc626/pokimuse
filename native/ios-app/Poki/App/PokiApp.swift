@@ -360,7 +360,17 @@ struct RootView: View {
             if let message = model.signer.installMessage {
                 UpdateFinishView(message: message, needsReopen: model.signer.needsReopen)
             } else {
-                navigation
+                ZStack {
+                    navigation
+                    // The Muse sandbox is a full-screen layer over the existing app, so Poki
+                    // automation, setup, and every existing entry stay mounted and reachable
+                    // (the Muse screen's back button returns to them for this session).
+                    if model.modes.showsMuse, !welcoming {
+                        MuseModeView()
+                            .transition(.opacity)
+                            .zIndex(10)
+                    }
+                }
             }
         }
         .fullScreenCover(
@@ -424,6 +434,8 @@ struct RootView: View {
         .task {
             LoopbackShortcut.shared.start(model: model)
             InProcessProbe.shared.startFromLaunchArguments(model: model)
+            // Probes a saved Muse relay once and runs the Auto-mode decision once per launch.
+            model.modes.start()
         }
         .alert(model.connectionAsk.map { AppLocalization.text(LocalizedStringResource("Allow \($0.client) to connect?")) } ?? "",
                isPresented: Binding(get: { model.connectionAsk != nil }, set: { if !$0 { model.answerConnection(false) } }),
@@ -495,6 +507,7 @@ struct RootView: View {
             #endif
         }
         .environment(\.pokiGlassDeferred, glassDeferred)
+        .environment(\.modeController, model.modes)
         // A conversation archived or deleted (in the list or in Settings) is not left open on screen.
         .onChange(of: SessionStore.shared.removed) { _, removed in
             if let removed { leave(removed.id) }

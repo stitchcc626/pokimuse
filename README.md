@@ -1,77 +1,80 @@
 # PokiMuse
 
-**PokiMuse 0.0.1-beta** 是一个独立、开源的 iPhone 个人 Agent 实验版：以 [Poki](https://github.com/JosssphZhou/poki) 的原生 iPhone 操作能力为底座，吸收 [nanoMuse](https://github.com/nano-muse/nanoMuse) 的记忆/目标/例程理念，并把 **OpenCode Go** 做成开箱可用的一等模型账户。
+**PokiMuse 0.1.0-alpha** 是 [Poki](https://github.com/JosssphZhou/poki) 原生 iPhone Agent 与 [nanoMuse](https://github.com/nano-muse/nanoMuse) 个人 Agent 能力的融合迭代版。当前提供可直接侧载的 arm64 无签名 IPA（全能签重签）。
 
-> 本项目与 Apple、Poki 上游作者、nanoMuse 上游作者均无隶属或背书关系。Poki 的熊形品牌素材不包含在本项目的品牌资源中；PokiMuse 使用自行生成的新图标与启动图。
+> 本项目与 Apple、Poki 上游作者、nanoMuse 上游作者均无隶属或背书关系。Poki 的熊/图标等品牌素材未复用；PokiMuse 使用自行生成的新图标。
 
-## 0.0.1-beta 包含什么
+## 0.1.0-alpha 功能
 
-- **Poki 原生 iPhone Agent 主干**：真实屏幕读取与点击输入链路、自动化审批、Live Activity、聊天/声音/连接器、记忆 **Memory**、例程、PokiCore 与 PokiLauncher 均保留。
-- **OpenCode Go 一等支持（新增）**：`Add Provider` 顶部出现 `OpenCode Go` 一键预设，自动填入当前官方网关、Chat Completions 风格和默认模型 `deepseek-v4.1-flash`。保存 API Key 后，供应商详情页显示 5 小时 / 每周 / 每月三档用量与重置时间。
-- **Muse Goals（移植自 nanoMuse 理念）**：在 `Settings → Muse Goals` 管理目标标题、说明、进度、截止日期和完成状态。活动目标保存在本机，并作为背景优先级注入每个任务提示词；它们不会自行发起任务。
-- **新的品牌与构建适配**：显示名 `PokiMuse`、Bundle ID `io.github.stitchcc626.pokimuse`、版本 `0.0.1`（build 1），含 Linux/WSL 可复现构建脚本。
+### 三模式首页
+- **Poki 自动化**：现有 Poki 手机操作、审批、Live Activity、Memory、例程与模型账户。
+- **Muse 沙箱**：配置的 Muse Relay/Agent Web UI 可达时，直接加载该地址的同源 Web UI；未配置或不可达时回退到随包内置的 nanoMuse 静态 Web UI。完整原生 Muse/iSH 沙箱与执行中往返切换属于下一阶段。
+- **自动**：由当前模型选择初始模式并记录理由，失败时启发式回退。
 
-完整取舍与调查材料见 [docs/merge/MERGE_PLAN.md](docs/merge/MERGE_PLAN.md)、[poki-analysis.md](docs/merge/poki-analysis.md)、[nanomuse-analysis.md](docs/merge/nanomuse-analysis.md)、[opencodego-analysis.md](docs/merge/opencodego-analysis.md)。
+### OpenCode Go 一等支持
+- `Add Provider → OpenCode Go` 一键预设（官方网关 `https://opencode.ai/inference/go/openai/v1`、默认模型 `deepseek-v4.1-flash`）。
+- 按模型 `recommended_api` 路由：Chat Completions / Responses / Anthropic Messages；Gemini 通过 Go 的 Chat Completions 翻译。
+- Chat、Voice（本机听写 → 文本模型 → iOS 朗读回退）、Decisions、Senses 四类用途都可选 Go 模型。
+- 供应商详情页显示 5 小时 / 每周 / 每月用量与重置时间；所有 Go 请求固定 `opencode.ai` 主机并拒绝跨源重定向。
 
-## 安装 0.0.1-beta IPA
+### 更新、文件、插件与系统能力
+- **更新中心**：Gitee 为主、GitHub 回退；展示更新说明；IPA 下载有进度、暂停/续传、SHA-256 与长度校验（无可信摘要的资产会被拒绝）；历史版本列表可分享旧 IPA 供全能签回滚。
+- **文件与沙箱**：应用文件管理器（仅 Documents 与专用用户目录，隐藏配对/备份/日志/更新包等敏感项）+ 受限沙箱文件管理器 + 纯 Swift 独立沙箱 CLI（`pwd/ls/cd/cat/mkdir/touch/rm/cp/mv/echo/find/grep/clear/help` 等，canonical 路径 + 符号链接/硬链接防护）。
+- **技能与插件**：复用现有 Skills；支持 JSON/ZIP 插件包导入、安全限额、启停与删除；插件提示词仅作为低优先级附加块注入。
+- **上下文与用量**：会话页 token 用量/上下文占用条、服务端用量与估算区分、手动/自动压缩、压缩前存档与恢复。
+- **权限中心**：聚合自动化、审批、屏幕历史、通知、麦克风、语音识别、相机、照片、本地网络、后台刷新与定位状态，并跳转到对应设置。
+- **备份与恢复**：显式允许列表导出、版本与 SHA-256 校验、merge/replace、覆盖前自动快照；不导出 Keychain、模型 Key、设置保险库、日志等敏感数据。
+- **日志中心**：按级别/来源/日期/关键词筛选、详情、脱敏导出、清理与 2 MB×5 份轮转；审计事件另行保留。
+- **模型破甲**：开关默认关闭；可编辑/恢复默认破甲词（4000 字符上限），作为附加系统指令注入任务与聊天提示词，不覆盖系统规则与审批。
 
-1. 从 `dist/PokiMuse-0.0.1-beta.ipa` 取得安装包（arm64、无签名）。
-2. 在 iPhone 上用「全能签」或其他自签工具重签并安装。外部版（External）不使用 Network Extension，适合免费 Apple ID；自动化仍需要按 Poki 上游要求开启 Developer Mode、Automation Mode，并配置指向 `10.7.0.1` 的外部连接（例如 LocalDevVPN）。
-3. 首次打开后按应用内 Setup 完成模型账户与权限设置。
+### App Intents 元数据
+- 修复了 x86sim 下 App Intents 元数据生成：处理 `table:` const-value 形式、合并重复声明的 const-values、并补装 SiriSSUKitModel 资源。
+- 构建产物含 `Poki.app/Metadata.appintents/{extract.actionsdata,version.json,root.ssu.yaml}`；`autoShortcuts = [TalkHereIntent, SendTaskToPokiIntent]`，12 个 actions；Widget 9 个 actions。
 
-**兼容性**：iOS 18 或更高；IPA 为 `PokiMuse.app`，主二进制名仍是 `Poki`（沿用上游 target 名）。App Intents 元数据在本机工具链上被跳过，App Shortcuts 可能不注册，但不影响启动、聊天与已有界面。
+### nanoMuse 后端接入
+`third_party/nanoMuse` 保留完整上游；`muse/` 提供一键脚本与测试：
+- `bash muse/bin/muse-up.sh start|status|stop`（默认回环：relay 8787、agent/Web UI 8788）
+- `muse/bin/muse-agent.sh`、`muse-relay.sh`、`muse-hub.sh`、`muse-web.sh`、`muse-channels.sh`、`muse-desktop.sh` / `.ps1`
+- `bash muse/bin/muse-smoke.sh` 与 `docs/merge/MUSE_INTEGRATION.md`
 
-## 配置 OpenCode Go
+## 安装
 
-1. 在 [OpenCode Console](https://opencode.ai/console) 订阅 Go / Go Plus / Go Teams，或在控制台创建能调用 Go 模型的 API Key。
-2. 打开 `Settings → Models → Add Provider → OpenCode Go`。预设已经填好：
-   - Base URL：`https://opencode.ai/inference/go/openai/v1`
-   - API：Chat Completions
-   - 默认模型：`deepseek-v4.1-flash`
-3. 粘贴以 `oc_sk_` 开头的 API Key 并保存。应用会测试连接并读取该 Key 可见的模型列表；按需在 `In Use` 里选择 Chat/Voice/Decisions/Senses 使用的模型。
-4. 进入该供应商详情页查看 **OpenCode Go Usage**：5 小时、每周、每月三档用量和重置时间，可手动刷新。
+1. 取得 [dist/PokiMuse-0.1.0-alpha.ipa](dist/PokiMuse-0.1.0-alpha.ipa)（arm64、无签名；版本 0.1.0 build 1，最低 iOS 18.0）。
+2. 用全能签等工具重签安装。External 版不使用 Network Extension，适合免费 Apple ID。
+3. 自动化仍需要按上游 Poki 要求开启 Developer Mode / Automation Mode，并配置指向 `10.7.0.1` 的外部连接（如 LocalDevVPN）。
 
-说明：OpenCode 官方要求客户端发送稳定的 `x-opencode-session`。Poki 的 custom endpoint 代码已对 `opencode.ai` 主机自动附加该会话头与客户端标识，本次合并沿用。API Key 仍只保存在本机 Keychain。
-
-## 从源码构建（WSL / Linux + simbox 无 Xcode 工具链）
-
-本机已验证路径为 WSL Ubuntu + simbox/x86sim + 完整 Darwin SDK + Swift Build。仓库提供：
-
-- `tools/pokimuse-build/make-assets-linux.py`：生成新品牌 AppIcon、AccentColor、PokiIcon、最小 LaunchScreen（用 Pillow 绘制，不依赖 macOS CoreGraphics）。
-- `tools/pokimuse-build/stubs/`：Codex Voice 的可链接 fallback；未构建真实 PokiLauncher 时也可用 launcher fallback。
-- `tools/pokimuse-build/build-ipa.sh`：生成工程、准备静态库、`xcodebuild`、打包并输出到 `dist/`。
+## 从源码构建（WSL / Linux simbox）
 
 ```bash
-# 在 WSL 的仓库根目录
+# 仓库根目录（WSL）
 bash tools/pokimuse-build/build-ipa.sh
 ```
 
-默认使用 `project-external.yml`（无 Network Extension）。若本机已按上游方式构建真实的 `native/launcher/target/aarch64-apple-ios/release/libpoki_launcher.a`，脚本会优先使用它；否则编译 fallback 并在输出中标注。详细环境要求与手工步骤见 [tools/pokimuse-build/README.md](tools/pokimuse-build/README.md)。
+脚本会生成 XcodeGen 工程、去重 Swift const-values、构建并补写/校验 App Intents 元数据、产出 `dist/PokiMuse-0.1.0-alpha.ipa` 与构建信息。需要 simbox/x86sim、完整 Darwin SDK、XcodeGen 与 Swift Build。详见 [tools/pokimuse-build/README.md](tools/pokimuse-build/README.md)。
 
 ## 仓库布局
 
 | 路径 | 内容 |
 | --- | --- |
-| `native/ios-app/` | PokiMuse 的 SwiftUI iOS 工程（Poki 上游主干 + 本次合并修改） |
-| `native/ios/` | PokiCore、PokiLoopback、RelayCheck |
-| `native/launcher/` | PokiLauncher Rust 静态库源码 |
-| `native/codex-voice/` | 上游 Codex Voice（本机构建以 stub 替代） |
-| `third_party/nanoMuse/` | nanoMuse 上游完整源码快照（GPL-3.0-or-later），供后续吸收 |
-| `docs/merge/` | 上游梳理、合并计划、OpenCode Go 实测记录 |
-| `tools/pokimuse-build/` | 资产生成、构建脚本与 fallback 静态库源码 |
-| `dist/` | 交付的 0.0.1-beta IPA |
+| `native/ios-app/` | PokiMuse SwiftUI iOS 工程（Poki 主干 + 三模式/新模块） |
+| `native/ios/`、`native/launcher/` | PokiCore、PokiLoopback、真实 Rust PokiLauncher |
+| `native/ios-app/Poki/{Modes,Updates,Sandbox,Plugins,Context,Permissions,Backup,LogsUI,Advanced}/` | 0.1.0-alpha 新模块 |
+| `muse/` | nanoMuse 的 Python agent、relay/hub、Web/Electron、渠道的启动脚本与测试 |
+| `third_party/nanoMuse/` | nanoMuse 上游完整快照（GPL-3.0-or-later） |
+| `docs/merge/` | 上游分析、合并计划、Muse 集成、审计与实现验证记录 |
+| `tools/pokimuse-build/` | 资产、构建、App Intents 元数据与 fallback 库脚本 |
+| `dist/` | 安装包与 `BUILD-INFO-*.json` |
 
-## 已知限制
+## 验证与已知限制
 
-- 本机没有真机重签环境：**IPA 尚未在物理 iPhone 上验证启动与自动化 Banner**。
-- 为在本机 WSL 构建，移除了 MLXSwiftLM / SwiftTransformers 依赖；`BacktapeModel` 会自动降级，因此本地下载模型功能不可用。聊天、OpenCode Go、目标、记忆、例程等不依赖它。
-- 默认以 C fallback 替代 Codex Voice 订阅语音后端；需要该后端时请按上游 `native/codex-voice/build.sh` 在 macOS 构建并用真实 `libpoki_codex_voice.a` 替换。
-- 若构建时未成功编出真实 PokiLauncher，则使用 launcher fallback：应用可启动与聊天，但依赖 launcher 的自动化/自签/历史读取能力不可用。请以 `dist/BUILD-INFO.json` 中的 `launcher` 字段为准。
-- nanoMuse 的 Python agent、relay/hub、Web/Electron 壳和聊天渠道未并入 0.0.1-beta，只保留完整上游快照。
+- 0.1.0-alpha 已通过 WSL `xcodebuild` 构建、`verify-ipa.sh`（`IPA_VERIFY_OK`）、App Intents 元数据检查（日志无 `LM_SKIP_METADATA_EXTRACTION`）与结构检查；详见 [IMPLEMENTATION-0.1.0-alpha.md](docs/merge/IMPLEMENTATION-0.1.0-alpha.md) 与 [AUDIT-0.1.0-alpha.md](docs/merge/AUDIT-0.1.0-alpha.md)。
+- **未在物理 iPhone 上重签启动验证**；Muse WebView 实际渲染、权限交互与更新下载续传需真机/模拟器进一步验证。
+- 单元测试证据以各模块测试文件、Linux Swift 逻辑测试与审计报告为准；Xcode 模拟器 XCTest 全量套件未运行。
+- 本阶段不包含：完整原生 Muse/iSH 沙箱移植、执行中三模式往返切换、hub 跨设备任务全链路、Electron/WSL 桌面壳实际启动、真实飞书/钉钉/企微/Telegram 凭据联调。
+- 为 WSL 构建移除了 MLX 本地模型依赖；Codex 订阅语音为 C fallback；App Intents 元数据已生成，但 App Shortcuts 在真机上的实际注册仍待真机确认。
 
 ## 许可与致谢
 
-- 本仓库以 Poki 为主干，按 Poki 上游的 **AGPL-3.0-only** 分发；请保留原始版权、来源与许可证文本，网络分发时按 AGPL 提供对应源码。
-- `third_party/nanoMuse/` 保留其 **GPL-3.0-or-later** 许可证与 NOTICE；PokiMuse 0.0.1-beta 未把 nanoMuse 的 Python 代码链接进 IPA。
-- Poki 是非官方开源项目，与 Apple 无关；Poki 的熊/图标/宣传素材由上游品牌条款单独约束，本次未复用，详见 `docs/upstream/README.poki.md` 与 `BRAND.md`。
-- 感谢 Joseph Zhou 与 Poki 贡献者、nanoMuse 贡献者，以及 OpenCode 团队公开的 Go API 文档。
+- 主仓库基于 Poki，按 **AGPL-3.0-only** 分发；保留原始版权、来源与许可证，网络分发时按 AGPL 提供对应源码。
+- `third_party/nanoMuse` 保留其 **GPL-3.0-or-later** 许可证与 NOTICE；`muse/` 集成脚本按其上游约束使用。
+- 感谢 Joseph Zhou 与 Poki 贡献者、nanoMuse 贡献者、OpenCode 团队。

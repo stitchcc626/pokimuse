@@ -1,5 +1,6 @@
 import Foundation
 import PiSwiftAI
+import PiSwiftAgent
 import PokiCore
 import SwiftUI
 
@@ -335,6 +336,15 @@ final class ChatModel {
     /// The model's side of the conversation: pi's loop (ESP-177), or for Anthropic and OpenAI with
     /// `-chatEngine direct`, the provider's own API in its own form.
     private var loop: PiLoop?
+    /// Token usage for this conversation: server-reported usage and clearly marked local estimates.
+    private(set) var tokenUsage = SessionUsage()
+    /// Metadata of the private context archives written before compactions.
+    private(set) var contextArchives: [ContextArchiveInfo] = []
+    /// The compaction currently replacing earlier messages in the model context.
+    private(set) var contextCompaction: ContextCompactionState?
+    /// Seed messages for the next PiLoop after a compaction or a restored archive.
+    private var pendingContextSeed: [AgentMessage]?
+    private let contextArchiveStore: ContextArchiveStore
     /// For the log's line at the end of each task: when it began, the tool calls, finish_task's verdict.
     private var taskStart = Date()
     private var toolCalls = 0
@@ -401,11 +411,13 @@ final class ChatModel {
     static let maxTurns = 500
 
     init(app: AppModel, kind: SavedSession.Kind = .poki, requester: String? = nil, sessionID: String? = nil,
-         store: SessionStore? = nil, localization: AppLocalization = .shared) {
+         store: SessionStore? = nil, localization: AppLocalization = .shared,
+         contextArchiveStore: ContextArchiveStore = .applicationSupport) {
         let store = store ?? .shared
         self.app = app
         self.store = store
         self.localization = localization
+        self.contextArchiveStore = contextArchiveStore
         if let sessionID { self.sessionID = sessionID }
         self.kind = kind
         self.requester = requester
@@ -503,6 +515,10 @@ final class ChatModel {
         pendingCountedScroll = nil
         calls = []
         planID = nil; noteID = nil; cardID = nil; modelPlan = nil
+        tokenUsage = SessionUsage()
+        contextArchives = []
+        contextCompaction = nil
+        pendingContextSeed = nil
         sessionID = UUID().uuidString.lowercased()
         greet()
     }
@@ -530,6 +546,10 @@ final class ChatModel {
         sessionID = session.id
         calls = session.calls
         restoredSession = session
+        tokenUsage = session.contextUsage ?? SessionUsage()
+        contextArchives = session.contextArchives ?? []
+        contextCompaction = session.contextCompaction
+        pendingContextSeed = nil
         entries = session.entries.isEmpty ? greeting : session.entries
     }
 
@@ -876,6 +896,7 @@ final class ChatModel {
             add(.note(.problem(AppLocalization.text(LocalizedStringResource("pi has no model \(model) for \(provider.name).")))))
             return nil
         }
+        autoCompactContextIfNeeded(model: piModel)
         return PreparedSend(text: text, you: you, message: message, runSession: runSession, provider: provider, model: model,
                             continuation: continuation, countedScroll: countedScroll, isRetry: again,
                             inSplitView: inSplitView, asking: taskAsks, images: images, namedApps: namedApps,
@@ -1059,11 +1080,146 @@ final class ChatModel {
                                      includeAskUser: includeAskUser,
                                      rendersCards: rendersCards,
                                      resultCardMode: resultCardMode,
-                                     timing: timing) { [weak self] text in
+                                     timing: timing,
+                                     onUsage: { [weak self] report in
+            guard let self, self.runToken == token, self.sessionID == prepared.runSession else { return }
+            self.recordUsage(report)
+        }) { [weak self] text in
             guard let self, self.runToken == token else { return }
             self.markDelivered(prepared.you.id)
             self.awaitingModel = false
             if self.messageScroll == nil { self.add(.poki(text)) }
+        }
+    }
+
+    // MARK: Context management
+
+    /// The context window in force for the current conversation (reported limit, or the conservative default).
+    var contextBudget: ContextBudget {
+        ContextBudget.resolved(reportedWindow: tokenUsage.lastContextLimit > 0 ? tokenUsage.lastContextLimit : nil)
+    }
+
+    /// Context occupancy shown in the conversation: the latest reported/estimated context, or an
+    /// estimate of the live transcript before any response has been recorded.
+    var contextUsedTokens: Int {
+        if tokenUsage.lastContextTokens > 0 { return tokenUsage.lastContextTokens }
+        if let loop, !loop.messages.isEmpty { return ContextBridge.estimatedContextTokens(messages: loop.messages) }
+        return 0
+    }
+
+    /// True when there is a live transcript with older messages that a manual compaction could shorten.
+    var canCompactContext: Bool {
+        guard !running, let loop else { return false }
+        return loop.messages.contains { message in
+            if case .system = message { return false }
+            return true
+        }
+    }
+
+    private func recordUsage(_ report: ModelUsageReport) {
+        let budget = ContextBudget.resolved(reportedWindow: report.contextWindow ?? (tokenUsage.lastContextLimit > 0 ? tokenUsage.lastContextLimit : nil))
+        let record = UsageRecord(model: report.model, provider: report.provider, usage: report.usage,
+                                 source: report.source,
+                                 contextTokens: report.contextTokens > 0 ? report.contextTokens : tokenUsage.lastContextTokens,
+                                 contextLimit: budget.contextWindow)
+        tokenUsage.record(record)
+        persist()
+    }
+
+    /// Runs before a new model turn: compacts automatically when the configured ratio is enabled and
+    /// the live transcript (or last reported context) has reached it. Does nothing while busy.
+    private func autoCompactContextIfNeeded(model: Model) {
+        let ratio = ContextSettings.autoCompactRatio()
+        guard ratio > 0, !running, let loop, !loop.messages.isEmpty else { return }
+        let budget = ContextBudget(contextWindow: model.contextWindow)
+        let estimate = ContextBridge.estimatedContextTokens(messages: loop.messages)
+        let used = max(estimate, tokenUsage.lastContextTokens)
+        guard budget.shouldAutoCompact(used: used, ratio: ratio) else { return }
+        _ = compactContext(keepRecent: ContextSettings.keepRecent())
+    }
+
+    /// Replaces older messages with a summary while keeping every system prompt and the newest
+    /// `keepRecent` messages. The full pre-compaction transcript is archived in the app's private
+    /// Application Support directory first. If summarising or archiving fails, the active transcript
+    /// is left untouched.
+    @discardableResult
+    func compactContext(keepRecent: Int? = nil) -> ContextCompactionOutcome {
+        guard !running else { return .skipped("A task is running; compact when it ends.") }
+        guard let loop, !loop.messages.isEmpty else { return .skipped("The conversation has no messages to compact.") }
+        let originals = loop.messages
+        let contextMessages = ContextBridge.contextMessages(from: originals)
+        let keep = max(1, keepRecent ?? ContextSettings.keepRecent())
+        let modelID = ModelKeys.selectedModel
+        switch ContextCompactor.compact(messages: contextMessages, keepRecent: keep, model: modelID) {
+        case .skipped(let reason):
+            return .skipped(reason)
+        case .failed(let archive, let reason):
+            // Summary failure: keep the original messages active; still try to preserve the archive.
+            if (try? contextArchiveStore.save(archive)) != nil { rememberArchive(archive.info) }
+            persist()
+            return .failed(reason)
+        case .compacted(let compacted):
+            do {
+                try contextArchiveStore.save(compacted.archive)
+            } catch {
+                return .failed("Could not archive the pre-compaction history: \(error.localizedDescription)")
+            }
+            // Automatic compaction runs from prepareSend after the new (undelivered) user entry was
+            // appended; keep that pending message on the recent side so a restored session still sees it.
+            let cutoff: Date
+            if let last = entries.last, case .you(_, let delivered) = last.kind, !delivered {
+                cutoff = last.at.addingTimeInterval(-0.001)
+            } else {
+                cutoff = Date()
+            }
+            let state = ContextCompactionState(summary: compacted.summary, compactedAt: cutoff,
+                                               archiveID: compacted.archive.id, model: modelID,
+                                               replacedMessageCount: compacted.archive.replacedMessageCount,
+                                               keptMessageCount: compacted.archive.keptMessageCount)
+            rememberArchive(compacted.archive.info)
+            contextCompaction = state
+            pendingContextSeed = ContextBridge.compactedSeed(from: compacted, originals: originals)
+            self.loop = nil
+            let reduced = ContextCompactor.messagesAfterCompaction(summary: compacted.summary, kept: compacted.keptMessages)
+            tokenUsage.updateContext(tokens: TokenEstimator.contextTokens(messages: reduced), limit: contextBudget.contextWindow)
+            persist()
+            return .compacted(summary: compacted.summary,
+                              replacedMessages: compacted.archive.replacedMessageCount,
+                              keptMessages: compacted.archive.keptMessageCount,
+                              archiveID: compacted.archive.id)
+        }
+    }
+
+    /// Restores a private pre-compaction archive so the full earlier transcript is used again on the
+    /// next message. Returns an error message on failure, nil on success.
+    func restoreContextArchive(_ id: String) -> String? {
+        guard !running else { return "A task is running; restore when it ends." }
+        let archive: ContextArchive
+        do {
+            archive = try contextArchiveStore.load(id: id)
+        } catch {
+            return error.localizedDescription
+        }
+        guard let piModel = ModelKeys.selectedProvider.piModel(ModelKeys.selectedModel) else {
+            return "The selected model is not available."
+        }
+        let seed = ContextBridge.restoredSeed(from: archive, model: piModel)
+        pendingContextSeed = seed
+        loop = nil
+        contextCompaction = nil
+        let messages = ContextBridge.contextMessages(from: seed)
+        tokenUsage.updateContext(tokens: TokenEstimator.contextTokens(messages: messages),
+                                 limit: ContextBudget(contextWindow: piModel.contextWindow).contextWindow)
+        persist()
+        return nil
+    }
+
+    private func rememberArchive(_ info: ContextArchiveInfo) {
+        contextArchives.removeAll { $0.id == info.id }
+        contextArchives.insert(info, at: 0)
+        while contextArchives.count > 20 {
+            let dropped = contextArchives.removeLast()
+            try? contextArchiveStore.delete(id: dropped.id)
         }
     }
 
@@ -1201,13 +1357,24 @@ final class ChatModel {
            loop.model.baseUrl == model.baseUrl, loop.model.provider == model.provider, loop.model.api == model.api,
            loop.model.reasoning == model.reasoning, loop.hasCurrentCustomBackups, loop.sessionID == sessionID,
            !changedWorkspace { return loop }
-        // A different workspace starts without old screen evidence.
+        // A different workspace starts without old screen evidence. After a compaction or a restored
+        // archive, the next loop starts from that seed instead of the old transcript.
+        let carried: [AgentMessage]
+        if changedWorkspace {
+            carried = []
+            pendingContextSeed = nil
+        } else if let seed = pendingContextSeed {
+            carried = seed
+            pendingContextSeed = nil
+        } else {
+            carried = loop?.messages ?? []
+        }
         let next = PiLoop(provider: provider, model: model, sessionID: sessionID,
                           tools: Harness.toolSpecs(inSplitView: inSplitView, includeScreenHistory: true,
                                                    includeMemoryAttribution: true,
                                                    includeAskUser: asks && !inSplitView,
                                                    resultCardMode: .all),
-                          inSplitView: inSplitView, carrying: changedWorkspace ? [] : loop?.messages ?? []) { [weak self] call in
+                          inSplitView: inSplitView, carrying: carried) { [weak self] call in
             guard let self else { return PokiCore.ToolAnswer(text: "Task stopped. Action not executed.", jpeg: nil, isError: true) }
             return await self.perform(call)
         }

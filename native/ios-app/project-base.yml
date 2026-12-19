@@ -22,7 +22,7 @@ settings:
     POKI_BUNDLE_ID: io.github.stitchcc626.pokimuse
     POKI_APP_GROUP: group.io.github.stitchcc626.pokimuse
     POKI_DISPLAY_NAME: PokiMuse
-    MARKETING_VERSION: "0.0.1"
+    MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     # iPhone and iPad; on iPad (windows, Stage Manager) and on the iPhone Duo's inner display Poki

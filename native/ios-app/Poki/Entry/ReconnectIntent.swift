@@ -6,8 +6,8 @@ import AppIntents
 /// between stays open on cellular. The answer says whether a read came through, so the shortcut can
 /// wait for it and not guess a delay.
 struct ReconnectPokiIntent: AppIntent {
-    static let title = LocalizedStringResource("Reconnect Poki", table: "Entry")
-    static let description = IntentDescription(LocalizedStringResource("Poki opens its connection to this iPhone again and says whether it worked. The Poki Loopback shortcut uses it to repair the loopback.", table: "Entry"))
+    static let title = LocalizedStringResource("Reconnect Poki", table: nil ?? "Entry")
+    static let description = IntentDescription(LocalizedStringResource("Poki opens its connection to this iPhone again and says whether it worked. The Poki Loopback shortcut uses it to repair the loopback.", table: nil ?? "Entry"))
     static let openAppWhenRun = false
 
     init() {}

@@ -27,6 +27,29 @@ enum SensesModel {
         }
     }
 
+    /// Senses' online insights are chosen to run on the Chat model and the Chat model is an OpenCode
+    /// Go model. The Models page's Senses picker then shows that Go model as the one in use.
+    static func isUsingGoModel(in storage: PokiStorage = .live) -> Bool {
+        guard choice == .chat else { return false }
+        let provider = ModelKeys.selectedProvider(in: storage)
+        guard provider == .custom, let parsed = CustomProviders.parse(ModelKeys.selectedModel(in: storage)),
+              let custom = CustomProviders.provider(parsed.provider, storage: storage), OpenCodeGo.isGo(custom) else { return false }
+        return OpenCodeGoModels.isChatModel(parsed.model, providerID: custom.id, storage: storage)
+    }
+
+    /// Picks an OpenCode Go model for Senses. Senses' online insights run on the Chat model, so this
+    /// makes the Go model the chat's model too and turns the Chat Model insight path on. Returns false
+    /// when the provider or model is not an OpenCode Go chat model.
+    @discardableResult
+    @MainActor static func useGoModel(providerID: UUID, model: String, in storage: PokiStorage = .live) -> Bool {
+        guard let custom = CustomProviders.provider(providerID, storage: storage), OpenCodeGo.isGo(custom),
+              OpenCodeGoModels.isChatModel(model, providerID: providerID, storage: storage) else { return false }
+        ModelKeys.choose(.custom, model: CustomProviders.choiceID(providerID, model), in: storage)
+        SensesUse.shared.insightModel = .chat
+        ModelKeys.saved += 1
+        return true
+    }
+
     /// One answer from the chosen model, or nil.
     static func ask(_ text: String, instructions: String, using insightModel: SensesInsightModel? = nil) async -> String? {
         switch insightModel ?? choice {
@@ -34,7 +57,10 @@ enum SensesModel {
             return await BacktapeWriter.ask(text, instructions: instructions)
         case .chat:
             let provider = ModelKeys.selectedProvider
-            guard ModelKeys.hasUsableKey, let model = provider.piModel(ModelKeys.selectedModel) else { return nil }
+            guard ModelKeys.hasUsableKey, let model = provider.piModel(ModelKeys.selectedModel) else {
+                AppLog.shared.add("history", "senses insight: the chat model is not usable")
+                return nil
+            }
             let loop = PiLoop(provider: provider, model: model, tools: []) { _ in .init(text: "No tools.", jpeg: nil, isError: true) }
             let reply = Reply()
             let outcome = await loop.run(text, instructions: instructions, maxTurns: 1) { said in

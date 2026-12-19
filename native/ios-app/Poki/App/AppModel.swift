@@ -11,6 +11,9 @@ import notify
 @Observable
 final class AppModel {
     let storage: PokiStorage
+    /// Home modes (pokimuse): Poki automation, the Muse sandbox preview, or Auto. Owned here so
+    /// the root view and the home picker share one persisted state.
+    let modes: ModeController
     var setup: SetupState { didSet { setup.save(storage: storage) } }
     let identity: RelayIdentity
     /// The person's own relay (Connect). Poki has no default relay and sends nothing until one is set.
@@ -454,6 +457,7 @@ final class AppModel {
          loopback monitor: LoopbackMonitor? = nil, prepareDiskImageOnLaunch: Bool = true) {
         let resolvedStorage = storage ?? .live
         self.storage = resolvedStorage
+        self.modes = ModeController(defaults: resolvedStorage.defaults)
         self.loopback = monitor ?? LoopbackMonitor()
         self.setup = SetupState.load(storage: resolvedStorage)
         self.identity = RelayIdentity(storage: resolvedStorage, deferLoad: storage == nil)

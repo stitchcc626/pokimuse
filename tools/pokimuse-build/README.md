@@ -14,6 +14,7 @@ bash tools/pokimuse-build/build-ipa.sh
 3. 用 `project-external.yml` 生成 `PokiExternal.xcodeproj`（无 Network Extension，适配免费 Apple ID 与全能签）；
 4. 有真实 `libpoki_launcher.a` 时优先使用，否则编译 C fallback；Codex Voice 缺省使用 C fallback；
 5. 用 `xcodebuild`、`generic/platform=iOS`、arm64、关闭签名编译并打包。
+6. 编译后用 `ensure-appintents-metadata.sh` 为 `Poki.app` 与 `PlugIns/*.appex` 生成并校验 `Metadata.appintents`（详见下文）。
 
 ## 依赖环境
 
@@ -37,8 +38,45 @@ cargo build --release --locked --target aarch64-apple-ios --manifest-path native
 
 `native/codex-voice` 的真实构建会下载并编译整套 codex-rs，本机没有纳入。`build-ipa.sh` 在库缺失时编译 `stubs/poki_codex_voice_stub.c`，订阅语音后端不可用；如已有真实 `libpoki_codex_voice.a`，脚本不会覆盖它。
 
+## App Intents 元数据（App Shortcuts）
+
+x86sim 0.15.0 的 `appintentsmetadataprocessor` 不支持字面量 `table: "Entry"` 参数和
+`AppShortcutsProvider.shortcutTileColor`，拒绝时会触发 xcodebuild 以
+`LM_SKIP_METADATA_EXTRACTION=YES` 重试，App 里就没有 `Metadata.appintents`，App Shortcuts 不会注册。
+当前做法：
+
+- `Shared/PokiEntry.swift`、`Poki/Entry/*.swift` 里 App Intent 的字符串表写作
+  `table: nil ?? "Entry"`（运行期仍是 `"Entry"` 表，本地化不变）；这个表达式在 const-values 中记为
+  Runtime，x86sim 会安全跳过它（字面量、成员引用、静态函数调用都会被拒绝）。
+  `PokiShortcuts` 不再声明 `shortcutTileColor`。
+- swiftc 会把同一个类型写进多个 `.swiftconstvalues`：`Entry/TalkHereIntent.swift` 只含 extension，却引用
+  `Shared/PokiEntry.swift` 里的 `TalkHereIntent`，于是 `TalkHereIntent.swiftconstvalues` 里出现一个
+  没有属性的重复 `Poki.TalkHereIntent`，处理器报 `appears in more than one const values file`。
+  `appintents_metadata.py prune`（xcodebuild 前）和 `list` 会按「声明文件同名优先、属性多优先、较新优先」
+  只保留完整定义，从其它文件删掉重复项。
+- `build-ipa.sh` 先 prune 再 xcodebuild；若编译又写回重复项并导致该遍日志出现
+  `LM_SKIP_METADATA_EXTRACTION=YES`，会保存该遍日志为 `build/pokimuse-xcodebuild.skip-pass-N.log`，
+  重新 prune 后再跑（最多 3 遍）。最终 `build/pokimuse-xcodebuild.log` 若仍出现
+  `LM_SKIP_METADATA_EXTRACTION` 则失败（退出码 4）。
+- `ensure-appintents-metadata.sh <bundle> <objects-dir> [module]` 扫出该模块的
+  `*.swiftconstvalues`，按 typeName 去重（增量构建留下的同名旧文件只保留较新的一个），写入
+  `build/pokimuse-intents/<module>.SwiftConstValuesFileList`，再调用
+  `x86sim tool appintentsmetadataprocessor` 写入 `Metadata.appintents`（日志在同目录 `<module>.processor.log`），
+  最后校验 `extract.actionsdata`（含 SendTaskToPokiIntent、TalkHereIntent、ReconnectPokiIntent 与两条
+  App Shortcuts）和 `version.json` 非空。
+- `dist/BUILD-INFO.json` 的 `app_shortcuts` 记录提取到的 shortcut actionIdentifier。
+
+手工只跑元数据步骤（在 WSL 仓库根目录）：
+
+```bash
+bash tools/pokimuse-build/ensure-appintents-metadata.sh \
+  native/ios-app/build/pokimuse-external/Build/Products/Release-iphoneos/Poki.app \
+  native/ios-app/build/pokimuse-external/Build/Intermediates.noindex/PokiExternal.build/Release-iphoneos/Poki.build/Objects-normal/arm64 \
+  Poki
+```
+
 ## 说明
 
 - 新图标由脚本重新绘制，`pokimuse-icon-1024.png` 是已生成的捆绑副本，供无 Pillow 环境生成 catalog。
 - 生成出来的 `Poki/Assets.xcassets`、`Generated/`、`PokiExternal.xcodeproj` 与构建产物是上游 `.gitignore` 中的生成物，不进入版本库；以脚本为唯一入口即可重现。
-- App Intents 元数据在 x86sim 处理器下会跳过（App Shortcuts 可能不注册），不影响安装与主要功能。
+- 没有 AppShortcutsProvider 的扩展只要求 `extract.actionsdata` 有 action；`Poki.app` 还要求两条 App Shortcuts。

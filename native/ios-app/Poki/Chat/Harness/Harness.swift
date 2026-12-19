@@ -151,6 +151,9 @@ enum Harness {
         // Who Poki is comes first, then the phone's tool rules, then the browser's (#479). The
         // Senses merge (6600edd8) had put the tool rules ahead of the identity.
         [system, chatToolInstructions(includeScreenHistory: false), WebTools.instructions].joined(separator: "\n\n")
+        var parts = [system, chatToolInstructions(includeScreenHistory: false), WebTools.instructions]
+        if let owner = JailbreakMode.promptAdditions(for: .chat) { parts.append(owner) }
+        return parts.joined(separator: "\n\n")
     }
 
     static let splitViewInstructions = """
@@ -293,6 +296,8 @@ enum Harness {
             if countedScroll { parts.append(countedScrollSection(includeReply: countedScrollReply)) }
             if SensesContext.offered { parts.append(SensesContext.brief) }
             if ApprovalClassifier.mode == .reply { parts.append(replyApprovals) }
+            if let owner = JailbreakMode.promptAdditions(for: .task) { parts.append(owner) }
+            if let plugins = PluginCenter.shared.promptSection(for: task) { parts.append(plugins) }
             return (parts.joined(separator: "\n\n"), [])
         }
         let namedBundleIDs = AppIconStore.bundleIDs(namedIn: task)
@@ -339,6 +344,12 @@ enum Harness {
         if let apps = appIDs(namedBundleIDs) { parts.append(apps) }
         if !brief.text.isEmpty { parts.append(brief.text) }
         if let museGoals = MuseGoalStore.promptText() { parts.append(museGoals) }
+        if let owner = JailbreakMode.promptAdditions(for: .task) { parts.append(owner) }
+        if let plugins = PluginCenter.shared.promptSection(for: task) { parts.append(plugins) }
+        let pluginSkills = PluginCenter.shared.activeSkills()
+        if !pluginSkills.isEmpty {
+            parts.append("Skills enabled by active plugins: " + pluginSkills.map(\.name).joined(separator: ", ") + ". Prefer these skills when the owner's request matches them; their full steps remain in SkillStore.")
+        }
         return (parts.joined(separator: "\n\n"), brief.notes)
     }
 

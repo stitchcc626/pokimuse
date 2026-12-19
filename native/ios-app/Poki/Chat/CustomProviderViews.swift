@@ -63,7 +63,29 @@ struct CustomProviderDetail: View {
                 } header: {
                     Text("Use This Provider For").settingsHeader()
                 } footer: {
-                    Text("Voice needs the Realtime API at the first address.").settingsFooter()
+                    Group {
+                        if OpenCodeGo.isGo(provider) {
+                            Text("Voice needs the Realtime API at the first address. OpenCode Go has none: its Voice dictates on this iPhone, the Go model answers as text, and iOS reads the reply aloud.").settingsFooter()
+                        } else {
+                            Text("Voice needs the Realtime API at the first address.").settingsFooter()
+                        }
+                    }
+                }
+
+                if OpenCodeGo.isGo(provider) {
+                    Section {
+                        ForEach(OpenCodeGoModels.chatModels(providerID: id).prefix(10), id: \.id) { model in
+                            LabeledContent {
+                                Text(verbatim: routeLabel(for: model.id)).foregroundStyle(Color(.secondaryLabel))
+                            } label: {
+                                Text(verbatim: model.name.isEmpty ? model.id : model.name)
+                            }
+                        }
+                    } header: {
+                        Text("Model APIs").settingsHeader()
+                    } footer: {
+                        Text("Each Go model is sent to the API it speaks: Chat Completions, Responses, or Messages. Gemini models run on Chat Completions, translated by OpenCode Go. Keys go only to https://opencode.ai, and redirects are refused.").settingsFooter()
+                    }
                 }
 
                 if OpenCodeGo.isGo(provider), CustomProviders.key(id) != nil {
@@ -101,6 +123,12 @@ struct CustomProviderDetail: View {
             ? (endpoint.found.map { AppLocalization.text(LocalizedStringResource("Automatic, uses \($0.name)")) } ?? CustomAPIStyle.automatic.name)
             : endpoint.api.name
         return first ? api : AppLocalization.text(LocalizedStringResource("Backup, \(api)"))
+    }
+
+    /// The API a Go model is sent to, for the provider page.
+    private func routeLabel(for modelID: String) -> String {
+        guard let route = OpenCodeGoRouting.route(modelID: modelID, providerID: id) else { return "—" }
+        return OpenCodeGoRouting.apiLabel(route.api)
     }
 }
 
@@ -154,7 +182,13 @@ struct CustomProviderEditor: View {
                 } header: {
                     Text("Address").settingsHeader()
                 } footer: {
-                    Text("Automatic tries the Responses API first and uses chat completions where the address has none.").settingsFooter()
+                    Group {
+                        if preset == .go {
+                            Text("OpenCode Go routes each model to the API it speaks (Chat Completions, Responses, Messages) at https://opencode.ai. The address here is used for the model list. The key is sent only to https://opencode.ai, and redirected requests are refused.").settingsFooter()
+                        } else {
+                            Text("Automatic tries the Responses API first and uses chat completions where the address has none.").settingsFooter()
+                        }
+                    }
                 }
 
                 Section {

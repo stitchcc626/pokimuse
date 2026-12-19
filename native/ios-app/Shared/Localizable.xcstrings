@@ -54730,6 +54730,1172 @@
           }
         }
       }
+    },
+    "Add to Photos": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to Photos"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加到照片"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入照片"
+          }
+        }
+      }
+    },
+    "Approvals, finished tasks and other Poki notices.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approvals, finished tasks and other Poki notices."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作确认、已完成的任务及其他 Poki 通知。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作確認、已完成的任務及其他 Poki 通知。"
+          }
+        }
+      }
+    },
+    "Authorized": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authorized"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已授权"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已授權"
+          }
+        }
+      }
+    },
+    "Checking the local connection.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the local connection."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查本地连接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在檢查本地連線。"
+          }
+        }
+      }
+    },
+    "Connecting to your relay.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting to your relay."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在连接你的远程连接服务。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在連線到你的遠端連線服務。"
+          }
+        }
+      }
+    },
+    "Connection to This iPhone": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection to This iPhone"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与本机的连接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "與本機的連線"
+          }
+        }
+      }
+    },
+    "Files & Background": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files & Background"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件与后台"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檔案與背景"
+          }
+        }
+      }
+    },
+    "Files & Sandbox": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files & Sandbox"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件与沙盒"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檔案與沙盒"
+          }
+        }
+      }
+    },
+    "Limited: only the photos you selected are available.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limited: only the photos you selected are available."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "受限：仅可使用你选中的照片。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "受限：僅可使用你選取的照片。"
+          }
+        }
+      }
+    },
+    "Local Network": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Network"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地网络"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機網路"
+          }
+        }
+      }
+    },
+    "Local Network & Connection": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Network & Connection"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地网络与连接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機網路與連線"
+          }
+        }
+      }
+    },
+    "Microphone": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麥克風"
+          }
+        }
+      }
+    },
+    "No relay address is set. Outside agents cannot reach this iPhone yet.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No relay address is set. Outside agents cannot reach this iPhone yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未设置远程连接服务地址。外部智能体暂时无法访问这台 iPhone。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未設定遠端連線服務位址。外部智慧體暫時無法存取這台 iPhone。"
+          }
+        }
+      }
+    },
+    "Not Authorized": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Authorized"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未授权"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未授權"
+          }
+        }
+      }
+    },
+    "Not Requested": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Requested"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未請求"
+          }
+        }
+      }
+    },
+    "Nothing answered through the local connection. Open Setup to repair it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing answered through the local connection. Open Setup to repair it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地连接没有响应。打开“配置”进行修复。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地連線沒有回應。開啟「配置」進行修復。"
+          }
+        }
+      }
+    },
+    "Off. Turn it on in Screen History settings.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off. Turn it on in Screen History settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已关闭。请在屏幕记录设置中开启。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已關閉。請在螢幕記錄設定中開啟。"
+          }
+        }
+      }
+    },
+    "On. Protected by Face ID, Touch ID or the passcode.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On. Protected by Face ID, Touch ID or the passcode."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已开启。受面容 ID、触控 ID 或密码保护。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已開啟。受 Face ID、Touch ID 或密碼保護。"
+          }
+        }
+      }
+    },
+    "On. The iPhone is locked; unlock it to open Screen History.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On. The iPhone is locked; unlock it to open Screen History."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已开启。iPhone 已锁定，解锁后才能打开屏幕记录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已開啟。iPhone 已鎖定，解鎖後才能開啟螢幕記錄。"
+          }
+        }
+      }
+    },
+    "On. This iPhone has no Face ID, Touch ID or passcode, so Screen History has no lock.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On. This iPhone has no Face ID, Touch ID or passcode, so Screen History has no lock."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已开启。这台 iPhone 未设置面容 ID、触控 ID 或密码，屏幕记录没有锁定保护。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已開啟。這台 iPhone 未設定 Face ID、Touch ID 或密碼，螢幕記錄沒有鎖定保護。"
+          }
+        }
+      }
+    },
+    "On. Unlocked for this session.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On. Unlocked for this session."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已开启。本次会话已解锁。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已開啟。本次工作階段已解鎖。"
+          }
+        }
+      }
+    },
+    "Only keeps Poki running in the background. Poki never reads or sends your location.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only keeps Poki running in the background. Poki never reads or sends your location."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅用于让 Poki 在后台保持运行。Poki 不会读取或发送你的位置。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅用於讓 Poki 在背景保持執行。Poki 不會讀取或傳送你的位置。"
+          }
+        }
+      }
+    },
+    "Outside agents can reach this iPhone through your relay.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outside agents can reach this iPhone through your relay."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外部智能体可以通过你的远程连接服务访问这台 iPhone。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外部智慧體可以透過你的遠端連線服務存取這台 iPhone。"
+          }
+        }
+      }
+    },
+    "Photo Library": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Photo Library"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "照片图库"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "照片圖庫"
+          }
+        }
+      }
+    },
+    "Poki is off. Turn it on in Setup to let agents use this iPhone.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki is off. Turn it on in Setup to let agents use this iPhone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 已关闭。请在“配置”中开启，让智能体可以使用这台 iPhone。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 已關閉。請在「配置」中開啟，讓智慧體可以使用這台 iPhone。"
+          }
+        }
+      }
+    },
+    "Poki is on but paused. Resume it in Setup when you’re ready.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki is on but paused. Resume it in Setup when you’re ready."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 已开启但处于暂停状态。准备好后请在“配置”中恢复。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 已開啟但處於暫停狀態。準備好後請在「配置」中恢復。"
+          }
+        }
+      }
+    },
+    "Poki may act on this iPhone through its local developer connection.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki may act on this iPhone through its local developer connection."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 可以通过本地开发者连接操作这台 iPhone。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 可以透過本機開發者連線操作這台 iPhone。"
+          }
+        }
+      }
+    },
+    "Poki never records or sends your location. Files stay in the app container unless you share them.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki never records or sends your location. Files stay in the app container unless you share them."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 从不记录或发送你的位置。除非你主动分享，文件只保存在 App 容器中。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 從不記錄或傳送你的位置。除非你主動分享，檔案只保存在 App 容器中。"
+          }
+        }
+      }
+    },
+    "Poki’s Own Controls": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki’s Own Controls"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 自身的控制项"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 自身的控制項目"
+          }
+        }
+      }
+    },
+    "Provisional: delivered quietly to Notification Center.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provisional: delivered quietly to Notification Center."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "临时授权：静默送达通知中心。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時授權：靜默送達通知中心。"
+          }
+        }
+      }
+    },
+    "Restricted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restricted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "受限"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "受限"
+          }
+        }
+      }
+    },
+    "Sandboxed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sandboxed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沙盒内"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沙盒內"
+          }
+        }
+      }
+    },
+    "Sensitivity: %@. Sensitive steps follow Poki’s existing approval rules.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sensitivity: %@. Sensitive steps follow Poki’s existing approval rules."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "敏感度：%@。敏感步骤仍遵循 Poki 现有的操作确认规则。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "敏感度：%@。敏感步驟仍遵循 Poki 現有的操作確認規則。"
+          }
+        }
+      }
+    },
+    "Setup isn’t finished yet. Complete it before Poki can act on this iPhone.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Setup isn’t finished yet. Complete it before Poki can act on this iPhone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置尚未完成。完成配置后，Poki 才能操作这台 iPhone。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置尚未完成。完成配置後，Poki 才能操作這台 iPhone。"
+          }
+        }
+      }
+    },
+    "Speech Recognition": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech Recognition"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音识别"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "語音辨識"
+          }
+        }
+      }
+    },
+    "System Permissions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Permissions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统权限"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統權限"
+          }
+        }
+      }
+    },
+    "Temporary authorization for this session.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Temporary authorization for this session."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次会话的临时授权。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次工作階段的暫時授權。"
+          }
+        }
+      }
+    },
+    "The local connection is off. Open Setup to turn it on.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The local connection is off. Open Setup to turn it on."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地连接已关闭。打开“配置”即可开启。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地連線已關閉。開啟「配置」即可開啟。"
+          }
+        }
+      }
+    },
+    "The local connection is working. Poki can reach this iPhone’s developer services.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The local connection is working. Poki can reach this iPhone’s developer services."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地连接工作正常。Poki 可以访问这台 iPhone 的开发者服务。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地連線運作正常。Poki 可以存取這台 iPhone 的開發者服務。"
+          }
+        }
+      }
+    },
+    "The relay is off. Outside agents cannot reach this iPhone.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay is off. Outside agents cannot reach this iPhone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程连接服务已关闭。外部智能体无法访问这台 iPhone。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "遠端連線服務已關閉。外部智慧體無法存取這台 iPhone。"
+          }
+        }
+      }
+    },
+    "The relay is offline. Check the relay address and this iPhone’s connection.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The relay is offline. Check the relay address and this iPhone’s connection."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程连接服务离线。请检查远程连接服务地址和这台 iPhone 的网络连接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "遠端連線服務離線。請檢查遠端連線服務位址和這台 iPhone 的網路連線。"
+          }
+        }
+      }
+    },
+    "These are Poki’s own settings. This page only reports them and links to where they are changed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These are Poki’s own settings. This page only reports them and links to where they are changed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些是 Poki 自身的设置。本页仅展示其状态，并链接到修改它们的位置。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這些是 Poki 自身的設定。本頁僅顯示其狀態，並連結到修改它們的位置。"
+          }
+        }
+      }
+    },
+    "Used for Voice conversations and dictation.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used for Voice conversations and dictation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于语音对话和听写。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用於語音對話和聽寫。"
+          }
+        }
+      }
+    },
+    "Used for dictation and for turning speech or app audio into text.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used for dictation and for turning speech or app audio into text."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于听写，以及把语音或 App 音频转成文字。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用於聽寫，以及把語音或 App 音訊轉成文字。"
+          }
+        }
+      }
+    },
+    "Used to find and reach the voice bridge on your Mac. iOS has no API for its state, so Poki infers it from the Mac connection probe and the local connection.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used to find and reach the voice bridge on your Mac. iOS has no API for its state, so Poki infers it from the Mac connection probe and the local connection."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于发现并连接你 Mac 上的语音桥接。iOS 没有提供查询该授权状态的 API，因此 Poki 根据 Mac 连接探测和本地连接来推断。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用於尋找並連線到你 Mac 上的語音橋接。iOS 沒有提供查詢該授權狀態的 API，因此 Poki 根據 Mac 連線探測和本地連線來推斷。"
+          }
+        }
+      }
+    },
+    "Used to save pictures fetched from your paired Mac to Photos.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used to save pictures fetched from your paired Mac to Photos."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于把从已配对的 Mac 取回的图片保存到照片。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用於把從已配對的 Mac 取得的圖片儲存到照片。"
+          }
+        }
+      }
+    },
+    "Used to take photos you send and to scan the pairing code from Poki Setup.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used to take photos you send and to scan the pairing code from Poki Setup."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于拍摄要发送的照片，以及扫描 Poki 配置显示的配对二维码。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用於拍攝要傳送的相片，以及掃描 Poki 配置顯示的配對 QR Code。"
+          }
+        }
+      }
+    },
+    "While Using only. Always Allow lets Poki stay connected in the background without the blue location indicator.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While Using only. Always Allow lets Poki stay connected in the background without the blue location indicator."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅“使用 App 期间”。选择“始终允许”后，Poki 可在后台保持连接，且不会显示蓝色定位指示。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅「使用 App 期間」。選擇「永遠允許」後，Poki 可在背景保持連線，且不會顯示藍色定位指示。"
+          }
+        }
+      }
+    },
+    "iOS chooses when to wake Poki, no sooner than about 15 minutes apart. A wake lets Poki restart its background audio; without it, Poki relies on background audio and location.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS chooses when to wake Poki, no sooner than about 15 minutes apart. A wake lets Poki restart its background audio; without it, Poki relies on background audio and location."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由 iOS 决定何时唤醒 Poki，间隔至少约 15 分钟。唤醒后 Poki 可以重新启动后台音频；若没有该权限，Poki 只能依靠后台音频和位置保持运行。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由 iOS 決定何時喚醒 Poki，間隔至少約 15 分鐘。喚醒後 Poki 可以重新啟動背景音訊；若沒有該權限，Poki 只能依靠背景音訊和位置保持執行。"
+          }
+        }
+      }
+    },
+    "iOS has no API that reports Local Network access. Poki shows Not Authorized only when its Mac connection probe is refused, and Authorized when its local connection works.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS has no API that reports Local Network access. Poki shows Not Authorized only when its Mac connection probe is refused, and Authorized when its local connection works."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 没有可查询本地网络授权状态的 API。只有当 Mac 连接探测被拒绝时，Poki 才显示“未授权”；本地连接工作正常时显示“已授权”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS 沒有可查詢本機網路授權狀態的 API。只有當 Mac 連線探測被拒絕時，Poki 才顯示「未授權」；本地連線運作正常時顯示「已授權」。"
+          }
+        }
+      }
+    },
+    "iOS owns these permissions. When one is off, allow it in the iPhone’s Settings.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS owns these permissions. When one is off, allow it in the iPhone’s Settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些权限由 iOS 管理。某项关闭时，请在 iPhone 的“设置”中允许。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這些權限由 iOS 管理。某項關閉時，請在 iPhone 的「設定」中允許。"
+          }
+        }
+      }
+    },
+    "Poki keeps its files in its own app sandbox. Documents/PokiSetup exchanges setup files, files received from your Mac wait in the sandbox until shared, and pictures are saved through Add to Photos. The Files app can browse Documents.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki keeps its files in its own app sandbox. Documents/PokiSetup exchanges setup files, files received from your Mac wait in the sandbox until shared, and pictures are saved through Add to Photos. The Files app can browse Documents."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 的文件保存在自己的 App 沙盒中。Documents/PokiSetup 用于交换配置时所需的文件，从 Mac 收到的文件会暂存在沙盒中等待分享，图片则通过“添加到照片”保存。“文件”App 可以浏览 Documents。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 的檔案保存在自己的 App 沙盒中。Documents/PokiSetup 用於交換設定時所需的檔案，從 Mac 收到的檔案會暫存在沙盒中等待分享，圖片則透過「加入照片」儲存。「檔案」App 可以瀏覽 Documents。"
+          }
+        }
+      }
+    },
+    "Used to pick photos for a message attachment. The system photo picker may not ask for this, so it can stay Not Requested.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used to pick photos for a message attachment. The system photo picker may not ask for this, so it can stay Not Requested."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于为消息附件挑选照片。系统照片选择器可能不会请求此权限，因此它可能一直显示“未请求”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用於為訊息附件挑選照片。系統照片選擇器可能不會要求此權限，因此它可能一直顯示「未請求」。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

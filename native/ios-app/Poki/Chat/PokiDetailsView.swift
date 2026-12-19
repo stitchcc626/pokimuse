@@ -147,6 +147,45 @@ struct PokiDetailsView: View {
                     .settingsHeader()
                 }
 
+                Section {
+                    NavigationLink(value: DetailsRoute.pokimuseUpdates) {
+                        SettingsRow(title: "Update Center", symbol: "arrow.triangle.2.circlepath")
+                    }
+                    .accessibilityIdentifier("pokimuse.updates")
+                    NavigationLink(value: DetailsRoute.filesSandbox) {
+                        SettingsRow(title: "Files & Sandbox", symbol: "folder")
+                    }
+                    .accessibilityIdentifier("pokimuse.files")
+                    NavigationLink(value: DetailsRoute.pluginsSkills) {
+                        SettingsRow(title: "Skills & Plugins", symbol: "puzzlepiece")
+                    }
+                    .accessibilityIdentifier("pokimuse.plugins")
+                    NavigationLink(value: DetailsRoute.permissionsCenter) {
+                        SettingsRow(title: "Permissions Center", symbol: "lock.shield")
+                    }
+                    .accessibilityIdentifier("pokimuse.permissions")
+                    NavigationLink(value: DetailsRoute.backupRestore) {
+                        SettingsRow(title: "Backup & Restore", symbol: "externaldrive")
+                    }
+                    .accessibilityIdentifier("pokimuse.backup")
+                    NavigationLink(value: DetailsRoute.logCenter) {
+                        SettingsRow(title: "Log Center", symbol: "doc.text.magnifyingglass")
+                    }
+                    .accessibilityIdentifier("pokimuse.logs")
+                    NavigationLink(value: DetailsRoute.modelBreakout) {
+                        SettingsRow(title: "Model Breakout", symbol: "bolt.shield")
+                    }
+                    .accessibilityIdentifier("pokimuse.breakout")
+                } header: {
+                    Group {
+                        SettingsHeader("PokiMuse Toolbox")
+                    }
+                    .settingsHeader()
+                } footer: {
+                    Text("Files, sandbox CLI, plugins, update downloads, backups, logs and optional prompt components. Existing Memory, approvals and activity log stay on their own rows.")
+                        .settingsFooter()
+                }
+
                 // The app itself.
                 Section {
                     NavigationLink(value: DetailsRoute.conversations) {
@@ -227,6 +266,20 @@ struct PokiDetailsView: View {
                     ConnectorsView()
                 case .goals:
                     MuseGoalsView()
+                case .pokimuseUpdates:
+                    PokimuseUpdatesView()
+                case .filesSandbox:
+                    PokimuseFilesView()
+                case .pluginsSkills:
+                    PokimusePluginsView()
+                case .permissionsCenter:
+                    PokimusePermissionsView(navigate: { path.append($0) })
+                case .backupRestore:
+                    PokimuseBackupView()
+                case .logCenter:
+                    PokimuseLogsView()
+                case .modelBreakout:
+                    PokimuseJailbreakView()
                 case .mac:
                     MacPairingSettingsView()
                 case .history:
@@ -365,6 +418,8 @@ struct PokiDetailsView: View {
 
 enum DetailsRoute: Hashable {
     case model, connectors, goals, mac, history, conversations, screenHistory, voice, connection, advanced, agents, updates, approvals, appearance, language, interfaceSize, composer, about
+    /// PokiMuse 0.1.0-alpha additions.
+    case pokimuseUpdates, filesSandbox, pluginsSkills, permissionsCenter, backupRestore, logCenter, modelBreakout
     // Keep the selected message with this read-only destination after its one-shot scroll.
     case sessionPreview(String, entryID: UUID?)
     /// Screen History's settings (the page the Senses gear opens too), Face ID & Passcode, and Automatic Unlock.
