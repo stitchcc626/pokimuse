@@ -75,7 +75,7 @@ enum MessageScrollTarget {
         let number: String
         if numberWords.isEmpty {
             guard let digits = scanner.scanCharacters(from: CharacterSet(charactersIn: "0123456789,")),
-                  digits.split(separator: ",", omittingEmptySubsequences: false).dropFirst().allSatisfy({ $0.count == 3 })
+                  digits.components(separatedBy: ",").dropFirst().allSatisfy({ $0.count == 3 })
             else { return nil }
             number = digits
         } else {
