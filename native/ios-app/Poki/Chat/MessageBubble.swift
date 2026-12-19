@@ -1,9 +1,10 @@
 // MessageBubble is from Mackarous/ConversationUI (commit e77c69e,
 // Sources/ConversationUI/MessageBubble.swift), Copyright (c) 2024 Andrew Mackarous, MIT License. See
 // THIRD_PARTY_NOTICES.md. Changed: Poki's message kinds, the tail corner on the last bubble of a run,
-// 60 pt kept free on the far side, and the colours: an outside agent's request in ink, and for
-// ESP-376 your bubble in Poki's blue and Poki's words in a white bubble with a soft shadow; in your
-// bubble the apps you named show as capsules, as in the message field.
+// 60 pt kept free on the far side of outgoing messages, and the colours: an outside agent's request
+// in ink, and for ESP-376 your bubble in Poki's blue and Poki's words in a white bubble with a soft
+// shadow; in your bubble the apps you named show as capsules, as in the message field. Poki's answer
+// now fills the transcript width, with text in its bubble and tables and code in full-width blocks.
 import SwiftUI
 import UIKit
 
@@ -22,64 +23,68 @@ struct MessageBubble: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack {
-            if direction != .incoming {
-                Spacer(minLength: typeSize.isAccessibilitySize ? 16 : .messageInsetPadding)
-            }
+        Group {
             if direction == .incoming {
-                answer
-                    .font(.allo(.body))
-                    .tint(Tint.blueText)
-                    .foregroundStyle(Color(.label))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, min(12, verticalInset))
-                    .padding(.horizontal, min(18, horizontalInset))
-                    .pokiBubble(tail: tail)
-                    .contextMenu { copyButton { UIPasteboard.general.string = text } }
-                    // A table takes the row's width before the space beside it, so it scrolls sideways
-                    // only when it is wider than the bubble can be.
-                    .layoutPriority(blocks.contains { if case .table = $0 { true } else { false } } ? 1 : 0)
-                Spacer(minLength: typeSize.isAccessibilitySize ? 16 : .messageInsetPadding)
+                incoming
             } else {
-                (direction == .outgoing ? withCapsules : Text(rendered))
-                    .font(.allo(.body))
-                    .accessibilityLabel(Text(verbatim: text))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(direction == .guest ? Tint.onSolid : Color.white)
-                    .padding(.vertical, min(12, verticalInset))
-                    .padding(.horizontal, min(18, horizontalInset))
-                    .background(direction == .guest ? Tint.solid : Tint.blue, in: shape)
-                    // The bubble is one flat layer with its own outline, so the lifted copy of it (the
-                    // long press) is cut to the same outline and the small corner stays where it is.
-                    .clipShape(shape)
-                    .compositingGroup()
-                    .contentShape(.contextMenuPreview, shape)
-                    .contentShape(.interaction, shape)
-                    .contextMenu { copyButton { UIPasteboard.general.string = text } }
-                    .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 320, alignment: .trailing)
+                outgoingRow
             }
         }
         .transaction { if direction == .incoming { $0.animation = nil } }
     }
 
-    private var blocks: [AnswerBlocks.Block] { AnswerBlocks.blocks(text) }
-
-    /// Poki's words: one text, or the text around the answer's tables.
-    @ViewBuilder private var answer: some View {
+    /// Poki's answer spans the width it is offered with an even small margin. Words keep the white
+    /// chat bubble; tables and code sit as full-width cards of their own.
+    private var incoming: some View {
         let parts = blocks
-        if parts.count == 1, case .text(let words) = parts[0] {
-            Text(words)
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(parts.indices, id: \.self) { i in
-                    switch parts[i] {
-                    case .text(let words): Text(words)
-                    case .table(let alignments, let rows): AnswerTable(alignments: alignments, rows: rows)
-                    }
+        return VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { index, block in
+                switch block {
+                case .text(let words):
+                    WrappedAnswerText(content: words)
+                        .font(.allo(.body))
+                        .tint(Tint.blueText)
+                        .foregroundStyle(Color(.label))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, min(12, verticalInset))
+                        .padding(.horizontal, min(18, horizontalInset))
+                        .pokiBubble(tail: tail && index == parts.count - 1)
+                case .table(let alignments, let rows):
+                    AnswerTable(alignments: alignments, rows: rows)
+                case .code(let language, let source):
+                    AnswerCodeBlock(language: language, code: source)
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, MessageBubbleLayout.assistantHorizontalMargin)
+        .contextMenu { copyButton { UIPasteboard.general.string = text } }
     }
+
+    private var outgoingRow: some View {
+        HStack {
+            Spacer(minLength: typeSize.isAccessibilitySize ? 16 : .messageInsetPadding)
+            (direction == .outgoing ? withCapsules : Text(rendered))
+                .font(.allo(.body))
+                .accessibilityLabel(Text(verbatim: text))
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(direction == .guest ? Tint.onSolid : Color.white)
+                .padding(.vertical, min(12, verticalInset))
+                .padding(.horizontal, min(18, horizontalInset))
+                .background(direction == .guest ? Tint.solid : Tint.blue, in: shape)
+                // The bubble is one flat layer with its own outline, so the lifted copy of it (the
+                // long press) is cut to the same outline and the small corner stays where it is.
+                .clipShape(shape)
+                .compositingGroup()
+                .contentShape(.contextMenuPreview, shape)
+                .contentShape(.interaction, shape)
+                .contextMenu { copyButton { UIPasteboard.general.string = text } }
+                .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : MessageBubbleLayout.outgoingBubbleMaxWidth, alignment: .trailing)
+        }
+    }
+
+    private var blocks: [AnswerBlocks.Block] { AnswerBlocks.blocks(text) }
 
     private var rendered: AttributedString {
         direction == .incoming ? AnswerMarkdown.render(text) : AttributedString(text)
@@ -346,16 +351,19 @@ private enum AnswerMarkdown {
     }
 }
 
-/// An answer cut into its text and its tables. A run of lines that start with `|`, outside code, is a
-/// table once its second line is a delimiter row (`| --- | :---: |`). While the answer streams, the
-/// table it is becoming shows as soon as its first line does, and a row being written shows the words
-/// it has so far: a pipe never shows, and nothing jumps from text into a table. A finished answer
-/// whose last row has no closing pipe or newline still shows that whole row.
+/// An answer cut into its text, tables and fenced code blocks. A run of lines that start with `|`,
+/// outside code, is a table once its second line is a delimiter row (`| --- | :---: |`). A closed
+/// fence (```lang ... ``` or `~~~lang ... ~~~`) is its own code block; an unclosed fence and
+/// ordinary indented text stay text. While the answer streams, the table it is becoming shows as soon
+/// as its first line does, and a row being written shows the words it has so far: a pipe never shows,
+/// and nothing jumps from text into a table. A finished answer whose last row has no closing pipe or
+/// newline still shows that whole row.
 @MainActor
-private enum AnswerBlocks {
+enum AnswerBlocks {
     enum Block {
         case text(AttributedString)
         case table([RawTableColumnAlignment], [RawTableRow])
+        case code(language: String?, source: String)
     }
 
     /// Each answer is cut once: evicts the oldest batch instead of clearing the whole cache at 300.
@@ -377,7 +385,9 @@ private enum AnswerBlocks {
     }
 
     private static func split(_ source: String) -> [Block] {
-        guard source.contains("|") else { return [.text(AnswerMarkdown.render(source))] }
+        guard source.contains("|") || source.contains("```") || source.contains("~~~") else {
+            return [.text(AnswerMarkdown.render(source))]
+        }
         let lines = source.components(separatedBy: "\n")
         var blocks: [Block] = []
         var words: [String] = []
@@ -386,15 +396,26 @@ private enum AnswerBlocks {
             if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { blocks.append(.text(AnswerMarkdown.render(text))) }
             words = []
         }
-        var fence: String?
         var i = 0
         while i < lines.count {
-            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
-            if let open = fence {
-                if trimmed.hasPrefix(open), trimmed.dropFirst(open.count).allSatisfy(\.isWhitespace) { fence = nil }
-            } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                fence = String(trimmed.prefix(while: { $0 == trimmed.first }))
-            } else if trimmed.hasPrefix("|") {
+            let line = lines[i]
+            let indentation = line.prefix(while: { $0 == " " }).count
+            let isIndentedCode = line.hasPrefix("\t") || indentation > 3
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if !isIndentedCode, let fence = fenceOpening(trimmed) {
+                if let close = closingFence(after: i, in: lines, fence: fence) {
+                    endWords()
+                    let language = fence.info.split(whereSeparator: \.isWhitespace).first.map(String.init)
+                    let body = lines[(i + 1)..<close].joined(separator: "\n")
+                    blocks.append(.code(language: language?.isEmpty == false ? language : nil, source: body))
+                    i = close + 1
+                    continue
+                }
+                // An unclosed fence stays text; the streaming renderer already hides its markers.
+                words += lines[i...]
+                break
+            }
+            if trimmed.hasPrefix("|") {
                 var end = i
                 while end < lines.count, lines[end].trimmingCharacters(in: .whitespaces).hasPrefix("|") { end += 1 }
                 let run = lines[i..<end].map { $0.trimmingCharacters(in: .whitespaces) }
@@ -424,6 +445,37 @@ private enum AnswerBlocks {
         }
         endWords()
         return blocks
+    }
+
+    private struct Fence {
+        var character: Character
+        var count: Int
+        var info: String
+    }
+
+    /// A line that opens a fenced code block, with its fence character, length and info string.
+    private static func fenceOpening(_ trimmed: String) -> Fence? {
+        guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
+        let count = trimmed.prefix(while: { $0 == first }).count
+        guard count >= 3 else { return nil }
+        let rest = String(trimmed.dropFirst(count)).trimmingCharacters(in: .whitespaces)
+        if first == "`", rest.contains("`") { return nil }
+        return Fence(character: first, count: count, info: rest)
+    }
+
+    /// The closing fence for the block opened at `open`, if the answer contains one.
+    private static func closingFence(after open: Int, in lines: [String], fence: Fence) -> Int? {
+        guard open + 1 < lines.count else { return nil }
+        for index in (open + 1)..<lines.count {
+            let line = lines[index]
+            let indentation = line.prefix(while: { $0 == " " }).count
+            guard !line.hasPrefix("\t"), indentation <= 3 else { continue }
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.first == fence.character, trimmed.count >= fence.count,
+                  trimmed.allSatisfy({ $0 == fence.character }) else { continue }
+            return index
+        }
+        return nil
     }
 
     private enum Run {
@@ -520,28 +572,310 @@ private enum AnswerBlocks {
 }
 
 /// A table in Poki's answer, in the GitHub theme's table style (Theme+GitHub.swift) on the system's
-/// colours: as wide as its columns, or as wide as the bubble and scrolled sideways when it is wider.
+/// colours. It always lives inside its own horizontal scroll container, so a wide table never clips
+/// its right columns: the table keeps its natural width inside the scroll view, and the container
+/// shows a scroll indicator and a trailing fade while more columns wait to the right.
 private struct AnswerTable: View {
     var alignments: [RawTableColumnAlignment]
     var rows: [RawTableRow]
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        HorizontalScrollArea(fadeColor: Color(.secondarySystemGroupedBackground)) {
             table.fixedSize(horizontal: true, vertical: false)
-            ScrollView(.horizontal, showsIndicators: false) { table }
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .scrollsSideways()
         }
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color(.separator), lineWidth: 1))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var table: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return TableView(columnAlignments: alignments, rows: rows)
+        TableView(columnAlignments: alignments, rows: rows)
             .font(.allo(.subheadline))
             .markdownTableBorderStyle(.init(.insideBorders, color: Color(.separator)))
             .markdownTableBackgroundStyle(.alternatingRows(Color.clear, Color(.quaternarySystemFill), header: Color(.tertiarySystemFill)))
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(Color(.separator), lineWidth: 1))
+    }
+}
+
+/// A fenced code block in Poki's answer: its own full-width card, horizontally scrollable so long
+/// lines are never clipped, with its language, a copy button, and expand/collapse for long snippets.
+private struct AnswerCodeBlock: View {
+    var language: String?
+    var code: String
+    @State private var expanded = false
+
+    private var collapsible: Bool { MessageBubbleLayout.isCodeCollapsible(code) }
+    private var visible: String { MessageBubbleLayout.visibleCode(code, expanded: expanded) }
+    private var languageLabel: String {
+        guard let language, !language.isEmpty else { return "CODE" }
+        return language.uppercased()
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Text(verbatim: languageLabel)
+                    .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                    .foregroundStyle(Color(.secondaryLabel))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if collapsible {
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
+                    } label: {
+                        Label {
+                            Text(verbatim: expanded ? "Collapse" : "Show all")
+                        } icon: {
+                            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        }
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Tint.blueText)
+                    .accessibilityLabel(Text(verbatim: expanded ? "Collapse code" : "Show all code"))
+                }
+                Button {
+                    UIPasteboard.general.string = code
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.caption.weight(.medium))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color(.secondaryLabel))
+                .accessibilityLabel(Text("Copy"))
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 8)
+            .padding(.vertical, 6)
+            .background(Color(.tertiarySystemFill))
+            Divider().opacity(0.5)
+            HorizontalScrollArea(fadeColor: Color(.secondarySystemGroupedBackground)) {
+                Text(verbatim: visible)
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(Color(.label))
+                    .fixedSize(horizontal: true, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .accessibilityLabel(Text(verbatim: visible))
+            }
+        }
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color(.separator), lineWidth: 1))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct HorizontalContentWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// A horizontal scroll view that reports its own overflow, showing scroll indicators and a fade at
+/// each edge where more content waits. Both tables and code blocks choose their own fade colour so
+/// the gradient melts into their card background.
+private struct HorizontalScrollArea<Content: View>: View {
+    var fadeColor: Color
+    var showsIndicators: Bool = MessageBubbleLayout.showsHorizontalScrollIndicators
+    @ViewBuilder var content: () -> Content
+    @State private var viewportWidth: CGFloat = 0
+    @State private var contentWidth: CGFloat = 0
+    @State private var offset: CGFloat = 0
+
+    private var edges: HorizontalScrollEdges {
+        MessageBubbleLayout.scrollEdges(offset: offset, contentWidth: contentWidth, viewportWidth: viewportWidth)
+    }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: showsIndicators) {
+            content()
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: HorizontalContentWidthKey.self, value: proxy.size.width)
+                    }
+                }
+        }
+        .scrollIndicators(showsIndicators ? .visible : .hidden, axes: .horizontal)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .onPreferenceChange(HorizontalContentWidthKey.self) { width in
+            if contentWidth != width { contentWidth = width }
+        }
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { viewportWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { _, width in viewportWidth = width }
+            }
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            geometry.contentOffset.x
+        } action: { _, newOffset in
+            offset = newOffset
+        }
+        .overlay(alignment: .leading) {
+            if edges.showsLeadingFade { fade(leading: true) }
+        }
+        .overlay(alignment: .trailing) {
+            if edges.showsTrailingFade { fade(leading: false) }
+        }
+        .scrollsSideways()
+    }
+
+    private func fade(leading: Bool) -> some View {
+        LinearGradient(colors: [fadeColor.opacity(0), fadeColor],
+                       startPoint: leading ? .trailing : .leading,
+                       endPoint: leading ? .leading : .trailing)
+            .frame(width: MessageBubbleLayout.scrollFadeWidth)
+            .allowsHitTesting(false)
+    }
+}
+
+/// Answer text that breaks long English words, URLs and paths at any character. The break
+/// opportunities are zero-width spaces in the display copy only; accessibility and Copy keep the
+/// original words.
+struct WrappedAnswerText: View {
+    var content: AttributedString
+
+    var body: some View {
+        Text(AnswerTextBreaker.breakable(content))
+            .lineLimit(nil)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(Text(verbatim: AnswerTextBreaker.plain(content)))
+    }
+}
+
+/// Break-anywhere text helpers shared by answer paragraphs and table cells.
+enum AnswerTextBreaker {
+    static let zeroWidthSpace: Character = "\u{200B}"
+    private static let zeroWidthSpaceString = String(zeroWidthSpace)
+
+    static func isCJK(_ character: Character) -> Bool {
+        character.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x2E80...0x9FFF, 0xAC00...0xD7AF, 0xF900...0xFAFF, 0xFE30...0xFE4F, 0x20000...0x2FA1F:
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    static func isBreakableRunCharacter(_ character: Character) -> Bool {
+        if character.isWhitespace || character == zeroWidthSpace { return false }
+        return !isCJK(character)
+    }
+
+    /// Inserts a zero-width break opportunity between characters of long unbroken tokens.
+    static func breakable(_ text: String) -> String {
+        let threshold = MessageBubbleLayout.longTokenBreakThreshold
+        var result = ""
+        var token: [Character] = []
+        func flush() {
+            defer { token.removeAll(keepingCapacity: true) }
+            guard token.count > threshold else {
+                result.append(contentsOf: token)
+                return
+            }
+            for index in token.indices {
+                result.append(token[index])
+                if index < token.index(before: token.endIndex) { result += zeroWidthSpaceString }
+            }
+        }
+        for character in text {
+            if isBreakableRunCharacter(character) {
+                token.append(character)
+            } else {
+                flush()
+                result.append(character)
+            }
+        }
+        flush()
+        return result
+    }
+
+    static func breakable(_ source: AttributedString) -> AttributedString {
+        var result = AttributedString()
+        for run in source.runs {
+            let slice = source[run.range]
+            let text = String(slice.characters)
+            let broken = breakable(text)
+            if broken == text {
+                result.append(slice)
+            } else {
+                let attributes = run.attributes
+                for character in broken {
+                    var piece = AttributedString(String(character))
+                    piece.mergeAttributes(attributes)
+                    result.append(piece)
+                }
+            }
+        }
+        return result
+    }
+
+    static func plain(_ source: AttributedString) -> String {
+        String(source.characters)
+    }
+}
+
+/// The scroll state of a horizontally scrolling block: which edges hide more content.
+struct HorizontalScrollEdges: Equatable {
+    var hasOverflow: Bool
+    var showsLeadingFade: Bool
+    var showsTrailingFade: Bool
+
+    static let none = HorizontalScrollEdges(hasOverflow: false, showsLeadingFade: false, showsTrailingFade: false)
+}
+
+/// Layout metrics and pure decisions for message bubbles and answer blocks, kept testable apart from
+/// the views.
+enum MessageBubbleLayout {
+    /// Even margin around Poki's answer inside the transcript column (the bubble fills the rest).
+    static let assistantHorizontalMargin: CGFloat = 10
+    /// The outgoing bubble's cap (unchanged from the original conversation layout).
+    static let outgoingBubbleMaxWidth: CGFloat = 320
+    static let scrollFadeWidth: CGFloat = 24
+    static let scrollEpsilon: CGFloat = 1
+    static let showsHorizontalScrollIndicators = true
+    static let tableAlwaysWrapsInHorizontalScroll = true
+    /// The header row stays the top, emphasized row of the table viewport.
+    static let tablePinsHeaderRow = true
+    /// A true frozen first column needs the table to own vertical scrolling; rows stay in one grid.
+    static let tablePinsFirstColumn = false
+    static let codeCollapsedLineLimit = 14
+    static let longTokenBreakThreshold = 12
+
+    /// Width of Poki's bubble inside a container of the given width (before outer row insets).
+    static func assistantBubbleWidth(in containerWidth: CGFloat) -> CGFloat {
+        max(0, containerWidth - assistantHorizontalMargin * 2)
+    }
+
+    /// Which fade edges a horizontal scroll view shows for its current geometry.
+    static func scrollEdges(offset: CGFloat, contentWidth: CGFloat, viewportWidth: CGFloat) -> HorizontalScrollEdges {
+        guard viewportWidth > 0, contentWidth > viewportWidth + scrollEpsilon else { return .none }
+        let maxOffset = contentWidth - viewportWidth
+        let clamped = min(max(offset, 0), maxOffset)
+        let remaining = maxOffset - clamped
+        return HorizontalScrollEdges(hasOverflow: true,
+                                     showsLeadingFade: clamped > scrollEpsilon,
+                                     showsTrailingFade: remaining > scrollEpsilon)
+    }
+
+    static func isCodeCollapsible(_ code: String, lineLimit: Int = MessageBubbleLayout.codeCollapsedLineLimit) -> Bool {
+        code.components(separatedBy: "\n").count > lineLimit
+    }
+
+    static func visibleCode(_ code: String, expanded: Bool, lineLimit: Int = MessageBubbleLayout.codeCollapsedLineLimit) -> String {
+        let lines = code.components(separatedBy: "\n")
+        guard !expanded, lines.count > lineLimit else { return code }
+        return lines.prefix(lineLimit).joined(separator: "\n") + "\n…"
     }
 }
 

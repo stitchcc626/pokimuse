@@ -3,9 +3,10 @@
 //  Poki
 //
 //  Actor that owns the Linux (iSH-ARM64) sandbox lifecycle and the `shell` tool
-//  entry point: idempotent prepare (rootfs install -> kernel boot -> fs hooks),
-//  bounded concurrency (at most 3 running commands), per-session cancellation,
-//  and 64 KB output truncation (32 KB head + 32 KB tail).
+//  entry point: idempotent prepare (rootfs install -> kernel boot -> fs hooks
+//  -> guest provisioning), unrestricted concurrency with no app-level process
+//  cap, per-session cancellation, and 64 KB output truncation (32 KB head +
+//  32 KB tail).
 //
 
 import Foundation
@@ -46,8 +47,20 @@ struct LinuxCommandResult: Sendable {
 actor LinuxSandbox {
     static let shared = LinuxSandbox()
 
-    /// Maximum number of commands running at the same time.
-    static let maxConcurrentCommands = 3
+    /// No app-level limit on concurrent guest commands. nil means unlimited;
+    /// the guest kernel and the device's real memory remain the only bounds.
+    static let concurrentCommandLimit: Int? = nil
+    /// Alpine release mirrored in the bundled rootfs (alpine-3.21.0-1).
+    static let alpineRelease = "v3.21"
+    /// Repository entries ensured by guest provisioning (main + community).
+    static let repositoryURLs = [
+        "https://dl-cdn.alpinelinux.org/alpine/\(LinuxSandbox.alpineRelease)/main",
+        "https://dl-cdn.alpinelinux.org/alpine/\(LinuxSandbox.alpineRelease)/community"
+    ]
+    /// Build tooling installed on demand by `ensureBuildTools()`.
+    static let buildToolPackages = "build-base git"
+    /// Session token used by internal provisioning commands.
+    static let provisioningSession = "poki-provisioning"
     /// Output budget: 32 KB head + 32 KB tail.
     static let maxOutputBytes = 64 * 1024
     static let headBytes = 32 * 1024
@@ -56,8 +69,10 @@ actor LinuxSandbox {
     // MARK: - State
 
     private var isPrepared = false
-    private var activeCommands = 0
-    private var slotWaiters: [CheckedContinuation<Void, Never>] = []
+    /// True while one caller is inside prepare(); concurrent callers wait on
+    /// prepareWaiters so boot and provisioning run exactly once.
+    private var preparing = false
+    private var prepareWaiters: [CheckedContinuation<Void, Error>] = []
     /// session -> (command id -> guest pid; 0 until the spawn reports one)
     private var inflight: [String: [UUID: Int32]] = [:]
     /// Bumped by `cancel(session:)`. A command that had not yet spawned when its session was
@@ -75,8 +90,10 @@ actor LinuxSandbox {
 
     // MARK: - Prepare
 
-    /// Installs the rootfs if needed, boots the kernel once and installs the
-    /// path-translate hooks. Idempotent; subsequent calls return immediately.
+    /// Installs the rootfs if needed, boots the kernel once, installs the
+    /// path-translate hooks and provisions the guest (root environment, apk
+    /// repositories, writable package directories). Idempotent; subsequent
+    /// calls return immediately.
     ///
     /// Throws `.needsRelaunch` when the rootfs was reset after boot,
     /// `.rootfsInstallFailed` when extraction fails, `.bootFailed(code)` when
@@ -88,31 +105,104 @@ actor LinuxSandbox {
             throw LinuxSandboxError.needsRelaunch
         }
         if isPrepared { return }
-
-        do {
-            try LinuxRootfsManager.shared.installIfNeeded()
-        } catch {
-            NSLog("[PokiLinux] rootfs install failed: %@", String(describing: error))
-            throw LinuxSandboxError.rootfsInstallFailed(error.localizedDescription)
-        }
-
-        let kernel = ISHKernel.shared
-        if !kernel.isBooted {
-            let status = kernel.boot(withRootPath: LinuxRootfsManager.shared.rootfsPath.path)
-            guard status == 0 else {
-                NSLog("[PokiLinux] kernel boot failed: code=%d root=%@",
-                      status, LinuxRootfsManager.shared.rootfsPath.path)
-                throw LinuxSandboxError.bootFailed(Int(status))
+        if preparing {
+            // Another caller is booting/provisioning; wait for its outcome
+            // instead of booting or provisioning twice.
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                prepareWaiters.append(continuation)
             }
-            NSLog("[PokiLinux] kernel booted (root=%@)", LinuxRootfsManager.shared.rootfsPath.path)
+            return
         }
+        preparing = true
+        do {
+            do {
+                try LinuxRootfsManager.shared.installIfNeeded()
+            } catch {
+                NSLog("[PokiLinux] rootfs install failed: %@", String(describing: error))
+                throw LinuxSandboxError.rootfsInstallFailed(error.localizedDescription)
+            }
 
-        // Hooks must be installed before the first command is spawned so every
-        // guest process sees the /var/poki/<bucket> routing.
-        PokiFsRouter.shared.install()
+            let kernel = ISHKernel.shared
+            if !kernel.isBooted {
+                let status = kernel.boot(withRootPath: LinuxRootfsManager.shared.rootfsPath.path)
+                guard status == 0 else {
+                    NSLog("[PokiLinux] kernel boot failed: code=%d root=%@",
+                          status, LinuxRootfsManager.shared.rootfsPath.path)
+                    throw LinuxSandboxError.bootFailed(Int(status))
+                }
+                NSLog("[PokiLinux] kernel booted (root=%@)", LinuxRootfsManager.shared.rootfsPath.path)
+            }
 
-        isPrepared = true
-        NSLog("[PokiLinux] sandbox ready")
+            // Hooks must be installed before the first command is spawned so every
+            // guest process sees the /var/poki/<bucket> routing.
+            PokiFsRouter.shared.install()
+
+            // Guest provisioning runs on the kernel without a session token, so
+            // every write lands in the fakefs rootfs, never in a routed host dir.
+            await provisionGuest()
+
+            isPrepared = true
+            preparing = false
+            let waiters = prepareWaiters
+            prepareWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+            NSLog("[PokiLinux] sandbox ready")
+        } catch {
+            preparing = false
+            let waiters = prepareWaiters
+            prepareWaiters.removeAll()
+            for waiter in waiters { waiter.resume(throwing: error) }
+            throw error
+        }
+    }
+
+    // MARK: - Provisioning
+
+    /// Shell script run once after boot to guarantee the basic profile:
+    /// root-owned guest directories, a valid /etc/apk/repositories with Alpine
+    /// main + community, writable apk cache/db, and /tmp. Only writes missing
+    /// entries and fixes permissions; it never touches the host filesystem.
+    nonisolated static func provisioningScript() -> String {
+        let urls = repositoryURLs.map { "'\($0)'" }.joined(separator: " ")
+        return """
+        export HOME=/root
+        export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/bin
+        mkdir -p /var/poki /etc/apk /var/cache/apk /lib/apk/db /root /tmp 2>/dev/null
+        if [ ! -s /etc/apk/repositories ]; then
+          printf '%s\n' \(urls) > /etc/apk/repositories
+        else
+          for url in \(urls); do
+            grep -qx "$url" /etc/apk/repositories || printf '%s\n' "$url" >> /etc/apk/repositories
+          done
+        fi
+        chmod 0755 /etc/apk /var/cache/apk /lib/apk/db /root 2>/dev/null
+        chmod 1777 /tmp 2>/dev/null
+        echo "poki-provisioning: uid=$(id -u) apk=$(command -v apk || echo missing) repos=$(grep -c . /etc/apk/repositories 2>/dev/null || echo 0)"
+        """
+    }
+
+    /// Runs the provisioning script through the shell executor with no fs
+    /// context. Failures are logged and never fail prepare(); the guest still
+    /// runs unprivileged if provisioning fails.
+    private func provisionGuest() async {
+        let result = await LinuxShellExecutor.run(
+            command: Self.provisioningScript(),
+            fsContext: 0,
+            timeout: 20
+        )
+        if result.exitCode != 0 || result.timedOut {
+            NSLog("[PokiLinux] guest provisioning issue (exit=%d timeout=%@): %@",
+                  result.exitCode, result.timedOut ? "yes" : "no", result.output)
+        } else {
+            NSLog("[PokiLinux] guest provisioning: %@", result.output.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    /// Installs the compilation toolchain on demand (build-base, git) through
+    /// apk. Not run at prepare time so startup never waits on the network.
+    func ensureBuildTools(timeout: TimeInterval = 600) async -> LinuxCommandResult {
+        let command = "export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/bin; apk update && apk add --no-cache \(Self.buildToolPackages)"
+        return await run(session: Self.provisioningSession, command: command, timeout: timeout)
     }
 
     // MARK: - Run
@@ -120,9 +210,9 @@ actor LinuxSandbox {
     /// Runs a shell command for `session`.
     ///
     /// Prepares the sandbox on demand; a prepare failure is returned as an
-    /// error-text result instead of throwing. At most
-    /// `maxConcurrentCommands` commands execute at once; further callers wait
-    /// for a slot. Output is truncated to 64 KB (head 32 KB + tail 32 KB).
+    /// error-text result instead of throwing. Commands run concurrently with
+    /// no app-level cap (the guest kernel and real device memory are the only
+    /// bounds). Output is truncated to 64 KB (head 32 KB + tail 32 KB).
     func run(
         session: String,
         command: String,
@@ -140,12 +230,10 @@ actor LinuxSandbox {
             return LinuxCommandResult(output: "Error: \(message)", exitCode: -1, timedOut: false)
         }
 
-        await acquireSlot()
-        defer { releaseSlot() }
         if Task.isCancelled {
             return LinuxCommandResult(output: "Error: Command cancelled", exitCode: -1, timedOut: false)
         }
-        // The owner stopped the task while this command waited for prepare or a slot: do not start it.
+        // The owner stopped the task while this command waited for prepare: do not start it.
         guard cancelEpoch[session, default: 0] == epoch else {
             return LinuxCommandResult(output: "Error: Command cancelled", exitCode: -1, timedOut: false)
         }
@@ -211,28 +299,6 @@ actor LinuxSandbox {
             for (_, pid) in entries where pid > 0 {
                 ISHShellExecutor.killProcessGroup(pid)
             }
-        }
-    }
-
-    // MARK: - Concurrency gate
-
-    private func acquireSlot() async {
-        if activeCommands < Self.maxConcurrentCommands {
-            activeCommands += 1
-            return
-        }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            slotWaiters.append(continuation)
-        }
-    }
-
-    private func releaseSlot() {
-        if slotWaiters.isEmpty {
-            activeCommands -= 1
-        } else {
-            // Hand the slot straight to the next waiter; activeCommands stays put.
-            let next = slotWaiters.removeFirst()
-            next.resume()
         }
     }
 

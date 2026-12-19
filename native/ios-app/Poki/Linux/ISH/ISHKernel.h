@@ -23,6 +23,13 @@ typedef void (^ISHCommandCompletionCallback)(NSString *output, NSError * _Nullab
 /// Whether the kernel has been booted
 @property (nonatomic, readonly) BOOL isBooted;
 
+/// Optional fork backpressure guard (off by default). When off, guest forks
+/// are never stalled by the host's memory footprint; only device Jetsam
+/// bounds memory. When on, it may briefly stall a fork under system memory
+/// pressure and never denies it.
+@property (class, readonly) BOOL forkMemoryGuardEnabled;
++ (void)setForkGuardEnabled:(BOOL)enabled;
+
 /// Output callback for terminal output
 @property (nonatomic, copy, nullable) ISHOutputCallback outputCallback;
 

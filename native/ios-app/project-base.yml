@@ -22,8 +22,8 @@ settings:
     POKI_BUNDLE_ID: io.github.stitchcc626.pokimuse
     POKI_APP_GROUP: group.io.github.stitchcc626.pokimuse
     POKI_DISPLAY_NAME: PokiMuse
-    MARKETING_VERSION: "0.2.3-alpha"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "0.2.4-alpha"
+    CURRENT_PROJECT_VERSION: "5"
     SWIFT_VERSION: "5.0"
     # iPhone and iPad; on iPad (windows, Stage Manager) and on the iPhone Duo's inner display Poki
     # sits beside the app it drives, so iPad takes every orientation and any window size.
@@ -91,6 +91,9 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: ["$(POKI_BUNDLE_ID).refresh"]
         # Documents/AgentBackup holds the agent's memory backup, which Poki Setup copies off and puts back.
         UIFileSharingEnabled: true
+        # Documents is also visible to the Files app in place (read/write), so the sandbox's
+        # /var/poki/files bucket shares the same directory as Files > On My iPhone > PokiMuse.
+        LSSupportsOpeningDocumentsInPlace: true
         NSLocationWhenInUseUsageDescription: Poki keeps running in the background while it is on, so agents can reach this iPhone. Poki does not record or send your location.
         NSLocationAlwaysAndWhenInUseUsageDescription: Poki keeps running in the background while it is on, so agents can reach this iPhone. Poki does not record or send your location.
         CFBundleURLTypes:
@@ -115,7 +118,9 @@ targets:
               NSExceptionAllowsInsecureHTTPLoads: true
         # _remotepairing._tcp: Poki reads this iPhone's own remote pairing port from it (iOS moves the port).
         NSBonjourServices: [_remotepairing-pairable-host._tcp, _remotepairing-manual-pairing._tcp, _remotepairing._tcp, _poki._tcp, _poki-cli._tcp]
-        LSApplicationQueriesSchemes: [karing, surge, loon, shadowrocket, sing-box, stash, quantumult-x, clashmi]
+        # Package-manager VPN apps plus the jailbreak package managers the privilege probe checks
+        # (sileo/cydia/zebra; canOpenURL only reports them when installed).
+        LSApplicationQueriesSchemes: [karing, surge, loon, shadowrocket, sing-box, stash, quantumult-x, clashmi, cydia, sileo, zebra]
         # A pairing file sent by AirDrop, Files or Poki Setup opens in Poki (Setup > Pair This iPhone).
         CFBundleDocumentTypes:
           - CFBundleTypeName: Pairing File
@@ -132,6 +137,14 @@ targets:
       path: Poki/Poki.entitlements
       properties:
         com.apple.security.application-groups: [$(POKI_APP_GROUP)]
+        # Safe default signing set: app group + get-task-allow (needed for debuggers and the
+        # local instrumented builds). Distribution/App Store signing may drop get-task-allow.
+        # Restricted/private maximum-privilege keys (platform-application, no-sandbox,
+        # container-required=false, skip-library-validation, increased-memory-limit,
+        # extended-virtual-addressing, multicast) are NOT in the default project: ordinary
+        # sideload signers may reject or mishandle them. They live in the unreferenced
+        # Poki/Poki-Jailbreak.entitlements plist for jailbroken/special signing only.
+        get-task-allow: true
     dependencies:
       - target: PokiWidgets
       - package: PokiCore

@@ -3,6 +3,7 @@
 // theme's table cell style (Sources/MarkdownUI/Theme/Theme+GitHub.swift: a semibold header row, 6 by 13
 // points of padding) is applied here instead of through a theme, the label is the cell's styled text,
 // and a long cell wraps at a width that grows with the text size instead of stretching its column.
+// Long English words, paths and URLs break at any character through WrappedAnswerText.
 import SwiftUI
 
 struct TableCell: View {
@@ -28,7 +29,7 @@ struct TableCell: View {
   }
 
   private var label: some View {
-    Text(self.cell.content)
+    WrappedAnswerText(content: self.cell.content)
   }
 }
 

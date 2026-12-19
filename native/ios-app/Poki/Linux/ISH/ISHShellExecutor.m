@@ -530,6 +530,8 @@ static int32_t _sweptContexts = 0;
 
     ENVP_APPEND("TERM=xterm-256color");
     ENVP_APPEND("HOME=/root");
+    ENVP_APPEND("USER=root");
+    ENVP_APPEND("LOGNAME=root");
     ENVP_APPEND("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/bin");
     ENVP_APPEND("LANG=C.UTF-8");
     ENVP_APPEND("CHARSET=UTF-8");

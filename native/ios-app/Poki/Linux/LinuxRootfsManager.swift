@@ -53,6 +53,9 @@ final class LinuxRootfsManager {
     private static let brokenPrefix = ".linux-rootfs-broken-"
     private static let keptUserDataDirectoryName = "LinuxRootfsKeptData"
     private static let archivePrefix = "alpine-rootfs/"
+    /// Guest directory and its ancestors that must exist in fakefs metadata
+    /// before the iSH kernel mounts rootfs/meta.db.
+    private static let workspaceGuestPath = "/var/poki/workspace"
 
     private let fileManager = FileManager.default
 
@@ -152,6 +155,7 @@ final class LinuxRootfsManager {
     func installIfNeeded() throws {
         if isInstalled {
             NSLog("[PokiLinux] rootfs already installed at %@ (version=%@)", rootfsPath.path, Self.rootfsVersion)
+            repairFakefsMetadata()
             return
         }
 
@@ -198,6 +202,7 @@ final class LinuxRootfsManager {
             try fileManager.moveItem(at: stagingURL, to: rootfsPath)
             excludeFromBackup(rootfsPath)
             restoreKeptUserDataIfNeeded()
+            repairFakefsMetadata()
 
             let seconds = Date().timeIntervalSince(started)
             NSLog("[PokiLinux] rootfs installed at %@ (version=%@ arch=%@, %.2fs)",
@@ -302,6 +307,16 @@ final class LinuxRootfsManager {
     }
 
     // MARK: - Helpers
+
+    /// Runs the fakefs metadata self-check before the iSH kernel opens
+    /// rootfs/meta.db. Safe to call on every prepare (including the
+    /// already-installed early return and right after a fresh install or
+    /// restore); meta.db problems are logged and never block boot.
+    private func repairFakefsMetadata() {
+        _ = LinuxFakefsMetadata.repairWorkspace(
+            rootfsPath: rootfsPath,
+            workspacePath: Self.workspaceGuestPath)
+    }
 
     private func ensureDirectory(_ url: URL) throws {
         try fileManager.createDirectory(at: url, withIntermediateDirectories: true, attributes: nil)

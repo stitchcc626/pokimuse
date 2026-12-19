@@ -690,6 +690,9 @@ final class AppModel {
                 self.tunnelAttention = nil
             }
         }
+        // Device capabilities: basic profile is always on; the read-only jailbreak
+        // check and elevated probes run on a background task at launch.
+        DevicePrivilege.shared.refreshAtLaunch()
         if prepareDiskImageOnLaunch {
             Task { [weak self] in
                 guard let self else { return }

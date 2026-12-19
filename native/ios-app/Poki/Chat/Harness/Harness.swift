@@ -427,8 +427,10 @@ enum Harness {
                           resultCardMode: ResultCardMode = .all,
                           includeMuseSandbox: Bool = false,
                           museOnly: Bool = false) -> [ToolSpec] {
-        // Muse Sandbox mode declares only its four sandbox tools: no phone, task, web, senses or
-        // memory tools at all. Fixed Poki mode keeps the normal catalog and never adds sandbox tools.
+        // Muse Sandbox mode declares only its sandbox tools (the four basic tools, plus four
+        // elevated host tools only while DevicePrivilege reports elevated): no phone, task, web,
+        // senses or memory tools at all. Fixed Poki mode keeps the normal catalog and never adds
+        // sandbox tools.
         if museOnly { return MuseSandboxTools.specs }
         let senses = includePersonalContext ? [SensesContext.spec] : []
         let taskTools = Self.taskTools(includeCountedScroll: includeCountedScroll,

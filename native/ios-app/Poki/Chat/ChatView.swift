@@ -848,7 +848,7 @@ struct ChatTranscript<Footer: View>: View {
                 Spacer(minLength: 0)
                 ForEach(layout.rows) { item in
                     row(entries[item.index], item: item, layout: layout)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, entryHorizontalInset(entries[item.index]))
                         .frame(maxWidth: 720)
                         .frame(maxWidth: .infinity)
                         .id(item.id)
@@ -968,6 +968,12 @@ struct ChatTranscript<Footer: View>: View {
         // Scroll by explicit coordinates instead of `scrollTo(edge: .bottom)`, which shifts
         // `contentOffset.x` to LazyVStack's leading inset under `.scrollTargetLayout()`.
         position.scrollTo(x: 0, y: frame.bottomY)
+    }
+
+    /// Assistant answers own their small horizontal margin; every other row keeps the 16 pt inset.
+    private func entryHorizontalInset(_ entry: ChatEntry) -> CGFloat {
+        if case .poki = entry.kind { return 0 }
+        return 16
     }
 
     private func toNewest(animated: Bool) {

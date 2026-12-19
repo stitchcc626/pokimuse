@@ -150,6 +150,11 @@ static dispatch_source_t g_fork_guard_pressure_source = nil;
 // Footprint ceiling for this device, computed once at install.
 static uint64_t g_fork_guard_max_footprint = MUSE_FORK_GUARD_FLOOR_BYTES;
 
+// The fork memory guard is an optional backpressure throttle, not a real
+// memory limit. It is OFF by default so the sandbox has no artificial
+// memory/process ceiling; call +setForkMemoryGuardEnabled:YES to opt back in.
+static BOOL g_fork_guard_enabled = NO;
+
 static uint64_t muse_fork_guard_compute_ceiling(void) {
     uint64_t ram = [NSProcessInfo processInfo].physicalMemory;
     if (ram == 0)
@@ -528,6 +533,33 @@ static void handle_process_exit(struct task *task, int code) {
     return _isBooted;
 }
 
+/// Whether the optional fork backpressure guard is installed. Default NO: the
+/// sandbox has no artificial memory/process ceiling (device Jetsam is the only
+/// real limit). This guard never denies a fork; when enabled it can only stall
+/// a forking thread briefly under system memory pressure.
++ (BOOL)forkMemoryGuardEnabled {
+    return g_fork_guard_enabled;
+}
+
+/// Enables or disables the fork backpressure guard at runtime. Takes effect
+/// immediately when the kernel is booted, and at the next boot otherwise.
++ (void)setForkGuardEnabled:(BOOL)enabled {
+    g_fork_guard_enabled = enabled;
+    if (!g_sharedKernel.isBooted) {
+        return;
+    }
+    if (enabled) {
+        g_fork_guard_max_footprint = muse_fork_guard_compute_ceiling();
+        muse_fork_guard_start_pressure_source();
+        ish_set_fork_guard(muse_fork_memory_guard);
+        NSLog(@"ISHKernel: [ForkGuard] enabled at runtime — max footprint %.0fMB",
+              (double) g_fork_guard_max_footprint / (1024.0 * 1024.0));
+    } else {
+        ish_set_fork_guard(NULL);
+        NSLog(@"ISHKernel: [ForkGuard] disabled at runtime");
+    }
+}
+
 - (int)bootWithRootPath:(NSString *)rootPath {
     if (_isBooted) {
         NSLog(@"ISHKernel: Already booted");
@@ -598,19 +630,22 @@ static void handle_process_exit(struct task *task, int code) {
     // MUST run before any guest process starts (see setUpUnixSocketPrefix).
     [self setUpUnixSocketPrefix];
 
-    // 6.5. Install the fork memory guard so guest process bursts can't drive
-    // the app's footprint into the Jetsam limit (see muse_fork_memory_guard).
-    // [T-ish-forkguard-stall] Compute the device-scaled ceiling and start the
-    // pressure source BEFORE installing the guard, so the very first fork sees
-    // real values rather than the conservative defaults.
-    g_fork_guard_max_footprint = muse_fork_guard_compute_ceiling();
-    muse_fork_guard_start_pressure_source();
-    ish_set_fork_guard(muse_fork_memory_guard);
-    NSLog(@"ISHKernel: [ForkGuard] installed — max footprint %.0fMB "
-          @"(device RAM %.0fMB), waits only under system memory pressure, cap %ums",
-          (double) g_fork_guard_max_footprint / (1024.0 * 1024.0),
-          (double) [NSProcessInfo processInfo].physicalMemory / (1024.0 * 1024.0),
-          MUSE_FORK_GUARD_MAX_WAIT_US / 1000);
+    // 6.5. Fork memory guard: OFF by default. The sandbox imposes no
+    // artificial memory/process throttle; only the device's real memory
+    // (Jetsam) bounds guest bursts. Opt in with +setForkGuardEnabled:YES.
+    if (g_fork_guard_enabled) {
+        g_fork_guard_max_footprint = muse_fork_guard_compute_ceiling();
+        muse_fork_guard_start_pressure_source();
+        ish_set_fork_guard(muse_fork_memory_guard);
+        NSLog(@"ISHKernel: [ForkGuard] enabled — max footprint %.0fMB "
+              @"(device RAM %.0fMB), waits only under system memory pressure, cap %ums",
+              (double) g_fork_guard_max_footprint / (1024.0 * 1024.0),
+              (double) [NSProcessInfo processInfo].physicalMemory / (1024.0 * 1024.0),
+              MUSE_FORK_GUARD_MAX_WAIT_US / 1000);
+    } else {
+        ish_set_fork_guard(NULL);
+        NSLog(@"ISHKernel: [ForkGuard] disabled (no artificial memory/process cap)");
+    }
 
     // 7. Register TTY driver and set up console device
     tty_drivers[TTY_CONSOLE_MAJOR] = &ish_console_driver;

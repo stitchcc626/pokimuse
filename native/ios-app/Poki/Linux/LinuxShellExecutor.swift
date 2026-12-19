@@ -28,8 +28,90 @@ enum LinuxShellExecutor {
     /// sits on its own line (busybox ash needs the newline after a heredoc
     /// terminator). The trailing newline is mandatory.
     static func script(for command: String) -> String {
-        "mkdir -p /var/poki >/dev/null 2>&1; cd /var/poki/workspace 2>/dev/null || cd /root\n({ exec 0</dev/null; } 2>/dev/null || true; \(command)\n)\n"
+        // The guard prelude runs in this shell before the command; the subshell below
+        // inherits the mv/rm/rmdir shell functions. Exports keep the guest root uid 0 env.
+        let prelude = bucketRootGuardPrelude()
+        return "export HOME=/root USER=root LOGNAME=root; export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/bin; umask 022\n"
+            + prelude + "\n"
+            + "mkdir -p /var/poki >/dev/null 2>&1; cd /var/poki/workspace 2>/dev/null || cd /root\n({ exec 0</dev/null; } 2>/dev/null || true; \(command)\n)\n"
     }
+    /// Protected bucket roots that guest mv/rm/rmdir must not remove or move away.
+    static let protectedBucketRoots = [
+        "/var/poki",
+        "/var/poki/workspace",
+        "/var/poki/app",
+        "/var/poki/files",
+        "/var/poki/shared",
+        "/var/poki/system"
+    ]
+
+    /// Shell prelude installed before every guest command. It wraps mv, rm and rmdir so
+    /// typical shell invocations cannot remove or move away a protected bucket root
+    /// (the root itself, with any number of trailing slashes or /.). Files and directories
+    /// inside a bucket remain fully writable and deletable. Relative paths, direct syscalls,
+    /// or programs calling unlinkat(2)/rename(2) themselves are outside what a shell function
+    /// can intercept; the kernel-level boundary is the host-side bucket mapping and the
+    /// symlink/traversal checks in PokiFsRouter and MuseSandboxTools.
+    static func bucketRootGuardPrelude() -> String {
+        """
+        __poki_protected_root() {
+          __poki_p="$1"
+          while [ "$__poki_p" != "/" ]; do
+            case "$__poki_p" in
+              */) __poki_p="${__poki_p%/}" ;;
+              */.) __poki_p="${__poki_p%/.}" ;;
+              *) break ;;
+            esac
+          done
+          case "$__poki_p" in
+            /var/poki|/var/poki/workspace|/var/poki/app|/var/poki/files|/var/poki/shared|/var/poki/system) return 0 ;;
+          esac
+          return 1
+        }
+        __poki_guard_remove() {
+          __poki_cmd="$1"; shift
+          for __poki_arg in "$@"; do
+            case "$__poki_arg" in
+              --) continue ;;
+              -*) continue ;;
+            esac
+            if __poki_protected_root "$__poki_arg"; then
+              printf 'Error: refusing to %s protected sandbox root "%s"; operate on files inside the bucket instead.\\n' "$__poki_cmd" "$__poki_arg" >&2
+              return 1
+            fi
+          done
+          return 0
+        }
+        __poki_guard_mv() {
+          __poki_total=$#
+          __poki_idx=0
+          __poki_saw_t=0
+          __poki_skip=0
+          for __poki_arg in "$@"; do
+            __poki_idx=$((__poki_idx + 1))
+            if [ "$__poki_skip" -eq 1 ]; then __poki_skip=0; continue; fi
+            case "$__poki_arg" in
+              -t|--target-directory) __poki_saw_t=1; __poki_skip=1; continue ;;
+              --target-directory=*) __poki_saw_t=1; continue ;;
+              --) continue ;;
+              -*) continue ;;
+            esac
+            if [ "$__poki_saw_t" -eq 0 ] && [ "$__poki_idx" -eq "$__poki_total" ] && [ "$__poki_total" -ge 2 ]; then
+              continue
+            fi
+            if __poki_protected_root "$__poki_arg"; then
+              printf 'Error: refusing to mv protected sandbox root "%s"; move files inside the bucket instead.\\n' "$__poki_arg" >&2
+              return 1
+            fi
+          done
+          return 0
+        }
+        mv() { __poki_guard_mv "$@" || return 1; command mv "$@"; }
+        rm() { __poki_guard_remove rm "$@" || return 1; command rm "$@"; }
+        rmdir() { __poki_guard_remove rmdir "$@" || return 1; command rmdir "$@"; }
+        """
+    }
+
 
     /// Runs `command` in the guest and awaits its completion.
     /// - Parameters:

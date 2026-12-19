@@ -11,6 +11,7 @@ struct MuseLinuxSandboxView: View {
     @State private var manualRunning = false
     @State private var booted = false
     @State private var showingReset = false
+    @State private var showingRawOutput = false
     @FocusState private var fieldFocused: Bool
 
     private var runtime: MuseSandboxRuntime { MuseSandboxRuntime.shared }
@@ -20,7 +21,14 @@ struct MuseLinuxSandboxView: View {
         VStack(spacing: 0) {
             statusStrip
             Divider()
-            terminalScroll
+            timelineView
+            Divider()
+            rawOutputToggle
+            if showingRawOutput {
+                Divider()
+                terminalScroll
+                    .frame(maxHeight: 190)
+            }
             Divider()
             inputBar
         }
@@ -43,6 +51,48 @@ struct MuseLinuxSandboxView: View {
             Text(verbatim: "将删除已解压的 Alpine rootfs 和 /root 用户数据。iSH 内核已启动时，需要重新打开 App 才能再次使用 Linux。")
         }
         .accessibilityIdentifier("modes.muse.linux")
+    }
+
+    // MARK: - Timeline (primary process view)
+
+    private var timelineView: some View {
+        MuseSandboxTimelineView(
+            items: runtime.timeline,
+            style: .full,
+            maxHeight: nil,
+            autoScroll: true,
+            emptyText: runtime.lines.isEmpty && runtime.activity == nil && !manualRunning
+                ? "沙箱命令输出会实时显示在这里…"
+                : "思考与命令过程会显示在这里…"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var rawOutputToggle: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.15)) { showingRawOutput.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "terminal")
+                    .foregroundStyle(Tint.green)
+                Text(verbatim: "原始输出")
+                Text(verbatim: "(\(runtime.lines.count))")
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 4)
+                Image(systemName: showingRawOutput ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .font(.allo(.footnote, .semibold))
+            .foregroundStyle(Color(.secondaryLabel))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: "原始终端输出"))
+        .accessibilityValue(Text(verbatim: showingRawOutput ? "展开" : "收起"))
+        .accessibilityIdentifier("muse.terminal.rawToggle")
     }
 
     // MARK: - Terminal
@@ -172,11 +222,12 @@ struct MuseLinuxSandboxView: View {
                 .accessibilityLabel(Text(verbatim: ModeCopy.text(en: "Dismiss Keyboard", zhHans: "收起键盘", zhHant: "收起鍵盤")))
                 .accessibilityIdentifier("muse.linux.keyboardDone")
             }
-            Button { runtime.clearTerminal() } label: {
+            Button { runtime.clearTerminal(includingTimeline: true) } label: {
                 Image(systemName: "trash")
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: "清空终端"))
+            .accessibilityLabel(Text(verbatim: "清空终端与时间线"))
+            .accessibilityIdentifier("muse.linux.clear")
             Button { showingReset = true } label: {
                 Image(systemName: "arrow.counterclockwise")
             }
@@ -247,10 +298,10 @@ struct MuseLinuxSandboxView: View {
         let line = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty, !manualRunning else { return }
         command = ""
-        let token = UUID()
         let start = Date()
+        let token = runtime.startManualCommand(command: line, at: start)
         manualRunning = true
-        runtime.appendCommand(token: token, command: line)
+        runtime.appendCommand(token: token, command: line, at: start)
         Task { @MainActor in
             let result = await LinuxSandbox.shared.run(
                 session: sessionID,
@@ -268,7 +319,9 @@ struct MuseLinuxSandboxView: View {
                     }
                 }
             )
-            runtime.appendExit(token: token, exitCode: result.exitCode, timedOut: result.timedOut, duration: Date().timeIntervalSince(start))
+            let end = Date()
+            runtime.appendExit(token: token, exitCode: result.exitCode, timedOut: result.timedOut, duration: end.timeIntervalSince(start), at: end)
+            runtime.finishCommand(token: token, failed: result.exitCode != 0 || result.timedOut, at: end)
             manualRunning = false
             await runtime.refreshReadiness()
         }
@@ -278,7 +331,7 @@ struct MuseLinuxSandboxView: View {
     private func resetRootfs() async {
         do {
             try LinuxRootfsManager.shared.reset(keepUserData: false)
-            runtime.clearTerminal()
+            runtime.clearTerminal(includingTimeline: true)
             runtime.appendInfo("已重置 Alpine rootfs。请重新打开 App 后再次进入 Muse 沙箱。")
             await runtime.refreshReadiness()
         } catch {

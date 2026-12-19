@@ -25,6 +25,24 @@ struct PokimuseJailbreakView: View {
     var body: some View {
         Form {
             Section {
+                NavigationLink {
+                    DevicePrivilegeView()
+                } label: {
+                    SettingsRow(
+                        title: LocalizedStringKey(DevicePrivilegeCopy.rowTitle),
+                        caption: LocalizedStringKey(DevicePrivilegeCopy.rowCaption),
+                        symbol: "lock.shield"
+                    )
+                }
+                .accessibilityIdentifier("advanced.deviceCapabilities")
+            } header: {
+                header(JailbreakCopy.deviceSectionTitle)
+            } footer: {
+                Text(verbatim: JailbreakCopy.sectionFooter)
+                    .settingsFooter()
+            }
+
+            Section {
                 Toggle(JailbreakCopy.enabledTitle, isOn: enabledBinding)
                     .accessibilityIdentifier("advanced.jailbreak.enabled")
             } header: {
@@ -140,6 +158,14 @@ private enum JailbreakCopy {
     }
 
     static var title: String { pick("破甲", "破甲", "Jailbreak") }
+    static var deviceSectionTitle: String { pick("设备能力", "装置能力", "Device Capabilities") }
+    static var sectionFooter: String {
+        pick(
+            "这里只调整模型的附加系统指令；设备的基础能力与越狱增强状态在“能力与权限”中查看。",
+            "這裡只調整模型的附加系統指令；裝置的基礎能力與越獄增強狀態在「能力與權限」中檢視。",
+            "This page only adjusts the model's added system instruction. The device's basic capabilities and jailbreak enhancement status are under Device Capabilities."
+        )
+    }
     static var sectionTitle: String { pick("模型破甲", "模型破甲", "Model Jailbreak") }
     static var enabledTitle: String { pick("启用破甲", "啟用破甲", "Enable Jailbreak") }
     static var toggleFooter: String {

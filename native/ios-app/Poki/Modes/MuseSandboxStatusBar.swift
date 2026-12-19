@@ -142,44 +142,73 @@ struct MuseSandboxStatusBar: View {
 
     private var strip: some View {
         let summary = MuseSandboxStatusPresenter.summary(runtime: live, fallbackTitle: activityTitle)
-        return HStack(spacing: 8) {
-            Button {
-                live.requestTerminalOpen(via: openMuseTerminal)
-            } label: {
-                mainLabel(summary)
+        return VStack(spacing: 6) {
+            if MuseSandboxTimelinePresenter.showsInlinePanel(timeline: live.timeline, isRunning: live.activity != nil) {
+                timelinePanel
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("muse.statusbar")
-            .accessibilityLabel(Text(verbatim: mainAccessibilityLabel))
-            .accessibilityHint(Text(verbatim: mainAccessibilityHint))
-            .accessibilityValue(Text(verbatim: summary.accessibilityValue))
+            HStack(spacing: 8) {
+                Button {
+                    live.requestTerminalOpen(via: openMuseTerminal)
+                } label: {
+                    mainLabel(summary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("muse.statusbar")
+                .accessibilityLabel(Text(verbatim: mainAccessibilityLabel))
+                .accessibilityHint(Text(verbatim: mainAccessibilityHint))
+                .accessibilityValue(Text(verbatim: summary.accessibilityValue))
 
-            Button {
-                live.requestTerminalOpen(via: openMuseTerminal)
-            } label: {
-                terminalLabel
+                Button {
+                    live.requestTerminalOpen(via: openMuseTerminal)
+                } label: {
+                    terminalLabel
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("muse.statusbar.terminal")
+                .accessibilityLabel(Text(verbatim: terminalTitle))
+                .accessibilityHint(Text(verbatim: terminalAccessibilityHint))
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("muse.statusbar.terminal")
-            .accessibilityLabel(Text(verbatim: terminalTitle))
-            .accessibilityHint(Text(verbatim: terminalAccessibilityHint))
+            .padding(.leading, 9)
+            .padding(.trailing, 8)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color(.secondarySystemBackground))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color(.separator).opacity(0.25), lineWidth: 0.5)
+            )
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("muse.statusbar.container")
+            .task(id: modes.active) { await refreshReadinessIfMuse() }
+            .task(id: live.activity?.token) { await refreshReadinessIfMuse() }
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 8)
-        .padding(.vertical, 7)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    /// Compact, scrollable copy of the same process timeline, visible in chat while Muse is active
+    /// and kept after the task finishes so the thinking/command history stays readable.
+    private var timelinePanel: some View {
+        MuseSandboxTimelineView(
+            items: MuseSandboxTimelinePresenter.compactItems(live.timeline),
+            style: .compact,
+            maxHeight: MuseSandboxTimelinePresenter.maxInlineHeight,
+            autoScroll: true,
+            emptyText: nil
+        )
+        .frame(maxHeight: MuseSandboxTimelinePresenter.maxInlineHeight)
         .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(Color(.secondarySystemBackground))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(Color(.separator).opacity(0.25), lineWidth: 0.5)
         )
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("muse.statusbar.container")
-        .task(id: modes.active) { await refreshReadinessIfMuse() }
-        .task(id: live.activity?.token) { await refreshReadinessIfMuse() }
+        .accessibilityIdentifier(MuseSandboxTimelinePresenter.inlineIdentifier)
     }
 
     private func mainLabel(_ summary: MuseSandboxStatusSummary) -> some View {

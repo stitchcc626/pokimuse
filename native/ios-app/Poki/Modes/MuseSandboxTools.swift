@@ -1,6 +1,9 @@
 // MuseSandboxTools.swift
 // Sandbox tools for Muse mode: lets the chat model work inside the iPhone's built-in iSH/Alpine
 // Linux sandbox with nanoMuse-style tools (shell_execute, file_read, file_write, file_edit).
+// While DevicePrivilege reports elevated (jailbroken root) access, four extra host tools
+// (host_exec, system_processes, system_tools, system_daemon) are exposed; they disappear
+// on fallback to the basic profile.
 // Arguments are validated before any guest process starts, and every shell argument is single-quoted.
 import CoreFoundation
 import Foundation
@@ -14,14 +17,54 @@ enum MuseSandboxTools {
     /// The shared workspace for Muse chat tools and the on-demand terminal.
     static let workspaceSession = "muse-mode"
     static let fileRootGuestPath = "/var/poki/workspace"
+    /// Guest bucket roots the host-side file tools may access. The first four
+    /// are part of the always-available basic profile; the system root is only
+    /// added while DevicePrivilege reports elevated (jailbroken root) access.
+    static let basicFileRoots = [
+        fileRootGuestPath,
+        "/var/poki/app",
+        "/var/poki/files",
+        "/var/poki/shared"
+    ]
+    static var allowedFileRoots: [String] {
+        var roots = basicFileRoots
+        if DevicePrivilege.shared.snapshot.mode == .elevated {
+            roots.append("/var/poki/system")
+        }
+        return roots
+    }
     static let maxTextFileBytes = 4 * 1024 * 1024
 
+    /// True while DevicePrivilege reports the elevated (jailbroken root) profile.
+    static var isElevated: Bool { DevicePrivilege.shared.snapshot.mode == .elevated }
+
     /// Appended to the task instructions only while Muse mode is active.
-    static let instructions = """
-    Muse mode has the built-in iSH/Alpine Linux sandbox enabled on this iPhone. Use the sandbox tools shell_execute, file_read, file_write and file_edit to run commands, inspect files and change files inside that isolated Linux environment; do not ask the owner to run commands by hand or to open a full-screen terminal when a sandbox tool can do the step. The shared working directory is /var/poki/workspace, its files persist across tool calls, and every new shell command starts there. Each shell_execute call runs in a fresh /bin/sh process, so a cd or an exported variable from an earlier call does not carry over; chain steps in one command or use absolute paths. Always pass absolute Linux paths; file_read, file_write and file_edit only access the shared /var/poki/workspace (use shell_execute for other paths or binary files). Prefer those file tools over shell redirection for text files: they validate their arguments, report clearer errors and return structured results. The sandbox is isolated from the iPhone's apps, photos and the rest of iOS. Muse Sandbox mode has no phone tools: iPhone apps cannot be opened or operated from here, so explain that Muse Sandbox only handles sandbox tasks and never claim an iPhone app was opened. A command that exceeds its timeout is killed and reported as an error, so keep timeouts between 1 and 600 seconds and split long work into smaller steps. When a command fails, read its output and adjust the command instead of retrying it unchanged. Every sandbox tool call must include tool_title, a concise 5-10 word summary in the same language as the user describing the action about to run; the app shows it in the Muse sandbox status bar while the tool executes, so write it from the user's point of view.
+    static var instructions: String {
+        isElevated ? baseInstructions + "\n" + elevatedInstructions : baseInstructions
+    }
+
+    private static let baseInstructions = """
+    Muse mode has the built-in iSH/Alpine Linux sandbox enabled on this iPhone. Use the sandbox tools shell_execute, file_read, file_write and file_edit to run commands, inspect files and change files inside that isolated Linux environment; do not ask the owner to run commands by hand or to open a full-screen terminal when a sandbox tool can do the step. The shared working directory is /var/poki/workspace, its files persist across tool calls, and every new shell command starts there. Each shell_execute call runs in a fresh /bin/sh process, so a cd or an exported variable from an earlier call does not carry over; chain steps in one command or use absolute paths. Always pass absolute Linux paths; file_read, file_write and file_edit can access the shared /var/poki/workspace, the app container (/var/poki/app), shared Documents visible in Files (/var/poki/files) and the app group shared container (/var/poki/shared); use shell_execute for other paths or binary files. Prefer those file tools over shell redirection for text files: they validate their arguments, report clearer errors and return structured results. The sandbox is isolated from the iPhone's apps, photos and the rest of iOS. Muse Sandbox mode has no phone tools: iPhone apps cannot be opened or operated from here, so explain that Muse Sandbox only handles sandbox tasks and never claim an iPhone app was opened. A command that exceeds its timeout is killed and reported as an error, so keep timeouts between 1 and 600 seconds and split long work into smaller steps. When a command fails, read its output and adjust the command instead of retrying it unchanged. Every sandbox tool call must include tool_title, a concise 5-10 word summary in the same language as the user describing the action about to run; the app shows it in the Muse sandbox status bar while the tool executes, so write it from the user's point of view.
     """
 
-    static let specs: [ToolSpec] = [shellSpec, fileReadSpec, fileWriteSpec, fileEditSpec]
+    private static let elevatedInstructions = """
+    Elevated (jailbroken root) host access is currently available. In addition to the four sandbox tools, the host tools host_exec, system_processes, system_tools and system_daemon are available and should be used for host-level work: host_exec runs commands through the host root shell (uid 0), system_processes lists host processes, system_tools lists available host tools, and system_daemon lists, loads or unloads launchd system daemons. /var/poki/system maps the host system root read/write while elevated. These tools return an explicit unavailable error if elevated access is lost; do not claim host results you did not receive from them. Every host tool call also needs tool_title like the sandbox tools.
+    """
+
+    /// The always-available basic sandbox tools (exactly four).
+    static let baseSpecs: [ToolSpec] = [shellSpec, fileReadSpec, fileWriteSpec, fileEditSpec]
+    /// The host tools exposed only while DevicePrivilege reports elevated.
+    static let elevatedSpecs: [ToolSpec] = [hostExecSpec, systemProcessesSpec, systemToolsSpec, systemDaemonSpec]
+    static let baseToolNames: Set<String> = ["shell_execute", "file_read", "file_write", "file_edit"]
+    static let elevatedToolNames: Set<String> = ["host_exec", "system_processes", "system_tools", "system_daemon"]
+    /// Active tool catalog: four basic tools in the basic profile, eight while elevated.
+    static var specs: [ToolSpec] {
+        isElevated ? baseSpecs + elevatedSpecs : baseSpecs
+    }
+    /// Names of the tools declared right now, in catalog order.
+    static var activeToolNames: [String] {
+        (isElevated ? baseSpecs + elevatedSpecs : baseSpecs).map(\.name)
+    }
 
     // MARK: - Tool definitions
 
@@ -52,7 +95,7 @@ enum MuseSandboxTools {
 
     private static let fileReadSpec = ToolSpec(
         name: "file_read",
-        description: "Read a UTF-8 text file inside the shared Muse Linux workspace (/var/poki/workspace). path: absolute Linux path under /var/poki/workspace. offset: 1-based line number to start reading from (default 1; ignored when direction is tail). lines: maximum number of lines to return (default all lines). max_length: maximum number of characters to return (default 15000). direction: head (default) reads from the start, tail reads from the end. Returns a header with the line range followed by the selected text; truncated output reports next_offset for continuing.",
+        description: "Read a UTF-8 text file inside the Muse Linux sandbox roots: /var/poki/workspace (shared workspace), /var/poki/app (app container), /var/poki/files (Documents shared with Files), /var/poki/shared (app group container), and /var/poki/system when elevated access is available. path: absolute Linux path under one of those roots. offset: 1-based line number to start reading from (default 1; ignored when direction is tail). lines: maximum number of lines to return (default all lines). max_length: maximum number of characters to return (default 15000). direction: head (default) reads from the start, tail reads from the end. Returns a header with the line range followed by the selected text; truncated output reports next_offset for continuing.",
         schema: object([
             "tool_title": toolTitleProperty(example: "Read Python script contents"),
             "path": ["type": "string", "description": "Absolute Linux path to read, for example /var/poki/workspace/data.txt."],
@@ -64,7 +107,7 @@ enum MuseSandboxTools {
 
     private static let fileWriteSpec = ToolSpec(
         name: "file_write",
-        description: "Write text to a file inside the shared Muse Linux workspace (/var/poki/workspace). Creates the file if it does not exist and overwrites it unless append is true. path: absolute Linux path. content: text to write. append: true appends to an existing file instead of overwriting (default false). create_dirs: true creates missing parent directories first (default false). Prefer file_edit for small changes to existing files. Reports the number of bytes written.",
+        description: "Write text to a file inside the Muse Linux sandbox roots (/var/poki/workspace, /var/poki/app, /var/poki/files, /var/poki/shared, and /var/poki/system when elevated). Creates the file if it does not exist and overwrites it unless append is true. path: absolute Linux path. content: text to write. append: true appends to an existing file instead of overwriting (default false). create_dirs: true creates missing parent directories first (default false). Prefer file_edit for small changes to existing files. Reports the number of bytes written.",
         schema: object([
             "tool_title": toolTitleProperty(example: "Create Python statistics script"),
             "path": ["type": "string", "description": "Absolute Linux path to write, for example /var/poki/workspace/script.py."],
@@ -75,7 +118,7 @@ enum MuseSandboxTools {
 
     private static let fileEditSpec = ToolSpec(
         name: "file_edit",
-        description: "Edit an existing UTF-8 text file inside the shared Muse Linux workspace (/var/poki/workspace) by exact string replacement. Read the file with file_read first. path: absolute Linux path. old_string: exact text to find, including whitespace and indentation; it must match exactly one location unless replace_all is true. new_string: replacement text (may be empty to delete text). replace_all: true replaces every occurrence (default false). Reports how many occurrences were replaced.",
+        description: "Edit an existing UTF-8 text file inside the Muse Linux sandbox roots (/var/poki/workspace, /var/poki/app, /var/poki/files, /var/poki/shared, and /var/poki/system when elevated) by exact string replacement. Read the file with file_read first. path: absolute Linux path. old_string: exact text to find, including whitespace and indentation; it must match exactly one location unless replace_all is true. new_string: replacement text (may be empty to delete text). replace_all: true replaces every occurrence (default false). Reports how many occurrences were replaced.",
         schema: object([
             "tool_title": toolTitleProperty(example: "Fix typo in Python script"),
             "path": ["type": "string", "description": "Absolute Linux path of the file to edit."],
@@ -84,14 +127,54 @@ enum MuseSandboxTools {
             "replace_all": ["type": "boolean", "description": "Replace every occurrence of old_string instead of requiring a unique match (default false)."],
         ], ["tool_title", "path", "old_string", "new_string"]))
 
+    private static let hostExecSpec = ToolSpec(
+        name: "host_exec",
+        description: "Run a shell command through the jailbroken host root shell (uid 0) via posix_spawn with a timeout. Only available while elevated privileges are active; in the basic profile it returns an explicit unavailable error. stdout and stderr are captured together with exit_code. timeout: seconds before the process is killed (default 60, clamped to 1-600).",
+        schema: object([
+            "tool_title": toolTitleProperty(example: "Run host command as root"),
+            "command": [
+                "type": "string",
+                "description": "Shell command to execute through the host root shell.",
+            ],
+            "timeout": [
+                "type": "integer",
+                "minimum": 1,
+                "maximum": maxShellTimeout,
+                "description": "Timeout in seconds (default \(defaultShellTimeout), clamped to 1-\(maxShellTimeout)).",
+            ],
+        ], ["tool_title", "command"]))
+
+    private static let systemProcessesSpec = ToolSpec(
+        name: "system_processes",
+        description: "List host processes (ps) through the elevated root shell. Only available while elevated privileges are active; returns an explicit unavailable error otherwise.",
+        schema: object([
+            "tool_title": toolTitleProperty(example: "List host system processes"),
+        ], ["tool_title"]))
+
+    private static let systemToolsSpec = ToolSpec(
+        name: "system_tools",
+        description: "List host system tools available through the elevated root shell (for example sh, ls, ps, curl, ssh, python3). Only available while elevated privileges are active; returns an explicit unavailable error otherwise.",
+        schema: object([
+            "tool_title": toolTitleProperty(example: "List available host system tools"),
+        ], ["tool_title"]))
+
+    private static let systemDaemonSpec = ToolSpec(
+        name: "system_daemon",
+        description: "Manage host launchd system daemons through the elevated root shell. action: list shows running system daemons; load or unload requires plist_path (absolute path to a launchd plist). Only available while elevated privileges are active; returns an explicit unavailable error otherwise.",
+        schema: object([
+            "tool_title": toolTitleProperty(example: "List host launchd daemons"),
+            "action": ["type": "string", "enum": ["list", "load", "unload"], "description": "Daemon action: list, load or unload."],
+            "plist_path": ["type": "string", "description": "Absolute path to the launchd plist; required for load and unload."],
+        ], ["tool_title", "action"]))
+
     // MARK: - Dispatch
 
-    /// True for the four sandbox tool names, whether or not Muse mode is active.
+    /// True for every Muse sandbox tool name (the four basic tools and the four
+    /// elevated host tools), whether or not Muse mode is active. Elevated names
+    /// are routed here even in the basic profile so perform can return an
+    /// explicit unavailable error instead of falling through to phone tools.
     static func handles(_ name: String) -> Bool {
-        switch name {
-        case "shell_execute", "file_read", "file_write", "file_edit": return true
-        default: return false
-        }
+        baseToolNames.contains(name) || elevatedToolNames.contains(name)
     }
 
     /// Runs one Muse sandbox tool call. Returns nil for names outside this tool group.
@@ -105,6 +188,14 @@ enum MuseSandboxTools {
             return await runFileWrite(arguments: arguments, session: session)
         case "file_edit":
             return await runFileEdit(arguments: arguments, session: session)
+        case "host_exec":
+            return await runHostExec(arguments: arguments)
+        case "system_processes":
+            return await runSystemProcesses(arguments: arguments)
+        case "system_tools":
+            return await runSystemTools(arguments: arguments)
+        case "system_daemon":
+            return await runSystemDaemon(arguments: arguments)
         default:
             return nil
         }
@@ -242,29 +333,123 @@ enum MuseSandboxTools {
         return success("Replaced \(occurrences) in \(path) (\(updated.utf8.count) bytes written)")
     }
 
+    // MARK: - Elevated host tools (only while DevicePrivilege reports elevated)
+
+    /// Error text for an elevated tool called while the basic profile is active.
+    private static func elevatedUnavailable(_ tool: String) -> PokiCore.ToolAnswer {
+        let snapshot = DevicePrivilege.shared.snapshot
+        if let reason = snapshot.fallbackReason {
+            return failure("Error: \(tool) is unavailable: \(reason) (basic profile active).")
+        }
+        return failure("Error: \(tool) is unavailable: requires the elevated jailbroken profile (basic profile active).")
+    }
+
+    private static func runHostExec(arguments: [String: Any]) async -> PokiCore.ToolAnswer {
+        if Task.isCancelled { return failure("Error: Task cancelled.") }
+        guard DevicePrivilege.shared.snapshot.mode == .elevated else { return elevatedUnavailable("host_exec") }
+        let commandArg = requiredString(arguments, "command")
+        if let error = commandArg.error { return failure(error) }
+        guard let command = commandArg.value,
+              !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return failure("Error: 'command' must be a non-empty shell command.")
+        }
+        if command.contains("\0") {
+            return failure("Error: 'command' must not contain NUL bytes.")
+        }
+        let timeoutArg = intArgument(arguments, "timeout", default: defaultShellTimeout)
+        if let error = timeoutArg.error { return failure(error) }
+        let timeout = min(max(timeoutArg.value ?? defaultShellTimeout, 1), maxShellTimeout)
+        let outcome = await DevicePrivilege.shared.runRootCommand(command, timeout: TimeInterval(timeout))
+        guard outcome.supported else {
+            return failure("Error: host_exec unavailable: \(outcome.reason ?? "elevated root command is unavailable")")
+        }
+        var output = outcome.output
+        if outcome.exitCode != 0 && !outcome.timedOut {
+            output += (output.isEmpty || output.hasSuffix("\n") ? "" : "\n") + "(exit code: \(outcome.exitCode))"
+        }
+        if outcome.timedOut {
+            output += (output.isEmpty || output.hasSuffix("\n") ? "" : "\n") + "(command timed out after \(timeout)s)"
+        }
+        let text = "exit_code: \(outcome.exitCode)\n\(output.isEmpty ? "(command completed with no output)" : output)"
+        return PokiCore.ToolAnswer(text: text, jpeg: nil, isError: outcome.timedOut || outcome.exitCode == -1)
+    }
+
+    private static func runSystemProcesses(arguments: [String: Any]) async -> PokiCore.ToolAnswer {
+        if Task.isCancelled { return failure("Error: Task cancelled.") }
+        guard DevicePrivilege.shared.snapshot.mode == .elevated else { return elevatedUnavailable("system_processes") }
+        let outcome = await DevicePrivilege.shared.systemProcessList()
+        guard outcome.supported else {
+            return failure("Error: system_processes unavailable: \(outcome.reason ?? "system process list is unavailable")")
+        }
+        return success(outcome.output)
+    }
+
+    private static func runSystemTools(arguments: [String: Any]) async -> PokiCore.ToolAnswer {
+        if Task.isCancelled { return failure("Error: Task cancelled.") }
+        guard DevicePrivilege.shared.snapshot.mode == .elevated else { return elevatedUnavailable("system_tools") }
+        let outcome = await DevicePrivilege.shared.systemTools()
+        guard outcome.supported else {
+            return failure("Error: system_tools unavailable: \(outcome.reason ?? "system tools are unavailable")")
+        }
+        return success("system tools:\n" + outcome.tools.joined(separator: "\n"))
+    }
+
+    private static func runSystemDaemon(arguments: [String: Any]) async -> PokiCore.ToolAnswer {
+        if Task.isCancelled { return failure("Error: Task cancelled.") }
+        guard DevicePrivilege.shared.snapshot.mode == .elevated else { return elevatedUnavailable("system_daemon") }
+        let actionArg = requiredString(arguments, "action")
+        if let error = actionArg.error { return failure(error) }
+        let rawAction = (actionArg.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let action = DevicePrivilege.LaunchDaemonAction(rawValue: rawAction) else {
+            return failure("Error: 'action' must be 'list', 'load' or 'unload'.")
+        }
+        var plistPath: String?
+        if action != .list {
+            let pathArg = requiredString(arguments, "plist_path")
+            if let error = pathArg.error { return failure(error) }
+            guard let rawPath = pathArg.value, rawPath.hasPrefix("/"), !rawPath.contains("\0") else {
+                return failure("Error: 'plist_path' must be an absolute path for \(rawAction).")
+            }
+            plistPath = rawPath
+        }
+        let outcome = await DevicePrivilege.shared.launchDaemon(action, plistPath: plistPath)
+        guard outcome.supported else {
+            return failure("Error: system_daemon unavailable: \(outcome.reason ?? "launch daemon access is unavailable")")
+        }
+        let text = outcome.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if outcome.timedOut || outcome.exitCode == -1 {
+            return failure(text.isEmpty ? "Error: system_daemon timed out." : "Error: system_daemon timed out.\n\(text)")
+        }
+        return success(text.isEmpty ? "(command completed with no output)" : outcome.output)
+    }
+
     // MARK: - Host-side text file access
 
-    /// Maps an absolute guest path under the shared workspace to its host file URL and rejects
-    /// traversal, symlink escapes and paths outside the workspace.
+    /// Maps an absolute guest path under one of the allowed sandbox roots to its host file URL
+    /// and rejects traversal, symlink escapes and paths outside the allowed roots.
     private static func fileURL(for path: String, session: String) -> (url: URL?, error: String?) {
-        guard path == fileRootGuestPath || path.hasPrefix(fileRootGuestPath + "/") else {
-            return (nil, "Error: file tools only access \(fileRootGuestPath). Use shell_execute for other Linux paths.")
-        }
         guard !path.split(separator: "/", omittingEmptySubsequences: true).contains("..") else {
             return (nil, "Error: 'path' must not contain '..' components.")
         }
+        let roots = allowedFileRoots
+        guard let guestRoot = roots.first(where: { path == $0 || path.hasPrefix($0 + "/") }) else {
+            return (nil, "Error: file tools only access \(roots.joined(separator: ", ")). Use shell_execute for other Linux paths.")
+        }
         let router = PokiFsRouter.shared
         router.prepareDirectories(for: session)
-        guard let root = router.hostURL(forGuest: fileRootGuestPath, session: session),
+        guard let root = router.hostURL(forGuest: guestRoot, session: session),
               let url = router.hostURL(forGuest: path, session: session) else {
-            return (nil, "Error: could not map \(path) into the sandbox workspace.")
+            return (nil, "Error: could not map \(path) into the sandbox file roots.")
         }
         let fm = FileManager.default
         let rootPath = root.resolvingSymlinksInPath().path
         let exists = fm.fileExists(atPath: url.path)
         let checked = exists ? url.resolvingSymlinksInPath().path : url.deletingLastPathComponent().resolvingSymlinksInPath().path
-        let inside = checked == rootPath || checked.hasPrefix(rootPath + "/")
-        guard inside else { return (nil, "Error: \(path) escapes the sandbox workspace.") }
+        // The elevated /var/poki/system bucket maps to host root "/": its prefix is "/" itself,
+        // never "//" (which would make every system path look like an escape).
+        let rootPrefix = rootPath == "/" ? "/" : rootPath + "/"
+        let inside = checked == rootPath || checked.hasPrefix(rootPrefix)
+        guard inside else { return (nil, "Error: \(path) escapes the sandbox file roots.") }
         return (url, nil)
     }
 
@@ -296,7 +481,7 @@ enum MuseSandboxTools {
     }
 
     private static func writeTextFile(path: String, content: String, append: Bool, createDirs: Bool, session: String) -> (bytes: Int?, error: String?) {
-        guard path != fileRootGuestPath else { return (nil, "Error: \(path) is a directory.") }
+        guard !allowedFileRoots.contains(path) else { return (nil, "Error: \(path) is a directory.") }
         let mapped = fileURL(for: path, session: session)
         if let error = mapped.error { return (nil, error) }
         guard let url = mapped.url else { return (nil, "Error: could not resolve \(path).") }

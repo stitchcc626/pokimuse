@@ -1200,7 +1200,26 @@ final class ChatModel {
                                                                  continuation: prepared.continuation,
                                                                  connector: connectors.instructions)
         let loopText = ChatTurnText.loopPrompt(for: prepared.message, picturesOnly: Self.picturesOnly)
-        return await loop.run(loopText,
+        // Muse timeline: thinking segments are interleaved with tool command cards in real order.
+        // The run token isolates this model run from stale callbacks of an earlier/restarted run.
+        let museTimeline = museActive
+        let thinkingToken = museTimeline ? MuseSandboxRuntime.shared.startThinking() : nil
+        let onThinkingDelta: (@MainActor (String) -> Void)?
+        let onThinkingEnded: (@MainActor () -> Void)?
+        if let thinkingToken {
+            onThinkingDelta = { [weak self] delta in
+                guard let self, self.runToken == token, self.sessionID == prepared.runSession else { return }
+                MuseSandboxRuntime.shared.appendThinking(token: thinkingToken, delta: delta)
+            }
+            onThinkingEnded = { [weak self] in
+                guard let self, self.runToken == token, self.sessionID == prepared.runSession else { return }
+                MuseSandboxRuntime.shared.endThinking(token: thinkingToken)
+            }
+        } else {
+            onThinkingDelta = nil
+            onThinkingEnded = nil
+        }
+        let outcome = await loop.run(loopText,
                                      images: prepared.images, instructions: instructions, maxTurns: Self.maxTurns,
                                      includeMemoryAttribution: includeMemoryAttribution,
                                      includeCountedScroll: includeCountedScroll,
@@ -1212,12 +1231,18 @@ final class ChatModel {
                                      onUsage: { [weak self] report in
             guard let self, self.runToken == token, self.sessionID == prepared.runSession else { return }
             self.recordUsage(report)
-        }) { [weak self] text in
+        },
+                                     onThinkingDelta: onThinkingDelta,
+                                     onThinkingEnded: onThinkingEnded) { [weak self] text in
             guard let self, self.runToken == token else { return }
             self.markDelivered(prepared.you.id)
             self.awaitingModel = false
             if self.messageScroll == nil { self.add(.poki(text)) }
         }
+        if museTimeline, let thinkingToken {
+            MuseSandboxRuntime.shared.endThinking(token: thinkingToken)
+        }
+        return outcome
     }
 
     // MARK: Context management
@@ -2013,7 +2038,9 @@ final class ChatModel {
             let title = (args["tool_title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let displayTitle = title.isEmpty ? call.name : title
             let runtime = MuseSandboxRuntime.shared
-            let token = runtime.startActivity(title: displayTitle, toolName: call.name)
+            let card = MuseSandboxRuntime.commandCardContent(toolName: call.name, arguments: args)
+            let token = runtime.startActivity(title: displayTitle, toolName: call.name,
+                                              command: card.command, arguments: card.argumentsText)
             museToolTitleToken = token
             museToolTitle = runtime.activityTitle ?? displayTitle
             defer {
@@ -2030,9 +2057,11 @@ final class ChatModel {
             }
         }
         // Strict mode boundary: while Muse Sandbox is active no Poki/phone tool may run, even if
-        // a model names one. Only the four Muse sandbox tools above are reachable.
+        // a model names one. Only the Muse sandbox tools above (four basic, plus the elevated host
+        // tools while DevicePrivilege reports elevated) are reachable.
         if museActive {
-            return PokiCore.ToolAnswer(text: "Muse Sandbox mode is active: only the Muse sandbox tools (shell_execute, file_read, file_write, file_edit) are available. Poki phone tools are disabled in this mode.", jpeg: nil, isError: true)
+            let names = MuseSandboxTools.activeToolNames.joined(separator: ", ")
+            return PokiCore.ToolAnswer(text: "Muse Sandbox mode is active: only the Muse sandbox tools (\(names)) are available. Poki phone tools are disabled in this mode.", jpeg: nil, isError: true)
         }
         switch call.name {
         case Harness.hideLiveActivity.name:

@@ -675,6 +675,8 @@ final class PiLoop {
              timing: ChatStepTiming? = nil,
              onUsage: (@MainActor (ModelUsageReport) -> Void)? = nil,
              terminalSummaryForTool: (@MainActor (ToolCall, PokiCore.ToolAnswer) -> String?)? = nil,
+             onThinkingDelta: (@MainActor (String) -> Void)? = nil,
+             onThinkingEnded: (@MainActor () -> Void)? = nil,
              onText: @escaping @MainActor (String) -> Void) async -> Outcome {
         gate.reset()
         stall.reset()
@@ -701,6 +703,8 @@ final class PiLoop {
         let usageModelID = model.id
         let usageProviderName = provider.rawValue
         let usageContextWindow = model.contextWindow
+        let thinkingDeltaHandler = onThinkingDelta
+        let thinkingEndedHandler = onThinkingEnded
         let unsubscribe = agent.subscribe { event, _ in
             switch event {
             case .turnStart:
@@ -710,11 +714,24 @@ final class PiLoop {
             case .messageUpdate(_, let event):
                 switch event {
                 case .textDelta(_, let delta, _) where !delta.isEmpty: timing?.firstOutput(.text)
-                case .thinkingDelta(_, let delta, _) where !delta.isEmpty: timing?.firstOutput(.reasoning)
-                case .toolCallStart: timing?.firstOutput(.tool)
+                case .thinkingDelta(_, let delta, _) where !delta.isEmpty:
+                    timing?.firstOutput(.reasoning)
+                    if let thinkingDeltaHandler {
+                        await MainActor.run { thinkingDeltaHandler(delta) }
+                    }
+                case .toolCallStart:
+                    timing?.firstOutput(.tool)
+                    // The model started issuing a tool call: the current thinking segment is over.
+                    if let thinkingEndedHandler {
+                        await MainActor.run { thinkingEndedHandler() }
+                    }
                 default: break
                 }
             case .messageEnd(.assistant(let reply)):
+                // A finished assistant turn always closes the open thinking segment.
+                if let thinkingEndedHandler {
+                    await MainActor.run { thinkingEndedHandler() }
+                }
                 if reply.stopReason == .error { failure.set(reply.errorMessage ?? "") }
                 let texts = reply.content.compactMap { block -> String? in
                     guard case .text(let content) = block else { return nil }
@@ -740,6 +757,10 @@ final class PiLoop {
             }
         } catch {
             failure.set(error.localizedDescription)
+        }
+        // Make sure an interrupted stream (stop/cancel/error) does not leave a thinking card running.
+        if let thinkingEndedHandler {
+            await MainActor.run { thinkingEndedHandler() }
         }
         if gate.stopped {
             switch gate.ending {

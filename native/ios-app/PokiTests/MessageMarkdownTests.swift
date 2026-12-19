@@ -94,6 +94,7 @@ final class MessageMarkdownTests: XCTestCase {
         var observations: [[String: String]] = []
         for (sample, expected) in samples {
             var previous: (String, String)?
+            var previousInput = ""
             for length in 1...sample.count {
                 let prefix = String(sample.prefix(length))
                 await show(prefix)
@@ -110,10 +111,18 @@ final class MessageMarkdownTests: XCTestCase {
                 if !wanted.isEmpty {
                     XCTAssertTrue(answer.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == wanted }, "Missing visible content at \(prefix.debugDescription): \(answer)")
                     if let previous, previous.0 == wanted {
-                        XCTAssertEqual(labels.frames[wanted], previous.1, "Closing a marker moved the already visible words")
+                        // Closing a code fence intentionally moves the code from the flowing text
+                        // into its own code-block card, so that one transition may change frames.
+                        let fenceCount = prefix.components(separatedBy: "```").count
+                        let previousFenceCount = previousInput.components(separatedBy: "```").count
+                        let enteredCodeBlock = sample.hasPrefix("```") && previousFenceCount < 3 && fenceCount >= 3
+                        if !enteredCodeBlock {
+                            XCTAssertEqual(labels.frames[wanted], previous.1, "Closing a marker moved the already visible words")
+                        }
                     }
                     previous = (wanted, labels.frames[wanted] ?? "")
                 }
+                previousInput = prefix
                 if UserDefaults.standard.bool(forKey: "markdownEvidence") {
                     try await capture("stream-\(samples.firstIndex(where: { $0.0 == sample })!)-\(length)")
                 }
@@ -181,6 +190,96 @@ final class MessageMarkdownTests: XCTestCase {
             }
         }
         XCTAssertNotNil(header, "The table's header never appeared")
+    }
+
+    func testFencedCodeBlockIsParsedAsItsOwnBlock() {
+        let source = "Intro\n\n```swift\nlet answer = 42\nprint(answer)\n```\n\nOutro"
+        let blocks = AnswerBlocks.blocks(source)
+        XCTAssertEqual(blocks.count, 3)
+        guard case .text(let intro) = blocks[0],
+              case .code(let language, let code) = blocks[1],
+              case .text(let outro) = blocks[2] else {
+            return XCTFail("Expected text, code, text blocks, got \(blocks)")
+        }
+        XCTAssertEqual(AnswerTextBreaker.plain(intro).trimmingCharacters(in: .whitespacesAndNewlines), "Intro")
+        XCTAssertEqual(language, "swift")
+        XCTAssertEqual(code, "let answer = 42\nprint(answer)")
+        XCTAssertEqual(AnswerTextBreaker.plain(outro).trimmingCharacters(in: .whitespacesAndNewlines), "Outro")
+    }
+
+    func testFencedCodeWithoutLanguageAndTildeFenceAreParsed() {
+        let plain = AnswerBlocks.blocks("```\nplain code\n```")
+        XCTAssertEqual(plain.count, 1)
+        guard case .code(let language, let code) = plain[0] else { return XCTFail("Expected code block") }
+        XCTAssertNil(language)
+        XCTAssertEqual(code, "plain code")
+
+        let tilde = AnswerBlocks.blocks("~~~bash\necho hi\n~~~")
+        XCTAssertEqual(tilde.count, 1)
+        guard case .code(let bash, let script) = tilde[0] else { return XCTFail("Expected tilde code block") }
+        XCTAssertEqual(bash, "bash")
+        XCTAssertEqual(script, "echo hi")
+    }
+
+    func testTableAndCodeBlocksStaySeparateInOrder() {
+        let source = """
+        Summary:
+
+        ```json
+        {\"ok\": true}
+        ```
+
+        | Name | Path |
+        | --- | --- |
+        | log | /var/log/poki.log |
+
+        ```swift
+        print(\"done\")
+        ```
+        """
+        let blocks = AnswerBlocks.blocks(source)
+        XCTAssertEqual(blocks.count, 4)
+        guard case .text(let summary) = blocks[0],
+              case .code(let json, let payload) = blocks[1],
+              case .table(let alignments, let rows) = blocks[2],
+              case .code(let swift, let snippet) = blocks[3] else {
+            return XCTFail("Expected text, code, table, code, got \(blocks)")
+        }
+        XCTAssertTrue(AnswerTextBreaker.plain(summary).contains("Summary:"))
+        XCTAssertEqual(json, "json")
+        XCTAssertEqual(payload, "{\"ok\": true}")
+        XCTAssertEqual(alignments.count, 2)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(AnswerTextBreaker.plain(rows[1].cells[1].content), "/var/log/poki.log")
+        XCTAssertEqual(swift, "swift")
+        XCTAssertEqual(snippet, "print(\"done\")")
+    }
+
+    func testUnclosedFenceAndIndentedCodeStayText() {
+        let unclosed = "Before\n```swift\nlet value = 1\nAfter"
+        let blocks = AnswerBlocks.blocks(unclosed)
+        XCTAssertEqual(blocks.count, 1)
+        guard case .text(let rendered) = blocks[0] else { return XCTFail("Unclosed fence must stay text") }
+        let words = AnswerTextBreaker.plain(rendered)
+        XCTAssertTrue(words.contains("Before") && words.contains("let value = 1") && words.contains("After"), words)
+
+        let indented = "    ```swift\n    let value = 1\n    ```"
+        let indentedBlocks = AnswerBlocks.blocks(indented)
+        XCTAssertEqual(indentedBlocks.count, 1)
+        guard case .text = indentedBlocks[0] else { return XCTFail("An indented fence must stay text") }
+    }
+
+    func testLongPathTextKeepsItsWordsAndBreaksAnywhere() {
+        let path = "/Users/example/Library/Application Support/Poki/sessions/1234567890abcdef/very/long/path/without/any/spaces/report.json"
+        let source = "Saved to " + path
+        let blocks = AnswerBlocks.blocks(source)
+        XCTAssertEqual(blocks.count, 1)
+        guard case .text(let rendered) = blocks[0] else { return XCTFail("Expected text block") }
+        let plain = AnswerTextBreaker.plain(rendered)
+        XCTAssertTrue(plain.contains(path), "Markdown rendering must keep the whole path: \(plain)")
+        let broken = AnswerTextBreaker.breakable(rendered)
+        XCTAssertTrue(String(broken.characters).contains("\u{200B}"), "Long unbroken path must gain break opportunities")
+        XCTAssertEqual(AnswerTextBreaker.plain(broken).replacingOccurrences(of: "\u{200B}", with: ""), plain)
     }
 
     private func show(_ text: String) async {
