@@ -1,78 +1,28 @@
 // MuseLinuxSandboxView.swift — pokimuse
 // The real built-in Linux sandbox for Muse: nanoMuse's iSH-ARM64 kernel and Alpine rootfs,
-// running on this iPhone. The terminal runs commands through LinuxSandbox (the same path the
-// agent's shell tool uses); no relay, WebView or network service is required to open it.
+// running on this iPhone. The terminal renders the shared MuseSandboxRuntime transcript live,
+// so output streamed by running chat tools and manual commands appears here as it arrives.
 import SwiftUI
 
 struct MuseLinuxSandboxView: View {
-    var sessionID: String = "muse-sandbox"
+    var sessionID: String = MuseSandboxTools.workspaceSession
 
-    private let sandbox = LinuxSandbox.shared
-    @State private var transcript: [TerminalBlock] = []
     @State private var command = ""
-    @State private var running = false
+    @State private var manualRunning = false
     @State private var booted = false
     @State private var showingReset = false
     @FocusState private var fieldFocused: Bool
 
-    struct TerminalBlock: Identifiable {
-        let id = UUID()
-        var text: String
-        var isCommand: Bool
-    }
+    private var runtime: MuseSandboxRuntime { MuseSandboxRuntime.shared }
+    private let runningAnchor = "muse.terminal.running"
 
     var body: some View {
         VStack(spacing: 0) {
             statusStrip
             Divider()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 6) {
-                        ForEach(transcript) { block in
-                            Text(verbatim: block.text)
-                                .font(.system(.footnote, design: .monospaced))
-                                .foregroundStyle(block.isCommand ? Color.accentColor : Color(.label))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .id(block.id)
-                        }
-                        if running {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.small)
-                                Text(verbatim: "正在运行…")
-                                    .font(.system(.footnote, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .padding(14)
-                }
-                .background(Color(.secondarySystemBackground))
-                .scrollDismissesKeyboard(.interactively)
-                .simultaneousGesture(TapGesture().onEnded { fieldFocused = false })
-                .onChange(of: transcript.count) { _, _ in
-                    if let last = transcript.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
-                }
-            }
+            terminalScroll
             Divider()
-            HStack(alignment: .top, spacing: 8) {
-                Text(verbatim: "$")
-                    .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                TextField("输入 Linux 命令", text: $command, axis: .vertical)
-                    .font(.system(.body, design: .monospaced))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .lineLimit(1...4)
-                    .focused($fieldFocused)
-                    .onSubmit { run() }
-                Button { run() } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.title2)
-                }
-                .disabled(running || command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel(Text(verbatim: "运行命令"))
-            }
-            .padding(12)
+            inputBar
         }
         .navigationTitle(Text(verbatim: "Muse Linux 沙箱"))
         .navigationBarTitleDisplayMode(.inline)
@@ -85,7 +35,9 @@ struct MuseLinuxSandboxView: View {
             }
         }
         .confirmationDialog("重置 Linux 环境？", isPresented: $showingReset, titleVisibility: .visible) {
-            Button("重置并清除用户数据", role: .destructive) { resetRootfs() }
+            Button("重置并清除用户数据", role: .destructive) {
+                Task { await resetRootfs() }
+            }
             Button("取消", role: .cancel) {}
         } message: {
             Text(verbatim: "将删除已解压的 Alpine rootfs 和 /root 用户数据。iSH 内核已启动时，需要重新打开 App 才能再次使用 Linux。")
@@ -93,15 +45,118 @@ struct MuseLinuxSandboxView: View {
         .accessibilityIdentifier("modes.muse.linux")
     }
 
+    // MARK: - Terminal
+
+    private var terminalScroll: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(runtime.lines) { line in
+                            Text(verbatim: line.text)
+                                .font(.system(.footnote, design: .monospaced))
+                                .foregroundStyle(color(for: line.kind))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(line.id)
+                        }
+                    }
+                    if runtime.lines.isEmpty && runtime.activity == nil && !manualRunning {
+                        Text(verbatim: "沙箱命令输出会实时显示在这里…")
+                            .font(.system(.footnote, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if runtime.activity != nil || manualRunning {
+                        runningIndicator
+                            .id(runningAnchor)
+                    }
+                }
+                .padding(14)
+            }
+            .background(Color(.secondarySystemBackground))
+            .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(TapGesture().onEnded { fieldFocused = false })
+            .onAppear { scrollToBottom(proxy, animated: false) }
+            .onChange(of: runtime.lines.last?.id) { _, _ in
+                scrollToBottom(proxy, animated: true)
+            }
+            .onChange(of: runtime.activity?.token) { _, _ in
+                scrollToBottom(proxy, animated: true)
+            }
+            .accessibilityIdentifier("muse.terminal.output")
+        }
+    }
+
+    @ViewBuilder
+    private var runningIndicator: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let activity = runtime.activity {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(verbatim: activity.title)
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(Color(.label))
+                        .lineLimit(2)
+                    TimelineView(.periodic(from: activity.startedAt, by: 1)) { context in
+                        Text(verbatim: "\(elapsedSeconds(since: activity.startedAt, now: context.date))s")
+                            .font(.system(.footnote, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if manualRunning {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(verbatim: "正在运行…")
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func color(for kind: MuseSandboxTerminalLine.Kind) -> Color {
+        switch kind {
+        case .command: return Tint.blueText
+        case .output: return Color(.label)
+        case .info: return Color(.secondaryLabel)
+        case .success: return Tint.green
+        case .error: return Tint.red
+        }
+    }
+
+    private func elapsedSeconds(since start: Date, now: Date) -> Int {
+        max(0, Int(now.timeIntervalSince(start)))
+    }
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool) {
+        let target: AnyHashable? = (runtime.activity != nil || manualRunning) ? AnyHashable(runningAnchor) : runtime.lines.last.map { AnyHashable($0.id) }
+        guard let target else { return }
+        if animated {
+            withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(target, anchor: .bottom) }
+        } else {
+            proxy.scrollTo(target, anchor: .bottom)
+        }
+    }
+
+    // MARK: - Status strip
+
     private var statusStrip: some View {
         HStack(spacing: 8) {
             Image(systemName: "terminal.fill").foregroundStyle(Tint.blueText)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: "内置 Linux · iSH ARM64")
                     .font(.allo(.footnote, .semibold))
-                Text(verbatim: LinuxRootfsManager.shared.isInstalled ? "Alpine rootfs 已就绪" : "首次启动会解压 Alpine rootfs")
+                Text(verbatim: statusSubtitle)
                     .font(.allo(.caption2))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .truncationMode(.tail)
             }
             Spacer(minLength: 8)
             if fieldFocused {
@@ -117,7 +172,7 @@ struct MuseLinuxSandboxView: View {
                 .accessibilityLabel(Text(verbatim: ModeCopy.text(en: "Dismiss Keyboard", zhHans: "收起键盘", zhHant: "收起鍵盤")))
                 .accessibilityIdentifier("muse.linux.keyboardDone")
             }
-            Button { transcript.removeAll() } label: {
+            Button { runtime.clearTerminal() } label: {
                 Image(systemName: "trash")
             }
             .buttonStyle(.plain)
@@ -133,49 +188,101 @@ struct MuseLinuxSandboxView: View {
         .background(Color(.systemBackground))
     }
 
-    private func boot(force: Bool = false) async {
-        guard force || !booted else { return }
-        guard !running else { return }
+    private var statusSubtitle: String {
+        if let activity = runtime.activity {
+            return "正在执行：\(activity.title)"
+        }
+        if manualRunning {
+            return "正在运行手动命令"
+        }
+        switch runtime.readiness {
+        case .ready:
+            return "Alpine Linux 已就绪 · \(MuseSandboxRuntime.workspacePath)"
+        case .rootfsInstalled:
+            return "Alpine rootfs 已安装 · 正在准备 · \(MuseSandboxRuntime.workspacePath)"
+        case .notInstalled:
+            return "首次启动会解压 Alpine rootfs · \(MuseSandboxRuntime.workspacePath)"
+        }
+    }
+
+    // MARK: - Input bar
+
+    private var inputBar: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(verbatim: "$")
+                .font(.system(.body, design: .monospaced))
+                .foregroundStyle(.secondary)
+            TextField("输入 Linux 命令", text: $command, axis: .vertical)
+                .font(.system(.body, design: .monospaced))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .lineLimit(1...4)
+                .focused($fieldFocused)
+                .onSubmit { runManual() }
+            Button { runManual() } label: {
+                Image(systemName: "arrow.up.circle.fill").font(.title2)
+            }
+            .disabled(manualRunning || command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .accessibilityLabel(Text(verbatim: "运行命令"))
+        }
+        .padding(12)
+    }
+
+    // MARK: - Actions
+
+    @MainActor
+    private func boot() async {
+        guard !booted else { return }
         booted = true
-        running = true
-        let result = await sandbox.run(
-            session: sessionID,
-            command: "printf 'PokiMuse Linux (iSH ARM64) \\n'; uname -a; (cat /etc/os-release 2>/dev/null || true) | head -4; pwd; ls -la",
-            timeout: 120)
-        append(result.output)
-        if result.exitCode != 0 && result.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            append("Linux 沙箱启动失败（exit \(result.exitCode)）")
+        do {
+            try await LinuxSandbox.shared.prepare()
+        } catch {
+            MuseSandboxRuntime.shared.appendError("Linux 沙箱启动失败：\(error.localizedDescription)")
         }
-        running = false
+        await MuseSandboxRuntime.shared.refreshReadiness()
     }
 
-    private func run() {
+    @MainActor
+    private func runManual() {
         let line = command.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty, !running else { return }
+        guard !line.isEmpty, !manualRunning else { return }
         command = ""
-        transcript.append(TerminalBlock(text: "$ " + line, isCommand: true))
-        running = true
-        Task {
-            let result = await sandbox.run(session: sessionID, command: line, timeout: 180)
-            append(result.output)
-            if result.timedOut { append("命令超时，已终止。") }
-            running = false
+        let token = UUID()
+        let start = Date()
+        manualRunning = true
+        runtime.appendCommand(token: token, command: line)
+        Task { @MainActor in
+            let result = await LinuxSandbox.shared.run(
+                session: sessionID,
+                command: line,
+                timeout: 180,
+                onLine: { output in
+                    if Thread.isMainThread {
+                        MainActor.assumeIsolated {
+                            MuseSandboxRuntime.shared.appendOutput(token: token, line: output)
+                        }
+                    } else {
+                        Task { @MainActor in
+                            MuseSandboxRuntime.shared.appendOutput(token: token, line: output)
+                        }
+                    }
+                }
+            )
+            runtime.appendExit(token: token, exitCode: result.exitCode, timedOut: result.timedOut, duration: Date().timeIntervalSince(start))
+            manualRunning = false
+            await runtime.refreshReadiness()
         }
     }
 
-    private func resetRootfs() {
+    @MainActor
+    private func resetRootfs() async {
         do {
             try LinuxRootfsManager.shared.reset(keepUserData: false)
-            transcript.removeAll()
-            append("已重置 Alpine rootfs。请重新打开 App 后再次进入 Muse 沙箱。")
+            runtime.clearTerminal()
+            runtime.appendInfo("已重置 Alpine rootfs。请重新打开 App 后再次进入 Muse 沙箱。")
+            await runtime.refreshReadiness()
         } catch {
-            append("重置失败：\(error.localizedDescription)")
+            runtime.appendError("重置失败：\(error.localizedDescription)")
         }
-    }
-
-    private func append(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .newlines)
-        guard !trimmed.isEmpty else { return }
-        transcript.append(TerminalBlock(text: trimmed, isCommand: false))
     }
 }

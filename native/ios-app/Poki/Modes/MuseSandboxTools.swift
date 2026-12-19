@@ -95,10 +95,10 @@ enum MuseSandboxTools {
     }
 
     /// Runs one Muse sandbox tool call. Returns nil for names outside this tool group.
-    static func perform(name: String, arguments: [String: Any], session: String) async -> PokiCore.ToolAnswer? {
+    static func perform(name: String, arguments: [String: Any], session: String, activityToken: UUID? = nil) async -> PokiCore.ToolAnswer? {
         switch name {
         case "shell_execute":
-            return await runShell(arguments: arguments, session: session)
+            return await runShell(arguments: arguments, session: session, activityToken: activityToken)
         case "file_read":
             return await runFileRead(arguments: arguments, session: session)
         case "file_write":
@@ -112,7 +112,7 @@ enum MuseSandboxTools {
 
     // MARK: - Tool handlers
 
-    private static func runShell(arguments: [String: Any], session: String) async -> PokiCore.ToolAnswer {
+    private static func runShell(arguments: [String: Any], session: String, activityToken: UUID?) async -> PokiCore.ToolAnswer {
         if Task.isCancelled { return failure("Error: Task cancelled.") }
         let commandArg = requiredString(arguments, "command")
         if let error = commandArg.error { return failure(error) }
@@ -126,7 +126,27 @@ enum MuseSandboxTools {
         let timeoutArg = intArgument(arguments, "timeout", default: defaultShellTimeout)
         if let error = timeoutArg.error { return failure(error) }
         let timeout = min(max(timeoutArg.value ?? defaultShellTimeout, 1), maxShellTimeout)
-        let result = await LinuxSandbox.shared.run(session: session, command: command, timeout: TimeInterval(timeout))
+        if let activityToken {
+            await MuseSandboxRuntime.shared.appendCommand(token: activityToken, command: command)
+        }
+        let result = await LinuxSandbox.shared.run(
+            session: session,
+            command: command,
+            timeout: TimeInterval(timeout),
+            onLine: { line in
+                guard let activityToken else { return }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        MuseSandboxRuntime.shared.appendOutput(token: activityToken, line: line)
+                    }
+                } else {
+                    Task { @MainActor in
+                        MuseSandboxRuntime.shared.appendOutput(token: activityToken, line: line)
+                    }
+                }
+            }
+        )
+        await MuseSandboxRuntime.shared.refreshReadiness()
         let text = "exit_code: \(result.exitCode)\n\(result.output)"
         return PokiCore.ToolAnswer(text: text, jpeg: nil, isError: result.timedOut || result.exitCode == -1)
     }

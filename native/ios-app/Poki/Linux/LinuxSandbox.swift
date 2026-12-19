@@ -70,6 +70,9 @@ actor LinuxSandbox {
 
     private init() {}
 
+    /// Read-only readiness snapshot for the Muse status bar/terminal (never boots anything).
+    func isSandboxPrepared() -> Bool { isPrepared }
+
     // MARK: - Prepare
 
     /// Installs the rootfs if needed, boots the kernel once and installs the
@@ -79,13 +82,12 @@ actor LinuxSandbox {
     /// `.rootfsInstallFailed` when extraction fails, `.bootFailed(code)` when
     /// `ISHKernel.boot(withRootPath:)` returns non-zero.
     func prepare() async throws {
-        if isPrepared { return }
-
         // The kernel's fakefs mount cannot be replaced in-process. Once the
         // rootfs was reset while booted, only a relaunch can recover.
         guard !LinuxRootfsManager.shared.didResetWhileBooted else {
             throw LinuxSandboxError.needsRelaunch
         }
+        if isPrepared { return }
 
         do {
             try LinuxRootfsManager.shared.installIfNeeded()

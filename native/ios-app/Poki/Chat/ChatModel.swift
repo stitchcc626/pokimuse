@@ -1704,6 +1704,7 @@ final class ChatModel {
         waitingForSplitView = false
         // A long shell/file tool in the Muse sandbox stops with the task.
         Task { await LinuxSandbox.shared.cancel(session: MuseSandboxTools.workspaceSession) }
+        MuseSandboxRuntime.shared.resetForStop()
         museToolTitle = nil
         museToolTitleToken = nil
         loop?.stop()
@@ -1918,16 +1919,21 @@ final class ChatModel {
                 return PokiCore.ToolAnswer(text: "Muse sandbox tools are only available while Muse Sandbox mode is active.", jpeg: nil, isError: true)
             }
             let title = (args["tool_title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let token = UUID()
+            let displayTitle = title.isEmpty ? call.name : title
+            let runtime = MuseSandboxRuntime.shared
+            let token = runtime.startActivity(title: displayTitle, toolName: call.name)
             museToolTitleToken = token
-            museToolTitle = title.isEmpty ? call.name : title
+            museToolTitle = runtime.activityTitle ?? displayTitle
             defer {
+                runtime.clearActivity(token: token)
                 if museToolTitleToken == token {
                     museToolTitle = nil
                     museToolTitleToken = nil
                 }
             }
-            if let answer = await MuseSandboxTools.perform(name: call.name, arguments: args, session: MuseSandboxTools.workspaceSession) {
+            if let answer = await MuseSandboxTools.perform(name: call.name, arguments: args, session: MuseSandboxTools.workspaceSession, activityToken: token) {
+                runtime.finishActivity(token: token, failed: answer.isError)
+                Task { await MuseSandboxRuntime.shared.refreshReadiness() }
                 return answer
             }
         }
