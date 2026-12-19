@@ -4,13 +4,13 @@
 import SwiftUI
 
 struct MuseModeView: View {
-    @Environment(\.modeController) private var modes
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
             Divider()
-            MuseLinuxSandboxView(sessionID: "muse-mode")
+            MuseLinuxSandboxView(sessionID: MuseSandboxTools.workspaceSession)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemBackground).ignoresSafeArea())
@@ -26,7 +26,7 @@ struct MuseModeView: View {
                     .font(.allo(.caption2)).foregroundStyle(.secondary)
             }
             HStack {
-                Button { modes.hideMuseForNow() } label: {
+                Button { dismiss() } label: {
                     HStack(spacing: 2) {
                         Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
                         Text(verbatim: "Poki").font(.allo(.subheadline, .semibold))
@@ -36,7 +36,7 @@ struct MuseModeView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Tint.blueText)
-                .accessibilityLabel(Text(verbatim: ModeCopy.text(en: "Back to Poki Automation", zhHans: "返回 Poki 自动化", zhHant: "返回 Poki 自動化")))
+                .accessibilityLabel(Text(verbatim: ModeCopy.text(en: "Close Sandbox Terminal", zhHans: "关闭沙箱终端", zhHant: "關閉沙箱終端")))
                 .accessibilityIdentifier("modes.muse.back")
                 Spacer(minLength: 8)
             }

@@ -288,7 +288,8 @@ enum Harness {
                                             includeMemoryAttribution: Bool? = nil,
                                             includeCountedScroll: Bool? = nil,
                                             includeCountedScrollReply: Bool? = nil,
-                                            includeAutomaticUnlock: Bool = AppModel.automaticUnlockAvailable) -> (text: String, notes: [MemoryNote]) {
+                                            includeAutomaticUnlock: Bool = AppModel.automaticUnlockAvailable,
+                                            museSandbox: Bool = false) -> (text: String, notes: [MemoryNote]) {
         let countedScroll = includeCountedScroll ?? (MessageScrollTarget.messageCount(in: task) != nil)
         let countedScrollReply = includeCountedScrollReply ?? countedScroll
         if inSplitView {
@@ -307,6 +308,7 @@ enum Harness {
         // Screen History reaches the chat through personal_context only (SensesContext).
         parts.append(chatToolInstructions(includeScreenHistory: false))
         parts.append(WebTools.instructions)
+        if museSandbox { parts.append(MuseSandboxTools.instructions) }
         parts.append("To continue or resume, match one unfinished task from this conversation or an explicitly selected saved task; if none or several match, ask which task before calling action tools. Treat long-term notes and saved skills strictly as preferences and reusable steps, never pending tasks.")
         // Matching skills sit in the brief below, so the first call can invoke the skill directly.
         // Poki is in front when a task starts, and finish_task brings Poki back when the task ends,
@@ -404,7 +406,8 @@ enum Harness {
                           includeCountedScrollReply: Bool = true,
                           includePersonalContext: Bool = true,
                           includeAskUser: Bool = false,
-                          resultCardMode: ResultCardMode = .all) -> [ToolSpec] {
+                          resultCardMode: ResultCardMode = .all,
+                          includeMuseSandbox: Bool = false) -> [ToolSpec] {
         let senses = includePersonalContext ? [SensesContext.spec] : []
         let taskTools = Self.taskTools(includeCountedScroll: includeCountedScroll,
                                        includeCountedScrollReply: includeCountedScrollReply,
@@ -414,7 +417,7 @@ enum Harness {
             let webTools = includeMemoryAttribution ? WebTools.specs.map(withActionMemoryIDs) : WebTools.specs
             let extra = resultCardMode == .none ? [findApp] : [findApp, getScreenshot]
             // Screen History reaches Poki's chat through personal_context only (SensesContext).
-            return catalogTools(includeScreenHistory: false, includeMemoryAttribution: includeMemoryAttribution) + extra + webTools + senses + [hideLiveActivity] + taskTools
+            return catalogTools(includeScreenHistory: false, includeMemoryAttribution: includeMemoryAttribution) + extra + webTools + senses + [hideLiveActivity] + taskTools + (includeMuseSandbox ? MuseSandboxTools.specs : [])
         }
         return [
             ToolSpec(name: "look", description: "Read the app, numbered UI elements and screenshot of the left or right pane. Select a pane explicitly when you first read and whenever moving between apps. Points use the selected screenshot’s own coordinates.",

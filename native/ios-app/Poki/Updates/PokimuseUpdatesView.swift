@@ -1,74 +1,45 @@
 import Foundation
 import SwiftUI
 
-/// The update centre (entry point for the Settings wiring): current version vs the newest release,
-/// readable release notes, a resumable IPA download, and the local history of downloaded builds
-/// with sharing and rollback (share the old IPA for re-signing; iOS does not allow silent
-/// self-replacement).
-struct PokimuseUpdatesView: View {
-    @State private var model: PokimuseUpdatesModel
-    @Environment(\.scenePhase) private var scenePhase
+/// The update centre's sections: the installed version against the newest release, the
+/// available-update card, older releases, the local history of downloaded builds with sharing
+/// and rollback (share the old IPA for re-signing; iOS does not allow silent self-replacement),
+/// and the update policy. Embedded by the standalone update page and by Settings › About, so
+/// the installed version and the update controls live on one page.
+struct PokimuseUpdatesSections: View {
+    let model: PokimuseUpdatesModel
+    /// About shows the installed version in its own row above these sections, so it passes false.
+    var showCurrentVersion: Bool = true
 
-    @MainActor
-    init(model: PokimuseUpdatesModel? = nil) {
-        _model = State(initialValue: model ?? PokimuseUpdatesModel())
-    }
-
-    var body: some View {
-        List {
-            currentSection
-            if let error = model.actionError {
-                actionErrorSection(error)
+    @ViewBuilder var body: some View {
+        currentSection
+        if let error = model.actionError {
+            actionErrorSection(error)
+        }
+        if let latest = model.latestRelease {
+            Section {
+                PokimuseReleaseCard(release: latest, model: model)
+            } header: {
+                Text(verbatim: "可用更新")
+            } footer: {
+                Text(verbatim: "下载完成后会先核对文件大小与 SHA-256（发布清单或 BUILD-INFO.json 提供时），再保存到历史版本。")
+                    .settingsFooter()
             }
-            if let latest = model.latestRelease {
-                Section {
-                    PokimuseReleaseCard(release: latest, model: model)
-                } header: {
-                    Text(verbatim: "可用更新")
-                } footer: {
-                    Text(verbatim: "下载完成后会先核对文件大小与 SHA-256（发布清单或 BUILD-INFO.json 提供时），再保存到历史版本。")
-                        .settingsFooter()
-                }
-            } else {
-                noReleaseSection
-            }
-            olderReleasesSection
-            historySection
-            policySection
+        } else {
+            noReleaseSection
         }
-        .listStyle(.insetGrouped)
-        .navigationTitle(Text(verbatim: "更新中心"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await model.refresh() }
-                } label: {
-                    if model.isLoading {
-                        ProgressView()
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                }
-                .disabled(model.isLoading)
-                .accessibilityLabel(Text(verbatim: "检查更新"))
-            }
-        }
-        .refreshable { await model.refresh() }
-        .task {
-            if !model.hasLoaded { await model.refresh() }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            // Leaving the foreground pauses the transfer so URLSession resume data is kept.
-            if phase == .background { model.pauseDownloadIfNeeded() }
-        }
+        olderReleasesSection
+        historySection
+        policySection
     }
 
     // MARK: Current version
 
     @ViewBuilder private var currentSection: some View {
         Section {
-            SettingsRow(title: "当前版本", symbol: "app.badge", value: model.currentVersionText)
+            if showCurrentVersion {
+                SettingsRow(title: "当前版本", symbol: "app.badge", value: model.currentVersionText)
+            }
             if let latest = model.latestRelease {
                 let relation = model.relation(for: latest)
                 SettingsRow(title: "最新版本", symbol: "sparkles", value: latest.displayVersion,
@@ -223,6 +194,50 @@ struct PokimuseUpdatesView: View {
         } footer: {
             Text(verbatim: "只从 Gitee、GitHub 及其资产域名（或发布清单明确列出的 HTTPS 域名）下载。安装包先写入临时目录，校验长度和 SHA-256 通过后才移入 Updates 目录；校验失败会丢弃临时文件并提示重试。")
                 .settingsFooter()
+        }
+    }
+}
+
+/// The standalone update page: the shared sections in their own List with refresh chrome.
+/// Kept for previews and navigation compatibility; Settings › About embeds `PokimuseUpdatesSections`.
+struct PokimuseUpdatesView: View {
+    @State private var model: PokimuseUpdatesModel
+    @Environment(\.scenePhase) private var scenePhase
+
+    @MainActor
+    init(model: PokimuseUpdatesModel? = nil) {
+        _model = State(initialValue: model ?? PokimuseUpdatesModel())
+    }
+
+    var body: some View {
+        List {
+            PokimuseUpdatesSections(model: model)
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(Text(verbatim: "更新中心"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await model.refresh() }
+                } label: {
+                    if model.isLoading {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .disabled(model.isLoading)
+                .accessibilityLabel(Text(verbatim: "检查更新"))
+            }
+        }
+        .refreshable { await model.refresh() }
+        .task {
+            if !model.hasLoaded { await model.refresh() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Leaving the foreground pauses the transfer so URLSession resume data is kept.
+            if phase == .background { model.pauseDownloadIfNeeded() }
         }
     }
 }

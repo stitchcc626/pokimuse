@@ -127,6 +127,9 @@ actor LinuxSandbox {
         timeout: TimeInterval = 300,
         onLine: (@Sendable (String) -> Void)? = nil
     ) async -> LinuxCommandResult {
+        if Task.isCancelled {
+            return LinuxCommandResult(output: "Error: Command cancelled", exitCode: -1, timedOut: false)
+        }
         let epoch = cancelEpoch[session, default: 0]
         do {
             try await prepare()
@@ -137,6 +140,9 @@ actor LinuxSandbox {
 
         await acquireSlot()
         defer { releaseSlot() }
+        if Task.isCancelled {
+            return LinuxCommandResult(output: "Error: Command cancelled", exitCode: -1, timedOut: false)
+        }
         // The owner stopped the task while this command waited for prepare or a slot: do not start it.
         guard cancelEpoch[session, default: 0] == epoch else {
             return LinuxCommandResult(output: "Error: Command cancelled", exitCode: -1, timedOut: false)
@@ -149,15 +155,19 @@ actor LinuxSandbox {
         let fsContext = router.context(for: session)
         router.prepareDirectories(for: session)
 
-        let result = await LinuxShellExecutor.run(
-            command: command,
-            fsContext: fsContext,
-            timeout: timeout,
-            onLine: onLine,
-            onSpawn: { pid in
-                Task { await self.recordPid(pid, session: session, id: commandID) }
-            }
-        )
+        let result = await withTaskCancellationHandler(operation: {
+            await LinuxShellExecutor.run(
+                command: command,
+                fsContext: fsContext,
+                timeout: timeout,
+                onLine: onLine,
+                onSpawn: { pid in
+                    Task { await self.recordPid(pid, session: session, id: commandID) }
+                }
+            )
+        }, onCancel: {
+            Task { await self.cancel(session: session) }
+        })
 
         cancelledIDs.remove(commandID)
         if inflight[session]?.removeValue(forKey: commandID) != nil,

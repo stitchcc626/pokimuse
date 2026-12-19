@@ -13,8 +13,9 @@
 - `Poki/Linux/LinuxSandbox.swift`：actor 生命周期（prepare、命令并发上限 3、取消、输出 64KB 截断）。
 - `Poki/Linux/LinuxShellExecutor.swift`：通过 `/bin/sh` 执行脚本，stdout/stderr 合并、超时杀进程组、退出码。
 - `Poki/Linux/PokiFsRouter.swift`：`/var/poki/{workspace,attachments,offloads,browser}` 会话目录映射。
-- `Poki/Modes/MuseLinuxSandboxView.swift`：可嵌入终端（状态条、命令输入、清空、重置 rootfs 提示）；进入不再自动聚焦输入框，状态栏与键盘工具栏提供「完成」收起键盘，支持下滑与点击终端收起，离开时取消聚焦；`MuseModeView` 复用它并保留顶部返回 Poki 按钮。
-- `PokimuseTabBar` 不再包含沙箱 Tab；选择 Muse 模式后全屏打开 `MuseModeView`（顶部保留返回 Poki 按钮），不会加载 MuseWebView/relay。
+- `Poki/Modes/MuseLinuxSandboxView.swift`：按需打开的终端（状态条、命令输入、清空、重置 rootfs 提示）；进入不再自动聚焦输入框，状态栏与键盘工具栏提供「完成」收起键盘，支持下滑与点击终端收起，离开时取消聚焦；`MuseModeView` 复用它并保留顶部返回 Poki 按钮。
+- `Poki/Modes/MuseSandboxTools.swift`：Muse 模式下聊天代理的沙箱工具（`shell_execute`、`file_read`、`file_write`、`file_edit`），通过 `LinuxSandbox.shared.run` 在 `/var/poki/workspace` 内执行，含参数校验、单引号转义、绝对路径/NUL 检查与超时/输出限制。
+- `PokimuseTabBar` 不再包含沙箱 Tab；选择 Muse 模式只切换聊天工具集并保持首页，`MuseModeView` 仅在 `openMuseTerminal` 显式触发时以全屏呈现（顶部返回按钮 `dismiss`），不会加载 MuseWebView/relay。
 
 ## 构建配置（native/ios-app/project-base.yml）
 
@@ -25,7 +26,7 @@
 
 ## 已确认证据
 
-- 最终 IPA `PokiMuse-0.2.0-alpha.ipa`（81,411,863 B，2026-12-19 UI 修复重建）内含 `Payload/Poki.app/alpine-rootfs.zip`（3,984,112 B）、`libvdso.so.elf`、`RootfsPatch.bundle/manifest.plist`。
+- 最终 IPA `PokiMuse-0.2.0-alpha.ipa`（81,453,132 B，2026-12-20 修复重建）内含 `Payload/Poki.app/alpine-rootfs.zip`（3,984,112 B）、`libvdso.so.elf`、`RootfsPatch.bundle/manifest.plist`。
 - 应用二进制包含 `ISHKernel`/`[PokiLinux]` 符号与日志字符串，链接成功。
 - WSL `xcodebuild` 最终 `BUILD SUCCEEDED`、`LM_SKIP=0`、`IPA_VERIFY_OK`。
 
@@ -33,4 +34,4 @@
 
 - 首次启动 rootfs 解压耗时、iSH JIT/内存、终端交互、`uname/ls/pwd` 等命令的实际真机输出。
 - 重置 rootfs 需要重启 App 才能重新 boot 的限制在 UI 中有提示，但未真机走查。
-- 当前 Muse agent 工具到 LinuxSandbox 的完整联动（shell 工具走 `/var/poki/...`）沿用了参考实现，本轮只验证编译与打包；真实任务执行需真机复核。
+- Muse 聊天代理到 LinuxSandbox 的 `shell_execute`/文件工具联动已接入并通过静态/构建验证；真实聊天中的工具调用与文件读写需真机复核。

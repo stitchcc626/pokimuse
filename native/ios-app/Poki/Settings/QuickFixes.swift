@@ -114,32 +114,52 @@ enum QuickFixes {
         }
     }
 
-    /// The decider PokiCore asks, read at each run: nil while the pick is Off or cannot run. The
-    /// picked model stays the decision model; a usable Chat model on a different model is wrapped
-    /// around it as an assistant (AuxiliaryDecider) for oversized states, failures and unsettled
-    /// answers. Nothing here changes which model any use has picked.
+    /// The decider PokiCore asks, read at each run: nil while the pick is Off or neither the picked
+    /// model nor the Chat model can run. The picked model stays the decision model; a usable Chat
+    /// model is wrapped around it as an assistant (AuxiliaryDecider) for oversized states, failures
+    /// and unsettled answers, even when both are the same model. When a model was picked but cannot
+    /// be built now, the Chat model answers on its own. Nothing here changes which model any use
+    /// has picked, and every decision starts with the picked model again.
     static var decider: Decider? {
+        makeDecider(in: .live)
+    }
+
+    static func makeDecider(in storage: PokiStorage) -> Decider? {
+        let pick = choice(in: storage)
+        guard pick != .none else { return nil }
         let primary: Decider?
         var window: Int?
-        var identity: String?
-        switch choice {
-        case .none: return nil
+        switch pick {
+        case .none:
+            return nil
         case .apple:
             primary = OnDeviceDecisions.apple
-            identity = "local|apple"
         case .downloaded:
             primary = OnDeviceDecisions.downloaded
-            identity = "local|downloaded"
         case .account:
-            guard let pick = accountPick else { return nil }
-            primary = AccountDecisions.decider(pick.provider, model: pick.model)
-            window = AccountDecisions.contextWindow(pick.provider, model: pick.model)
-            identity = AccountDecisions.identity(pick.provider, pick.model)
+            if let chosen = accountPick(in: storage) {
+                primary = AccountDecisions.decider(chosen.provider, model: chosen.model, storage: storage)
+                window = AccountDecisions.contextWindow(chosen.provider, model: chosen.model, storage: storage)
+            } else {
+                primary = nil
+            }
         }
-        guard let primary else { return nil }
-        guard let chat = AccountDecisions.chatDecision(), chat.identity != identity else { return primary }
-        return AuxiliaryDecider(primary: primary, chat: chat.decider, primaryContextWindow: window,
-                               primaryMaxState: (primary as? PromptDecider)?.maxState)
+        return combined(primary: primary, primaryContextWindow: window,
+                        chat: AccountDecisions.chatDecision(storage: storage))
+    }
+
+    /// The picked model with the Chat model around it as the assistant; the Chat model alone when
+    /// the pick could not be built. A same-model pick is wrapped too: the assistant is only asked
+    /// when the primary fails, is unsure or is skipped, so the ordinary path stays the picked model.
+    static func combined(primary: Decider?, primaryContextWindow: Int? = nil,
+                         chat: AccountDecisions.ChatDecision? = nil) -> Decider? {
+        if let primary {
+            guard let chat else { return primary }
+            return AuxiliaryDecider(primary: primary, chat: chat.decider, primaryContextWindow: primaryContextWindow,
+                                    primaryMaxState: (primary as? PromptDecider)?.maxState)
+        }
+        if let chat { return ChatOnlyDecider(chat: chat.decider) }
+        return nil
     }
 }
 

@@ -6,6 +6,7 @@ import SwiftUI
 
 struct ModeQuickSwitch: View {
     @Environment(\.modeController) private var modes
+    @Environment(\.openMuseTerminal) private var openMuseTerminal
     @Environment(\.colorScheme) private var scheme
     var buttonDiameter: CGFloat = 44
     var hitHeight: CGFloat = 44
@@ -23,6 +24,19 @@ struct ModeQuickSwitch: View {
                     }
                 }
                 .accessibilityIdentifier("composer.mode.\(mode.rawValue)")
+            }
+            if let openTerminal = openMuseTerminal {
+                Divider()
+                Button {
+                    openTerminal()
+                } label: {
+                    Label {
+                        Text(verbatim: ModeCopy.text(en: "Linux Terminal", zhHans: "Linux 终端", zhHant: "Linux 終端"))
+                    } icon: {
+                        Image(systemName: "terminal")
+                    }
+                }
+                .accessibilityIdentifier("composer.mode.terminal")
             }
         } label: {
             HStack(spacing: 1) {

@@ -336,6 +336,9 @@ final class ChatModel {
     /// The model's side of the conversation: pi's loop (ESP-177), or for Anthropic and OpenAI with
     /// `-chatEngine direct`, the provider's own API in its own form.
     private var loop: PiLoop?
+    /// Muse mode is active: the chat declares and runs the built-in Linux sandbox tools.
+    /// Read the app's own ModeController instance (injected in the environment), not another singleton.
+    private var museActive: Bool { app.modes.active == .muse }
     /// Token usage for this conversation: server-reported usage and clearly marked local estimates.
     private(set) var tokenUsage = SessionUsage()
     /// Metadata of the private context archives written before compactions.
@@ -886,7 +889,8 @@ final class ChatModel {
                                                    asking: taskAsks,
                                                    includeMemoryAttribution: !SkillStore.shared.notes.isEmpty,
                                                    includeCountedScroll: countedScroll != nil,
-                                                   includeCountedScrollReply: kind == .poki && countedScroll != nil)
+                                                   includeCountedScrollReply: kind == .poki && countedScroll != nil,
+                                                   museSandbox: museActive)
             let instructions = [context.text, restoredContext, continuation].compactMap { $0 }.joined(separator: "\n\n")
             // Another model starts a new conversation on the model's side; the chat on screen stays.
             if client?.signature != "\(provider.rawValue)/\(model)" {
@@ -1068,7 +1072,8 @@ final class ChatModel {
                                                asking: includeAskUser,
                                                includeMemoryAttribution: includeMemoryAttribution,
                                                includeCountedScroll: includeCountedScroll,
-                                               includeCountedScrollReply: includeCountedScrollReply)
+                                               includeCountedScrollReply: includeCountedScrollReply,
+                                               museSandbox: museActive)
         offeredMemories = context.notes
         // Connectors: the accounts used automatically and those the message mentions with @.
         let mentioned = ConnectorTools.mentioned(in: prepared.message)
@@ -1358,11 +1363,12 @@ final class ChatModel {
     }
 
     private func modelLoop(provider: ModelProvider, model: Model, inSplitView: Bool, sessionID: String) -> PiLoop {
+        let museActive = self.museActive
         let changedWorkspace = loop.map { $0.inSplitView != inSplitView } ?? false
         if let loop, loop.provider == provider, loop.model.id == model.id,
            loop.model.baseUrl == model.baseUrl, loop.model.provider == model.provider, loop.model.api == model.api,
            loop.model.reasoning == model.reasoning, loop.hasCurrentCustomBackups, loop.sessionID == sessionID,
-           !changedWorkspace { return loop }
+           !changedWorkspace, loop.museSandbox == museActive { return loop }
         // A different workspace starts without old screen evidence. After a compaction or a restored
         // archive, the next loop starts from that seed instead of the old transcript.
         let carried: [AgentMessage]
@@ -1379,8 +1385,9 @@ final class ChatModel {
                           tools: Harness.toolSpecs(inSplitView: inSplitView, includeScreenHistory: true,
                                                    includeMemoryAttribution: true,
                                                    includeAskUser: asks && !inSplitView,
-                                                   resultCardMode: .all),
-                          inSplitView: inSplitView, carrying: carried) { [weak self] call in
+                                                   resultCardMode: .all,
+                                                   includeMuseSandbox: museActive),
+                          inSplitView: inSplitView, museSandbox: museActive, carrying: carried) { [weak self] call in
             guard let self else { return PokiCore.ToolAnswer(text: "Task stopped. Action not executed.", jpeg: nil, isError: true) }
             return await self.perform(call)
         }
@@ -1670,6 +1677,8 @@ final class ChatModel {
         guard running else { return }
         stopAsked = true
         waitingForSplitView = false
+        // A long shell/file tool in the Muse sandbox stops with the task.
+        Task { await LinuxSandbox.shared.cancel(session: MuseSandboxTools.workspaceSession) }
         loop?.stop()
         task?.cancel()
         // A question waiting for its answer holds the task: it ends unanswered.
@@ -1728,7 +1737,8 @@ final class ChatModel {
                                              includeCountedScrollReply: kind == .poki && messageScroll != nil,
                                              includePersonalContext: SensesContext.offered,
                                              includeAskUser: taskAsks,
-                                             resultCardMode: taskResultCardMode)
+                                             resultCardMode: taskResultCardMode,
+                                             includeMuseSandbox: museActive)
             do {
                 turn = try await client.next(instructions: Harness.historyInstructions(instructions, allowed: HistoryCapture.agentQueryAllowed),
                                              tools: declared)
@@ -1874,6 +1884,14 @@ final class ChatModel {
             case "report_plan", "finish_task", "count_messages", Harness.countedScrollReplyTool, "status", SensesContext.name, Harness.hideLiveActivity.name: break
             default:
                 return splitViewRefusal("Use the two visible apps with look and do for this task.")
+            }
+        }
+        if MuseSandboxTools.handles(call.name) {
+            guard museActive else {
+                return PokiCore.ToolAnswer(text: "Muse sandbox tools are only available while Muse Sandbox mode is active.", jpeg: nil, isError: true)
+            }
+            if let answer = await MuseSandboxTools.perform(name: call.name, arguments: args, session: MuseSandboxTools.workspaceSession) {
+                return answer
             }
         }
         switch call.name {

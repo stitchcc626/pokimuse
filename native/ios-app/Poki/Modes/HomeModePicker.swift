@@ -6,6 +6,7 @@ import SwiftUI
 
 struct HomeModePicker: View {
     @Environment(\.modeController) private var modes
+    @Environment(\.openMuseTerminal) private var openMuseTerminal
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -76,14 +77,37 @@ struct HomeModePicker: View {
             .frame(maxWidth: 330)
             .accessibilityIdentifier("modes.auto.status")
         } else {
-            Text(verbatim: modes.preference == .muse && !modes.showsMuse ? modes.homeCaption : modes.preference.detail)
-                .font(.allo(.caption))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 330)
-                .accessibilityIdentifier("modes.detail")
+            VStack(spacing: 8) {
+                Text(verbatim: modes.preference.detail)
+                    .font(.allo(.caption))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 330)
+                    .accessibilityIdentifier("modes.detail")
+                if modes.preference == .muse, let openTerminal = openMuseTerminal {
+                    Button {
+                        openTerminal()
+                    } label: {
+                        Label {
+                            Text(verbatim: ModeCopy.text(en: "Open Sandbox Terminal", zhHans: "Muse 沙箱终端", zhHant: "Muse 沙箱終端"))
+                                .font(.allo(.caption, .semibold))
+                        } icon: {
+                            Image(systemName: "terminal")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(Tint.blueText)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
+                        .background(Capsule().fill(Color(.secondarySystemFill).opacity(scheme == .dark ? 0.55 : 0.75)))
+                        .overlay(Capsule().strokeBorder(Color(.separator).opacity(0.35), lineWidth: 0.5))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("modes.openTerminal")
+                }
+            }
         }
     }
 }

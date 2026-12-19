@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 import PokiCore
 @testable import Poki
@@ -108,5 +109,134 @@ final class AuxiliaryDeciderTests: XCTestCase {
         let decider = AuxiliaryDecider(primary: primary, chat: chat, primaryContextWindow: 100_000)
         let result = try await decider.decide(state: .string("state"), questions: [question], timeout: 5)
         XCTAssertEqual(result["q"]?.choice, "a")
+    }
+}
+
+private final class CallCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func increment() { lock.withLock { count += 1 } }
+}
+
+/// Decision model failures fall back to the Chat model, and the next decision starts with the
+/// picked decision model again.
+@MainActor
+final class DecisionFallbackTests: XCTestCase {
+    private let question = DecisionQuestion(id: "q", instructions: "Pick one", kind: .choice([("a", "A"), ("b", "B")]))
+
+    private func confidentPrimary() -> StubDecider {
+        StubDecider(name: "primary") { _, _ in ["q": DecisionAnswer(choice: "a", confidence: 0.95, probabilities: ["a": 0.95, "b": 0.05])] }
+    }
+
+    func testConfidentPrimaryDoesNotCallChat() async throws {
+        let chatCalled = CallCounter()
+        let chat = StubDecider(name: "chat") { _, _ in
+            chatCalled.increment()
+            return ["q": DecisionAnswer(choice: "b", confidence: 0.9)]
+        }
+        let decider = AuxiliaryDecider(primary: confidentPrimary(), chat: chat, primaryContextWindow: 100_000)
+        let result = try await decider.decide(state: .string("state"), questions: [question], timeout: 5)
+        XCTAssertEqual(result["q"]?.choice, "a")
+        XCTAssertEqual(chatCalled.value, 0)
+    }
+
+    func testPrimaryFailureFallsBackThenNextDecisionReturnsToPrimary() async throws {
+        let primaryCalls = CallCounter()
+        let chatCalls = CallCounter()
+        let primary = StubDecider(name: "primary") { _, _ in
+            primaryCalls.increment()
+            if primaryCalls.value == 1 { throw DeciderError("primary failed") }
+            return ["q": DecisionAnswer(choice: "a", confidence: 0.95, probabilities: ["a": 0.95, "b": 0.05])]
+        }
+        let chat = StubDecider(name: "chat") { _, _ in
+            chatCalls.increment()
+            return ["q": DecisionAnswer(choice: "b", confidence: 0.9)]
+        }
+        let decider = AuxiliaryDecider(primary: primary, chat: chat, primaryContextWindow: 100_000)
+
+        let first = try await decider.decide(state: .string("state"), questions: [question], timeout: 5)
+        XCTAssertEqual(first["q"]?.choice, "b")
+        XCTAssertEqual(primaryCalls.value, 1)
+        XCTAssertEqual(chatCalls.value, 1)
+
+        let second = try await decider.decide(state: .string("state"), questions: [question], timeout: 5)
+        XCTAssertEqual(second["q"]?.choice, "a")
+        XCTAssertEqual(primaryCalls.value, 2)
+        XCTAssertEqual(chatCalls.value, 1, "the next decision must return to the primary")
+    }
+
+    func testPrimaryFailureNeedsEveryQuestionFromChat() async throws {
+        let second = DecisionQuestion(id: "q2", instructions: "Pick one", kind: .choice([("a", "A"), ("b", "B")]))
+        let primary = StubDecider(name: "primary") { _, _ in throw DeciderError("primary failed") }
+        let chat = StubDecider(name: "chat") { _, _ in ["q": DecisionAnswer(choice: "b", confidence: 0.9)] }
+        let decider = AuxiliaryDecider(primary: primary, chat: chat, primaryContextWindow: 100_000)
+        do {
+            _ = try await decider.decide(state: .string("state"), questions: [question, second], timeout: 5)
+            XCTFail("a missing chat answer should throw")
+        } catch {
+            XCTAssertTrue(error is DeciderError)
+        }
+    }
+
+    func testWeakMarginAndMissingAnswersAreReplacedPerQuestion() async throws {
+        let second = DecisionQuestion(id: "margin", instructions: "Pick one", kind: .choice([("a", "A"), ("b", "B")]))
+        let third = DecisionQuestion(id: "missing", instructions: "Pick one", kind: .choice([("a", "A"), ("b", "B")]))
+        let primary = StubDecider(name: "primary") { _, _ in [
+            "q": DecisionAnswer(choice: "a", confidence: 0.95, probabilities: ["a": 0.95, "b": 0.05]),
+            "margin": DecisionAnswer(choice: "a", confidence: 0.9, probabilities: ["a": 0.50, "b": 0.45]),
+        ] }
+        let chat = StubDecider(name: "chat") { _, _ in [
+            "q": DecisionAnswer(choice: "b", confidence: 0.99),
+            "margin": DecisionAnswer(choice: "b", confidence: 0.8),
+            "missing": DecisionAnswer(choice: "b", confidence: 0.85),
+        ] }
+        let decider = AuxiliaryDecider(primary: primary, chat: chat, primaryContextWindow: 100_000)
+        let result = try await decider.decide(state: .string("state"), questions: [question, second, third], timeout: 5)
+        XCTAssertEqual(result["q"]?.choice, "a", "a confident, clear primary answer stays")
+        XCTAssertEqual(result["margin"]?.choice, "b", "a low-margin primary answer is replaced")
+        XCTAssertEqual(result["missing"]?.choice, "b", "a missing primary answer comes from chat")
+    }
+
+    func testSameModelDecisionAndChatIsStillWrapped() throws {
+        let fixture = try IsolatedTestStorage()
+        defer { XCTAssertNoThrow(try fixture.tearDown()) }
+        let storage = fixture.storage
+        try ModelKeys.save("sk-test-fixture", for: .openai, storage: storage)
+        ModelKeys.choose(.openai, model: "gpt-6.1-terra", in: storage)
+        QuickFixes.pickAccount(.openai, model: "gpt-6.1-terra", in: storage)
+
+        let decider = QuickFixes.makeDecider(in: storage)
+        XCTAssertNotNil(decider as? AuxiliaryDecider, "a same-model chat assistant should still wrap the decision model")
+    }
+
+    func testPickedDecisionModelThatCannotBuildFallsBackToChatOnly() throws {
+        let fixture = try IsolatedTestStorage()
+        defer { XCTAssertNoThrow(try fixture.tearDown()) }
+        let storage = fixture.storage
+        try ModelKeys.save("sk-test-fixture", for: .openai, storage: storage)
+        ModelKeys.choose(.openai, model: "gpt-6.1-terra", in: storage)
+        let retired = CustomProviders.upsert(
+            CustomProvider(name: "Retired", endpoints: [CustomEndpoint(url: "https://example.test/v1")], model: "example-model"),
+            storage: storage)
+        QuickFixes.pickAccount(.custom, model: CustomProviders.choiceID(retired.id, "example-model"), in: storage)
+
+        let decider = QuickFixes.makeDecider(in: storage)
+        XCTAssertNotNil(decider as? ChatOnlyDecider, "chat should answer alone when the picked decision model cannot be built")
+        XCTAssertEqual(decider?.name, "Chat model")
+    }
+
+    func testCombinedWrapsSameIdentityChatAndConfidentPrimarySkipsIt() async throws {
+        let chatCalled = CallCounter()
+        let primary = StubDecider(name: "same") { _, _ in ["q": DecisionAnswer(choice: "a", confidence: 0.95, probabilities: ["a": 0.95, "b": 0.05])] }
+        let chat = StubDecider(name: "same") { _, _ in
+            chatCalled.increment()
+            return ["q": DecisionAnswer(choice: "b", confidence: 0.9)]
+        }
+        let decision = AccountDecisions.ChatDecision(decider: chat, identity: "openai|same")
+        let decider = try XCTUnwrap(QuickFixes.combined(primary: primary, primaryContextWindow: 100_000, chat: decision) as? AuxiliaryDecider)
+        let result = try await decider.decide(state: .string("state"), questions: [question], timeout: 5)
+        XCTAssertEqual(result["q"]?.choice, "a")
+        XCTAssertEqual(chatCalled.value, 0)
     }
 }

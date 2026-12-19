@@ -157,6 +157,9 @@ struct RootView: View {
     private var welcoming: Bool { welcome != nil }
     /// The first-level page under the bottom tab bar: Chat, Senses, Mode or Sandbox.
     @State private var tab: PokimuseTab = .chat
+    /// The built-in iSH Linux terminal, opened only on demand from the mode menu or
+    /// the home mode picker. Choosing a mode never opens it.
+    @State private var museTerminalOpen = false
     /// A setup step a link opened while the first run is up: it opens there.
     @State private var welcomeLink: SetupStep?
     /// The Apple Account sign-in for a free account's install, as a sheet after setup (`RenewSignIn`).
@@ -230,7 +233,7 @@ struct RootView: View {
         case .setup: openDetails([DetailsRoute.connection])
         case .model: openDetails([DetailsRoute.model])
         case .agents: openDetails([DetailsRoute.agents])
-        case .updates: openDetails([DetailsRoute.pokimuseUpdates])
+        case .updates: openDetails([DetailsRoute.about])
         }
     }
 
@@ -304,11 +307,10 @@ struct RootView: View {
     }
 
     /// The tab bar is hidden while a full-screen layer covers the app (launch curtain, welcome,
-    /// What's New, the iPhone settings cover, the full-screen Muse layer).
+    /// What's New, the iPhone settings cover).
     private var showsTabBar: Bool {
         PokimuseTabBarVisibility.isVisible(curtain: curtain, welcoming: welcoming, whatsNewOpen: whatsNewOpen,
-                                            showsMuse: model.modes.showsMuse, detailsOpen: detailsOpen,
-                                            split: showsSidebar)
+                                            detailsOpen: detailsOpen, split: showsSidebar)
     }
 
     /// The selected non-chat tab. Senses is the existing HistoryPage. Settings never selects
@@ -345,7 +347,12 @@ struct RootView: View {
             .pokimuseTabBar(selection: $tab, visible: showsTabBar)
             // Settings opens from the bottom of the conversations.
             .environment(\.openPokiSettings, { openDetails() })
+            // The Muse sandbox terminal is opened only on demand (mode menu or home picker).
+            .environment(\.openMuseTerminal, { museTerminalOpen = true })
             .environment(\.pokiDetailsOpen, detailsOpen)
+            .fullScreenCover(isPresented: $museTerminalOpen) {
+                MuseModeView()
+            }
             // Settings covers the whole screen on iPhone (ESP-469: nothing of the chat shows around it), with
             // its Close button; beside the list on iPad it stays a sheet at a page's width (ESP-376).
             .fullScreenCover(isPresented: Binding(get: { detailsOpen && !showsSidebar }, set: { detailsOpen = $0 })) {
@@ -400,17 +407,9 @@ struct RootView: View {
             if let message = model.signer.installMessage {
                 UpdateFinishView(message: message, needsReopen: model.signer.needsReopen)
             } else {
-                ZStack {
-                    navigation
-                    // The Muse sandbox is a full-screen layer over the existing app, so Poki
-                    // automation, setup, and every existing entry stay mounted and reachable
-                    // (the Muse screen's back button returns to them for this session).
-                    if model.modes.showsMuse, !welcoming {
-                        MuseModeView()
-                            .transition(.opacity)
-                            .zIndex(10)
-                    }
-                }
+                // Modes never cover the home page with a terminal: selecting Muse Sandbox
+                // switches the chat's sandbox toolset; the iSH terminal opens on demand.
+                navigation
             }
         }
         .fullScreenCover(
@@ -810,7 +809,7 @@ struct RootView: View {
         case "screenHistory":
             openDetails([DetailsRoute.screenHistory])
         case "updates":
-            openDetails([DetailsRoute.pokimuseUpdates])
+            openDetails([DetailsRoute.about])
         case "about":
             openDetails([DetailsRoute.about])
         case "steps":

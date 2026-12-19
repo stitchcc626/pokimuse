@@ -38,38 +38,38 @@ final class PokimuseModesTests: XCTestCase {
         let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil }, relayProbe: unreachableProbe())
         XCTAssertEqual(controller.preference, .poki)
         XCTAssertEqual(controller.active, .poki)
-        XCTAssertFalse(controller.showsMuse)
         XCTAssertEqual(controller.relayStatus, .notConfigured)
 
         controller.select(.muse)
         XCTAssertEqual(controller.preference, .muse)
         XCTAssertEqual(controller.active, .muse)
-        XCTAssertTrue(controller.showsMuse)
         XCTAssertEqual(storage.defaults.string(forKey: ModeController.Keys.preference), "muse")
 
         let relaunched = ModeController(defaults: storage.defaults, modelAsk: { _ in nil }, relayProbe: unreachableProbe())
         XCTAssertEqual(relaunched.preference, .muse)
         XCTAssertEqual(relaunched.active, .muse)
-        XCTAssertTrue(relaunched.showsMuse)
     }
 
-    func testReturningToPokiHidesMuseForTheSessionAndTappingMuseReopensIt() throws {
-        let storage = try makeStorage("modes-hide")
+    func testSelectingModesPersistsAndUpdatesActiveWithoutStartingAuto() throws {
+        let storage = try makeStorage("modes-select")
         defer { try? storage.reset() }
         let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil }, relayProbe: unreachableProbe())
         controller.select(.muse)
-        controller.hideMuseForNow()
-        XCTAssertFalse(controller.showsMuse)
-        XCTAssertEqual(controller.preference, .muse, "Leaving Muse for now does not change the saved preference")
+        XCTAssertEqual(controller.preference, .muse)
         XCTAssertEqual(controller.active, .muse)
-        XCTAssertFalse(controller.homeCaption.isEmpty, "The home page explains how to reopen Muse")
+        XCTAssertEqual(storage.defaults.string(forKey: ModeController.Keys.preference), "muse")
+        XCTAssertFalse(controller.isDeciding, "Selecting Muse must not trigger an auto decision")
+        XCTAssertNil(controller.decision)
 
-        controller.select(.muse)
-        XCTAssertTrue(controller.showsMuse)
         controller.select(.poki)
         XCTAssertEqual(controller.preference, .poki)
         XCTAssertEqual(controller.active, .poki)
-        XCTAssertFalse(controller.showsMuse)
+        XCTAssertEqual(storage.defaults.string(forKey: ModeController.Keys.preference), "poki")
+
+        controller.select(.muse)
+        XCTAssertEqual(controller.preference, .muse)
+        XCTAssertEqual(controller.active, .muse)
+        XCTAssertEqual(storage.defaults.string(forKey: ModeController.Keys.preference), "muse")
     }
 
     // MARK: Auto decision
@@ -91,7 +91,6 @@ final class PokimuseModesTests: XCTestCase {
         XCTAssertEqual(controller.decision?.source, .model)
         XCTAssertEqual(controller.decision?.reason, reason)
         XCTAssertEqual(controller.active, .muse)
-        XCTAssertTrue(controller.showsMuse, "Auto enters the chosen mode by default")
         XCTAssertNotNil(storage.defaults.data(forKey: ModeController.Keys.decision))
         XCTAssertTrue(AppLog.shared.lines.contains { $0.contains("auto decision: mode=muse") && $0.contains(reason) })
 
@@ -100,7 +99,6 @@ final class PokimuseModesTests: XCTestCase {
         XCTAssertEqual(relaunched.preference, .auto)
         XCTAssertEqual(relaunched.active, .muse)
         XCTAssertEqual(relaunched.decision?.mode, .muse)
-        XCTAssertTrue(relaunched.showsMuse)
     }
 
     func testUnparseableModelReplyFallsBackToHeuristicUsingRelayReachability() async throws {
@@ -131,7 +129,6 @@ final class PokimuseModesTests: XCTestCase {
         XCTAssertEqual(controller.decision?.mode, .poki)
         XCTAssertEqual(controller.decision?.source, .heuristic)
         XCTAssertEqual(controller.active, .poki)
-        XCTAssertFalse(controller.showsMuse)
 
         XCTAssertEqual(ModeDecision.heuristic(relayConfigured: false, relayReachable: false).mode, .poki)
         XCTAssertEqual(ModeDecision.heuristic(relayConfigured: true, relayReachable: false).mode, .poki)
@@ -179,7 +176,6 @@ final class PokimuseModesTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 80_000_000)
         XCTAssertEqual(controller.preference, .poki)
         XCTAssertEqual(controller.active, .poki)
-        XCTAssertFalse(controller.showsMuse, "A late model answer must not pull the user into Muse")
         XCTAssertNil(storage.defaults.data(forKey: ModeController.Keys.decision))
     }
 

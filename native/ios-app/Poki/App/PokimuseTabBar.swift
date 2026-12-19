@@ -50,12 +50,12 @@ enum PokimuseTab: String, CaseIterable, Identifiable {
 }
 
 /// Where the tab bar may appear. It is hidden while a full-screen layer of the app is up:
-/// the launch curtain, the first-run welcome, What's New, the iPhone settings cover and the
-/// full-screen Muse layer. The iPad settings sheet is not full screen, so the bar stays.
+/// the launch curtain, the first-run welcome, What's New and the iPhone settings cover. The iPad
+/// settings sheet is not full screen, so the bar stays.
 enum PokimuseTabBarVisibility {
     static func isVisible(curtain: Bool, welcoming: Bool, whatsNewOpen: Bool,
-                          showsMuse: Bool, detailsOpen: Bool, split: Bool) -> Bool {
-        !curtain && !welcoming && !whatsNewOpen && !showsMuse && !(detailsOpen && !split)
+                          detailsOpen: Bool, split: Bool) -> Bool {
+        !curtain && !welcoming && !whatsNewOpen && !(detailsOpen && !split)
     }
 }
 

@@ -104,12 +104,12 @@ enum AccountDecisions {
                 return SystemOneDecider(url: openCodeGoDecisionURL, model: parsed.model, token: key, format: .systemOne, send: openCodeGoDecisionSend)
             }
             return PromptDecider(name: parsed.model, maxState: DecisionBudget.maxState(contextWindow: info?.contextWindow), patience: 8) { prompt, instructions in
-                await ask(provider, model: model, prompt: prompt, instructions: instructions)
+                await ask(provider, model: model, prompt: prompt, instructions: instructions, storage: storage)
             }
         }
         let window = provider.piModel(model, storage: storage)?.contextWindow
         return PromptDecider(name: model, maxState: DecisionBudget.maxState(contextWindow: window), patience: 8) { prompt, instructions in
-            await ask(provider, model: model, prompt: prompt, instructions: instructions)
+            await ask(provider, model: model, prompt: prompt, instructions: instructions, storage: storage)
         }
     }
 
@@ -117,7 +117,7 @@ enum AccountDecisions {
     /// through the same `ask` path, with room for thinking and its JSON answer. Nil while Chat has no
     /// usable model.
     struct ChatDecision: Sendable {
-        let decider: PromptDecider
+        let decider: Decider
         let identity: String
     }
 
@@ -126,9 +126,13 @@ enum AccountDecisions {
         let provider = ModelKeys.selectedProvider(in: storage)
         let model = ModelKeys.selectedModel(in: storage)
         guard !model.isEmpty, let pi = provider.piModel(model, storage: storage) else { return nil }
+        // A custom endpoint's key is optional; an OpenCode Go one is required to reach the gateway.
+        if provider == .custom, let parsed = CustomProviders.parse(model),
+           let custom = CustomProviders.provider(parsed.provider, storage: storage), OpenCodeGo.isGo(custom),
+           (CustomProviders.key(custom.id, storage: storage) ?? "").isEmpty { return nil }
         let decider = PromptDecider(name: "Chat model", maxState: DecisionBudget.maxState(contextWindow: pi.contextWindow), patience: DecisionBudget.chatPatience) { prompt, instructions in
             await ask(provider, model: model, prompt: prompt, instructions: instructions,
-                      maxTokens: DecisionBudget.chatMaxTokens, timeoutMs: DecisionBudget.chatTimeoutMs)
+                      maxTokens: DecisionBudget.chatMaxTokens, timeoutMs: DecisionBudget.chatTimeoutMs, storage: storage)
         }
         return ChatDecision(decider: decider, identity: identity(provider, model))
     }
@@ -137,8 +141,18 @@ enum AccountDecisions {
     /// answer, which is an error for the decider and never a guess. The key is never logged.
     @MainActor
     static func ask(_ provider: ModelProvider, model id: String, prompt: String, instructions: String,
-                    maxTokens: Int? = nil, timeoutMs: Int? = nil) async -> String? {
-        guard let model = provider.piModel(id), let key = await ModelCredential.apiKey(for: provider, piProvider: model.provider) else { return nil }
+                    maxTokens: Int? = nil, timeoutMs: Int? = nil, storage: PokiStorage = .live) async -> String? {
+        guard let model = provider.piModel(id, storage: storage) else { return nil }
+        let key: String?
+        if provider == .custom {
+            key = CustomProviders.provider(piProvider: model.provider, storage: storage)
+                .flatMap { CustomProviders.key($0.id, storage: storage) } ?? "none"
+        } else {
+            key = await ModelCredential.apiKey(for: provider, piProvider: model.provider,
+                                               codexService: storage.codexService, codexHome: storage.codexHome,
+                                               modelKeysService: storage.keychainService)
+        }
+        guard let key else { return nil }
         var options = SimpleStreamOptions()
         options.apiKey = key
         options.headers = openCodeSessionHeaders(model: model, sessionId: UUID().uuidString, headers: options.headers)

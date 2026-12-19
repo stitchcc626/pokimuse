@@ -42,9 +42,6 @@ final class ModeController {
     private(set) var relayInputProblem: RelayAddressError?
     /// An auto-mode model decision is in flight.
     private(set) var isDeciding = false
-    /// The person chose to leave the Muse screen for this session to reach Poki automation;
-    /// the saved preference is unchanged and the next launch (or tapping Muse again) shows it.
-    private(set) var museHiddenByUser = false
 
     init(defaults: UserDefaults = .standard,
          modelAsk: @escaping ModeModelAsk = ModeController.liveModelAsk,
@@ -73,9 +70,6 @@ final class ModeController {
 
     // MARK: Derived state
 
-    /// Whether the Muse screen covers the app right now.
-    var showsMuse: Bool { active == .muse && !museHiddenByUser }
-
     /// True when the saved relay uses plaintext http on a local/loopback address.
     var relayUsesPlaintextHTTP: Bool { RelayAddressRules.isPlaintextLocalHTTP(relayURL) }
 
@@ -88,22 +82,6 @@ final class ModeController {
               let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
               url.host?.isEmpty == false else { return nil }
         return url
-    }
-
-    /// A one-line caption under the home picker; empty where the Muse overlay covers it.
-    var homeCaption: String {
-        switch preference {
-        case .poki:
-            return preference.detail
-        case .muse:
-            guard !showsMuse else { return "" }
-            return ModeCopy.text(
-                en: "Muse Sandbox is hidden for now. Tap Muse Sandbox to open it again. Relay: \(relayStatus.shortLabel).",
-                zhHans: "Muse 沙箱已收起，点「Muse 沙箱」可重新进入。Relay：\(relayStatus.shortLabel)。",
-                zhHant: "Muse 沙箱已收起，點「Muse 沙箱」可重新進入。Relay：\(relayStatus.shortLabel)。")
-        case .auto:
-            return autoStatusText
-        }
     }
 
     /// What the Auto line under the picker says: in-flight, settled with reason, or waiting.
@@ -167,7 +145,6 @@ final class ModeController {
         invalidateAuto()
         preference = mode
         defaults.set(mode.rawValue, forKey: Keys.preference)
-        museHiddenByUser = false
         relayInputProblem = nil
         switch mode {
         case .poki:
@@ -183,21 +160,10 @@ final class ModeController {
         }
     }
 
-    /// Leaves the Muse screen for this session so the existing Poki automation entry stays
-    /// reachable. The saved preference is untouched; tapping Muse again reopens it.
-    @MainActor
-    func hideMuseForNow() {
-        guard showsMuse else { return }
-        museHiddenByUser = true
-        appendLog("muse hidden for this session; poki automation reachable")
-    }
-
-    /// Ask the model again for an Auto decision (the home page's small retry control). The
-    /// person asked for a fresh choice, so a Muse outcome may show the Muse screen again.
+    /// Ask the model again for an Auto decision (the home page's small retry control).
     @MainActor
     func rerunAutoDecision() {
         guard preference == .auto else { return }
-        museHiddenByUser = false
         runAutoDecision()
     }
 

@@ -100,15 +100,26 @@ struct AuxiliaryDecider: Decider {
             }
         }
         let needsChat: Bool
+        var weakQuestions = 0
         if !primaryRan || primaryError != nil {
             needsChat = true
         } else {
-            needsChat = questions.contains { question in
+            weakQuestions = questions.filter { question in
                 guard let answer = primaryAnswers[question.id] else { return true }
                 return Self.isWeak(answer)
-            }
+            }.count
+            needsChat = weakQuestions > 0
         }
         guard needsChat else { return primaryAnswers }
+
+        // Diagnostics only: never the state, the prompt or a key.
+        if primaryError != nil {
+            await AppLog.shared.add("decisions", "decision model \(primary.name) failed; chat model taking over \(questions.count) question(s)")
+        } else if !primaryRan {
+            await AppLog.shared.add("decisions", "state too large for \(primary.name); chat model taking over \(questions.count) question(s)")
+        } else {
+            await AppLog.shared.add("decisions", "decision model \(primary.name) unsure on \(weakQuestions) of \(questions.count) question(s); chat model consulted")
+        }
 
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - began) / 1e9
         let chatTimeout = max(timeout - elapsed, chat.patience ?? 0, DecisionBudget.chatPatience, 20)
@@ -136,5 +147,18 @@ struct AuxiliaryDecider: Decider {
             // The primary answered: a failed helper leaves its answers as they were.
             return primaryAnswers
         }
+    }
+}
+
+/// The Chat model answering alone when a decision model was picked but cannot be built now.
+struct ChatOnlyDecider: Decider {
+    let chat: Decider
+
+    var name: String { chat.name }
+    var patience: Double? { chat.patience }
+
+    func decide(state: JSON, questions: [DecisionQuestion], timeout: Double) async throws -> [String: DecisionAnswer] {
+        await AppLog.shared.add("decisions", "decision model unavailable; chat model taking over \(questions.count) question(s)")
+        return try await chat.decide(state: state, questions: questions, timeout: timeout)
     }
 }

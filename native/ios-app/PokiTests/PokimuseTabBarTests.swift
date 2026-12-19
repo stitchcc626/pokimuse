@@ -38,15 +38,14 @@ final class PokimuseTabBarTests: XCTestCase {
 
     func testTabBarHidesUnderFullScreenLayersButNotThePadSettingsSheet() {
         func visible(curtain: Bool = false, welcoming: Bool = false, whatsNewOpen: Bool = false,
-                     showsMuse: Bool = false, detailsOpen: Bool = false, split: Bool = false) -> Bool {
+                     detailsOpen: Bool = false, split: Bool = false) -> Bool {
             PokimuseTabBarVisibility.isVisible(curtain: curtain, welcoming: welcoming, whatsNewOpen: whatsNewOpen,
-                                               showsMuse: showsMuse, detailsOpen: detailsOpen, split: split)
+                                               detailsOpen: detailsOpen, split: split)
         }
         XCTAssertTrue(visible())
         XCTAssertFalse(visible(curtain: true))
         XCTAssertFalse(visible(welcoming: true))
         XCTAssertFalse(visible(whatsNewOpen: true))
-        XCTAssertFalse(visible(showsMuse: true))
         XCTAssertFalse(visible(detailsOpen: true))
         XCTAssertTrue(visible(detailsOpen: true, split: true), "The iPad settings sheet leaves the bar in place")
     }

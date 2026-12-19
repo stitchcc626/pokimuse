@@ -162,6 +162,7 @@ final class PiLoop {
     let model: Model
     let sessionID: String
     let inSplitView: Bool
+    let museSandbox: Bool
     let requestOptions: RequestOptions
     private let agent: Agent
     private let toolVariants: [ToolVariant]
@@ -423,21 +424,22 @@ final class PiLoop {
         return PayloadSnapshot(json: String(decoding: encoded, as: UTF8.self))
     }
 
-    convenience init(provider: ModelProvider, model: Model, tools: [ToolSpec], inSplitView: Bool = false, sessionId: String? = nil,
+    convenience init(provider: ModelProvider, model: Model, tools: [ToolSpec], inSplitView: Bool = false, museSandbox: Bool = false, sessionId: String? = nil,
                      carrying messages: [AgentMessage] = [],
                      requestOptions: RequestOptions = .standard,
                      perform: @escaping @MainActor (ToolCall) async -> PokiCore.ToolAnswer) {
         self.init(provider: provider, model: model, sessionID: sessionId ?? "", tools: tools,
-                  inSplitView: inSplitView, carrying: messages, requestOptions: requestOptions, perform: perform)
+                  inSplitView: inSplitView, museSandbox: museSandbox, carrying: messages, requestOptions: requestOptions, perform: perform)
     }
 
-    init(provider: ModelProvider, model: Model, sessionID: String, tools: [ToolSpec], inSplitView: Bool = false, carrying messages: [AgentMessage] = [],
+    init(provider: ModelProvider, model: Model, sessionID: String, tools: [ToolSpec], inSplitView: Bool = false, museSandbox: Bool = false, carrying messages: [AgentMessage] = [],
          requestOptions: RequestOptions = .standard,
          perform: @escaping @MainActor (ToolCall) async -> PokiCore.ToolAnswer) {
         self.provider = provider
         self.model = model
         self.sessionID = sessionID
         self.inSplitView = inSplitView
+        self.museSandbox = museSandbox
         self.requestOptions = requestOptions
         let gate = self.gate
         let terminalBox = self.terminalBox

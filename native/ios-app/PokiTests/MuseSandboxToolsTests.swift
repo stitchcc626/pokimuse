@@ -1,0 +1,179 @@
+import Foundation
+import PokiCore
+import XCTest
+@testable import Poki
+
+@MainActor
+final class MuseSandboxToolsTests: XCTestCase {
+    private static let museNames: Set<String> = ["shell_execute", "file_read", "file_write", "file_edit"]
+
+    private func toolNames(includeMuseSandbox: Bool) -> [String] {
+        Harness.toolSpecs(inSplitView: false,
+                          includeScreenHistory: false,
+                          includeMemoryAttribution: false,
+                          includeCountedScroll: false,
+                          includeCountedScrollReply: false,
+                          includePersonalContext: false,
+                          includeAskUser: false,
+                          resultCardMode: .all,
+                          includeMuseSandbox: includeMuseSandbox).map(\.name)
+    }
+
+    // MARK: - Tool catalog
+
+    func testToolSpecsLeaveDefaultChatCatalogUnchanged() {
+        let defaultNames = Harness.toolSpecs(inSplitView: false, includeScreenHistory: false).map(\.name)
+        let explicitOff = toolNames(includeMuseSandbox: false)
+        let enabled = toolNames(includeMuseSandbox: true)
+
+        XCTAssertEqual(defaultNames, explicitOff)
+        XCTAssertTrue(defaultNames.allSatisfy { !Self.museNames.contains($0) }, "Default chat tools must not include Muse sandbox tools")
+        XCTAssertTrue(Self.museNames.isSubset(of: Set(enabled)), "Muse mode must declare all four sandbox tools")
+        XCTAssertEqual(Array(enabled.prefix(defaultNames.count)), defaultNames, "Enabling Muse sandbox appends tools without reordering existing ones")
+        XCTAssertEqual(enabled.count, defaultNames.count + MuseSandboxTools.specs.count)
+    }
+
+    func testMuseToolSchemasMatchNanoMuseContract() throws {
+        let specs = Dictionary(uniqueKeysWithValues: MuseSandboxTools.specs.map { ($0.name, $0) })
+        XCTAssertEqual(Set(specs.keys), Self.museNames)
+        XCTAssertEqual(Set(MuseSandboxTools.specs.map(\.name)), Self.museNames)
+
+        func required(_ name: String) -> Set<String> {
+            Set((specs[name]?.schema["required"] as? [String]) ?? [])
+        }
+        func properties(_ name: String) -> Set<String> {
+            Set(((specs[name]?.schema["properties"] as? [String: Any]) ?? [:]).keys)
+        }
+
+        XCTAssertEqual(required("shell_execute"), ["command"])
+        XCTAssertEqual(properties("shell_execute"), ["command", "timeout"])
+        XCTAssertEqual(required("file_read"), ["path"])
+        XCTAssertEqual(properties("file_read"), ["path", "offset", "lines", "max_length", "direction"])
+        XCTAssertEqual(required("file_write"), ["path", "content"])
+        XCTAssertEqual(properties("file_write"), ["path", "content", "append", "create_dirs"])
+        XCTAssertEqual(required("file_edit"), ["path", "old_string", "new_string"])
+        XCTAssertEqual(properties("file_edit"), ["path", "old_string", "new_string", "replace_all"])
+
+        let direction = try XCTUnwrap((specs["file_read"]?.schema["properties"] as? [String: Any])?["direction"] as? [String: Any])
+        XCTAssertEqual(direction["enum"] as? [String], ["head", "tail"])
+        XCTAssertTrue(MuseSandboxTools.instructions.contains("/var/poki/workspace"))
+        XCTAssertTrue(MuseSandboxTools.instructions.contains("shell_execute"))
+    }
+
+    func testTaskInstructionsAddMuseSandboxOnlyWhenEnabled() {
+        let task = "List files in the workspace"
+        let off = Harness.taskInstructions(for: task, museSandbox: false).text
+        let on = Harness.taskInstructions(for: task, museSandbox: true).text
+        XCTAssertFalse(off.contains(MuseSandboxTools.instructions))
+        XCTAssertFalse(off.contains("Muse mode has the built-in iSH/Alpine Linux sandbox enabled"))
+        XCTAssertTrue(on.contains(MuseSandboxTools.instructions))
+    }
+
+    // MARK: - Validation (fails before any guest process starts)
+
+    func testInvalidArgumentsReturnErrorsWithoutStartingSandbox() async {
+        let cases: [(name: String, arguments: [String: Any], expected: String)] = [
+            ("shell_execute", [:], "'command' is required"),
+            ("shell_execute", ["command": "   "], "non-empty"),
+            ("shell_execute", ["command": "echo hi", "timeout": "soon"], "integer"),
+            ("file_read", ["path": "relative.txt"], "absolute"),
+            ("file_read", ["path": ""], "must not be empty"),
+            ("file_read", ["path": "/tmp/file", "direction": "middle"], "head"),
+            ("file_write", ["path": "/tmp/a\u{0}b", "content": "x"], "NUL"),
+            ("file_write", ["path": "/tmp/file"], "'content' is required"),
+            ("file_write", ["path": "/tmp/file", "content": "x", "append": "yes"], "boolean"),
+            ("file_edit", ["path": "/tmp/file", "old_string": "", "new_string": "x"], "old_string"),
+            ("file_edit", ["path": "/tmp/file", "old_string": "x"], "'new_string' is required"),
+            ("file_edit", ["path": "/tmp/file", "old_string": "x", "new_string": "y", "replace_all": 1], "boolean"),
+        ]
+        for item in cases {
+            let answer = await MuseSandboxTools.perform(name: item.name, arguments: item.arguments, session: "muse-sandbox-tests")
+            guard let answer else {
+                XCTFail("\(item.name) returned nil")
+                continue
+            }
+            XCTAssertTrue(answer.isError, "\(item.name) should fail validation: \(answer.text)")
+            XCTAssertTrue(answer.text.contains(item.expected), "\(item.name): expected '\(item.expected)' in \(answer.text)")
+        }
+        let unknown = await MuseSandboxTools.perform(name: "look", arguments: [:], session: "muse-sandbox-tests")
+        XCTAssertNil(unknown, "Tools outside the Muse sandbox group must not be handled here")
+    }
+
+    // MARK: - Pure helpers
+
+    func testHandlesOnlySandboxToolNames() {
+        for name in Self.museNames { XCTAssertTrue(MuseSandboxTools.handles(name)) }
+        XCTAssertFalse(MuseSandboxTools.handles("look"))
+        XCTAssertFalse(MuseSandboxTools.handles("do"))
+        XCTAssertEqual(MuseSandboxTools.workspaceSession, "muse-mode")
+    }
+
+    func testFileToolsRejectPathsOutsideWorkspaceBeforeTouchingDisk() async {
+        let cases: [(String, [String: Any])] = [
+            ("file_read", ["path": "/etc/hosts"]),
+            ("file_write", ["path": "/etc/hosts", "content": "x"]),
+            ("file_edit", ["path": "/etc/passwd", "old_string": "a", "new_string": "b"]),
+            ("file_read", ["path": "/var/poki/workspace/../attachments/secret"]),
+        ]
+        for item in cases {
+            let answer = await MuseSandboxTools.perform(name: item.0, arguments: item.1, session: "muse-sandbox-tests")
+            guard let answer else { XCTFail("\(item.0) returned nil"); continue }
+            XCTAssertTrue(answer.isError, "\(item.0) should reject \(item.1)")
+            XCTAssertTrue(answer.text.contains("/var/poki/workspace") || answer.text.contains(".."), answer.text)
+        }
+    }
+
+    func testShellQuoteEscapesSingleQuotes() {
+        XCTAssertEqual(MuseSandboxTools.shellQuote("plain"), "'plain'")
+        XCTAssertEqual(MuseSandboxTools.shellQuote(""), "''")
+        XCTAssertEqual(MuseSandboxTools.shellQuote("it's"), "'it'\\''s'")
+        XCTAssertEqual(MuseSandboxTools.shellQuote("printf '%s' \"$HOME\" \\n"), "'printf '\\''%s'\\'' \"$HOME\" \\n'")
+        XCTAssertEqual(MuseSandboxTools.shellQuote("line1\nline2"), "'line1\nline2'")
+    }
+
+    func testSliceReadAppliesOffsetLinesDirectionAndMaxLength() {
+        let content = "l1\nl2\nl3\nl4\nl5"
+        let head = MuseSandboxTools.sliceRead(content, offset: 2, lines: 2, maxLength: 15000, direction: "head", path: "/tmp/f")
+        XCTAssertTrue(head.contains("showing lines 2-3 of 5"), head)
+        XCTAssertTrue(head.hasSuffix("\nl2\nl3"), head)
+
+        let tail = MuseSandboxTools.sliceRead(content, offset: 1, lines: 2, maxLength: 15000, direction: "tail", path: "/tmp/f")
+        XCTAssertTrue(tail.contains("showing lines 4-5 of 5"), tail)
+        XCTAssertTrue(tail.hasSuffix("\nl4\nl5"), tail)
+
+        let truncatedHead = MuseSandboxTools.sliceRead("aaaa\nbbbb\ncccc", offset: 1, lines: nil, maxLength: 7, direction: "head", path: "/tmp/f")
+        XCTAssertTrue(truncatedHead.contains("truncated at 7 chars"), truncatedHead)
+        XCTAssertTrue(truncatedHead.contains("next_offset=2"), truncatedHead)
+        XCTAssertTrue(truncatedHead.hasSuffix("\naaaa"), truncatedHead)
+
+        let truncatedTail = MuseSandboxTools.sliceRead("aaaa\nbbbb\ncccc", offset: 1, lines: nil, maxLength: 7, direction: "tail", path: "/tmp/f")
+        XCTAssertTrue(truncatedTail.contains("truncated at 7 chars"), truncatedTail)
+        XCTAssertTrue(truncatedTail.contains("showing lines 3-3 of 3"), truncatedTail)
+        XCTAssertTrue(truncatedTail.hasSuffix("\ncccc"), truncatedTail)
+    }
+
+    func testApplyEditRequiresUniqueMatchUnlessReplaceAll() {
+        let missing = MuseSandboxTools.applyEdit(content: "abc", old: "z", new: "y", replaceAll: false, path: "/tmp/f")
+        XCTAssertNil(missing.updated)
+        XCTAssertTrue(missing.error?.contains("not found") ?? false)
+
+        let duplicate = MuseSandboxTools.applyEdit(content: "x x", old: "x", new: "y", replaceAll: false, path: "/tmp/f")
+        XCTAssertNil(duplicate.updated)
+        XCTAssertEqual(duplicate.count, 2)
+        XCTAssertTrue(duplicate.error?.contains("2 locations") ?? false)
+
+        let all = MuseSandboxTools.applyEdit(content: "x x", old: "x", new: "y", replaceAll: true, path: "/tmp/f")
+        XCTAssertEqual(all.updated, "y y")
+        XCTAssertEqual(all.count, 2)
+        XCTAssertNil(all.error)
+
+        let single = MuseSandboxTools.applyEdit(content: "hello world", old: "world", new: "muse", replaceAll: false, path: "/tmp/f")
+        XCTAssertEqual(single.updated, "hello muse")
+        XCTAssertEqual(single.count, 1)
+        XCTAssertNil(single.error)
+
+        let emptyOld = MuseSandboxTools.applyEdit(content: "abc", old: "", new: "y", replaceAll: false, path: "/tmp/f")
+        XCTAssertNil(emptyOld.updated)
+        XCTAssertNotNil(emptyOld.error)
+    }
+}

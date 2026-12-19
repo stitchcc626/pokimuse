@@ -2,7 +2,7 @@
 
 - 基线：`df26a72`（0.1.0-alpha 最终提交）；分支 `pokimuse`。
 - 构建：WSL Ubuntu 22.04 / simbox / x86sim；Release arm64 无签名；版本 `0.2.0`（build 1），channel alpha。
-- 交付：`dist/PokiMuse-0.2.0-alpha.ipa`（81,411,863 B，SHA-256 `702cbca77f81804683e9565f2d858f3eb9bef4a88c5ee58b66fff7bd92ed5426`）、`dist/BUILD-INFO-0.2.0-alpha.json`（2026-12-19 UI 修复重建）。
+- 交付：`dist/PokiMuse-0.2.0-alpha.ipa`（81,453,132 B，SHA-256 `e6cb46576793666affc8f405ff8ec9e14abd66308d86c8cd5cd0fd57a45c6952`）、`dist/BUILD-INFO-0.2.0-alpha.json`（2026-12-20 启动/决策/Muse 入口/关于合并修复重建）。
 
 ## 逐项落地
 
@@ -37,3 +37,13 @@
 - 首页右上角：`ChatTopBar` 右上角改为 `Menu`（`ellipsis`）：新对话（保留 `home.newChat` 菜单项标识）、模式子菜单、会话列表、设置；`home.quickActions` 为新触发器标识。
 - 验证：`python tools/l10n/check_zh.py` 退出码 0（3487 keys、0 缺口、源码 0 未解析）；改动文件 `swiftc -parse` exit 0；WSL `xcodebuild` `BUILD SUCCEEDED=1`、`LM_SKIP=0`、`errors=0`；`IPA_VERIFY_OK`；IPA 81,411,863 B，SHA-256 `702cbca77f81804683e9565f2d858f3eb9bef4a88c5ee58b66fff7bd92ed5426`。
 - 未验证：XCTest 未在模拟器/真机运行（本机无 iOS 模拟器）；三处交互未在真机实机走查。
+
+## 2026-12-20 启动/决策回退/Muse 工具/关于合并
+
+- **启动与模式入口**：`ModeController` 移除 `museHiddenByUser`/`showsMuse`/`hideMuseForNow`/`homeCaption`；`select(.muse)` 只持久化并激活 `.muse`；`PokiApp` 移除 Muse 全屏 overlay，新增 `openMuseTerminal` 环境动作与 `fullScreenCover(MuseModeView)`；`MuseModeView` 改为 `dismiss()`；`ModeQuickSwitch` 增加显式“Linux 终端”菜单项，`HomeModePicker` 在 Muse 模式显示“Muse 沙箱终端”按钮。
+- **Muse 沙箱工具**：新增 `Poki/Modes/MuseSandboxTools.swift`（4 工具 schema、instructions、执行分发、参数校验、`shellQuote`、`sliceRead`、`applyEdit`）；`Harness.toolSpecs`/`taskInstructions` 增加 `includeMuseSandbox`/`museSandbox` 参数（默认关闭）；`ChatModel` 以注入的 `app.modes.active == .muse` 判定并传入 loop、direct 路径与 `performCall`，执行前按 `MuseSandboxTools.handles` 与模式门控；`PiLoop` 新增 `museSandbox` 并参与 loop 复用判断；文件工具走 `PokiFsRouter` 宿主机 API 并仅允许 `/var/poki/workspace`（拒绝 `..`、符号链接逃逸、二进制、非 UTF-8 与 >4MB），读取全量切片、写入 `.atomic`/FileHandle 追加；停止任务时取消 `LinuxSandbox` 会话，`LinuxSandbox.run` 响应 Task 取消；聊天工具与终端统一 `workspaceSession = "muse-mode"` 共享工作区；新增 `MuseSandboxToolsTests` 并覆盖工具名门控与越界路径拒绝。
+- **决策回退**：`QuickFixes.makeDecider(in:)`/`combined(...)` 抽出可测逻辑；同 identity 也包 `AuxiliaryDecider`；选择过决策模型但 primary 不可构建时返回 `ChatOnlyDecider`；`AuxiliaryDecider` 增加 decisions 诊断日志；`AccountDecisions.chatDecision/ask` 透传 storage 并修正自定义/Go provider 的 key 解析；`ModelUseIndependenceTests` 追加 `DecisionFallbackTests`（回退、逐题替换、交还、同模型、不可用 chat-only）。
+- **关于与更新合并**：`PokiDetailsView` 删除更新中心入口行与 `.pokimuseUpdates` 路由；`PokimuseUpdatesSections` 从 `PokimuseUpdatesView` 抽出并在 `AboutSettingsView` 嵌入（`showCurrentVersion: false`），关于页添加刷新按钮、`.refreshable`、首次加载 `.task` 与后台 `pauseDownloadIfNeeded`；`PokiApp` 更新深链改为 `DetailsRoute.about`。
+- **验证**：`python tools/l10n/check_zh.py` 退出码 0（3487 keys、0 缺口、源码 0 未解析）；全部改动/新增 Swift 文件 `swiftc -parse` exit 0；WSL `xcodebuild` `BUILD SUCCEEDED=1`、`LM_SKIP=0`、`errors=0`（增量重建日志 661 行）；`IPA_VERIFY_OK`；IPA 81,453,132 B，SHA-256 `e6cb46576793666affc8f405ff8ec9e14abd66308d86c8cd5cd0fd57a45c6952`；`launcher=real`、`codex_voice=fallback`。
+- **审计**：独立代码审计智能体复核见 `docs/merge/AUDIT-UI-FIX-2026-12-20.md`。
+- **未验证**：XCTest 未在模拟器/真机运行；Muse 工具与决策回退真实网络/真机交互未实际走查。

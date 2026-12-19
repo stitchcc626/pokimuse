@@ -148,10 +148,6 @@ struct PokiDetailsView: View {
                 }
 
                 Section {
-                    NavigationLink(value: DetailsRoute.pokimuseUpdates) {
-                        SettingsRow(title: "Update Center", symbol: "arrow.triangle.2.circlepath")
-                    }
-                    .accessibilityIdentifier("pokimuse.updates")
                     NavigationLink(value: DetailsRoute.filesSandbox) {
                         SettingsRow(title: "Files & Sandbox", symbol: "folder")
                     }
@@ -266,8 +262,6 @@ struct PokiDetailsView: View {
                     ConnectorsView()
                 case .goals:
                     MuseGoalsView()
-                case .pokimuseUpdates:
-                    PokimuseUpdatesView()
                 case .filesSandbox:
                     PokimuseFilesView()
                 case .pluginsSkills:
@@ -419,7 +413,7 @@ struct PokiDetailsView: View {
 enum DetailsRoute: Hashable {
     case model, connectors, goals, mac, history, conversations, screenHistory, voice, connection, advanced, agents, updates, approvals, appearance, language, interfaceSize, composer, about
     /// PokiMuse 0.1.0-alpha additions.
-    case pokimuseUpdates, filesSandbox, pluginsSkills, permissionsCenter, backupRestore, logCenter, modelBreakout
+    case filesSandbox, pluginsSkills, permissionsCenter, backupRestore, logCenter, modelBreakout
     // Keep the selected message with this read-only destination after its one-shot scroll.
     case sessionPreview(String, entryID: UUID?)
     /// Screen History's settings (the page the Senses gear opens too), Face ID & Passcode, and Automatic Unlock.
@@ -1106,7 +1100,9 @@ private struct LanguageSettingsView: View {
 struct AboutSettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showsWhatsNew = false
+    @State private var updatesModel = PokimuseUpdatesModel()
     @ScaledMetric(relativeTo: .body) private var iconSize = SettingsRowMetrics.iconSize
     @ScaledMetric(relativeTo: .body) private var iconSpacing = SettingsRowMetrics.iconSpacing
 
@@ -1165,9 +1161,36 @@ struct AboutSettingsView: View {
                         .settingsFooter()
                 }
             }
+            // The update centre lives here: same sections as the standalone page, without its
+            // installed-version row, which the section above already shows.
+            PokimuseUpdatesSections(model: updatesModel, showCurrentVersion: false)
         }
         .navigationTitle(AppLocalization.text("About"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await updatesModel.refresh() }
+                } label: {
+                    if updatesModel.isLoading {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .disabled(updatesModel.isLoading)
+                .accessibilityLabel(Text(verbatim: "检查更新"))
+                .accessibilityIdentifier("about.checkUpdates")
+            }
+        }
+        .refreshable { await updatesModel.refresh() }
+        .task {
+            if !updatesModel.hasLoaded { await updatesModel.refresh() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Leaving the foreground pauses the transfer so URLSession resume data is kept.
+            if phase == .background { updatesModel.pauseDownloadIfNeeded() }
+        }
         .fullScreenCover(isPresented: Binding(get: { showsWhatsNew && compact && matchingRelease != nil }, set: { showsWhatsNew = $0 })) {
             if let release = matchingRelease {
                 WhatsNewView(release: release) { showsWhatsNew = false }
