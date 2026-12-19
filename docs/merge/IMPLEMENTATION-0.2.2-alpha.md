@@ -55,15 +55,20 @@
 ## 独立审计
 
 - 报告：`docs/merge/AUDIT-MUSE-LIVE-2026-12-20.md`
-- PENDING_AUDIT_VERDICT
+- **通过（P0=0、P1=0）**：P1-1（真实 UI 点击测试）已通过新增 `PokiUITests/MuseSandboxLiveUITests` 关闭；P2-1/2/6/7 已修复并经审计静态复核；残余 P2-3/4/5/8/9/10/11（行缓冲/超时残行顺序、旧 token 输出、共享 session stop 副作用/终端 manualRunning、内存历史、测试缺口/UI 测试实跑与视觉验证）保留；`PokiTests`/`PokiUITests` 未实际运行（无 Simulator/真机）。
 
 ## 推送与 Release
 
-PENDING_PUSH_DETAIL
+- 提交：`ab5bc2a96b76bd90d0e34eaa92a5f8716dd28d4c`（`fix(pokimuse): show Muse sandbox status and stream live terminal output`）。
+- 分支与标签：GitHub `stitchcc626/pokimuse` 与 Gitee `stitchxin/pokimuse` 的 `refs/heads/pokimuse`、`refs/tags/v0.2.2-alpha` 均为 `ab5bc2a`；无 force push。
+- Release：GitHub id 489389890 / Gitee id 1481509，均为 `v0.2.2-alpha` prerelease，资产 `PokiMuse-0.2.2-alpha.ipa`（81,543,827 B，SHA-256 `f04fe46bf26b9512e3c859ca1a05239061b0698efd92afbf41fd454afb789b42`）与 `BUILD-INFO.json`（528 B，build=3）。
+- 仓库 dist：`dist/PokiMuse-0.2.2-alpha.ipa`、`dist/BUILD-INFO-0.2.2-alpha.json` 已提交同步；Q1 默认推送仓库保持 active。
 
 ## 更新发现验证（0.2.1-alpha(2) → 0.2.2-alpha(3)）
 
-PENDING_LIVE_UPDATE_DETAIL
+- 发布：GitHub Release id 489389890（`v0.2.2-alpha`，prerelease=true，IPA 81,543,827 B + BUILD-INFO.json 528 B）；Gitee Release id 1481509（同名资产 URL 可访问）；两端 prerelease 与资产大小核对一致，IPA HEAD 200。
+- `verify-updates-live.swift`（最终源码 WSL 编译）：`SOURCE=gitee COUNT=2`、`LATEST_TAG=v0.2.2-alpha`、`VERSION=0.2.2-alpha`、`PRERELEASE=true`、`IPA_URL_ALLOWED=true`、`BUILD_INFO VERSION=0.2.2-alpha BUILD=3 SIZE=81543827 SHA256=f04fe46b…9b42`；`INSTALLED=0.2.1-alpha (2) RELATION=updateAvailable SUMMARY=发现新版本 HAS_UPDATE=true`；`AFTER_INSTALL=0.2.2-alpha (3) RELATION=upToDate SUMMARY=已是最新版本`；`UPDATE_LIVE_OK`（exit 0）。
+- `verify-updates-model-live.swift`（应用真实 `PokimuseUpdatesModel`）：`SOURCE=gitee HAS_LOADED=true LOADING=false LATEST=v0.2.2-alpha BUILD_INFOS=[0.2.2-alpha build 3] ERRORS=0`；`0.2.1-alpha(2) RELATION=updateAvailable SUMMARY=发现新版本 HAS_UPDATE=true LOAD_ERROR=nil MODEL_UPDATE_OK`；`0.2.2-alpha(3) RELATION=upToDate SUMMARY=已是最新版本 HAS_UPDATE=false MODEL_STATE_OK`（均 exit 0）。
 
 ## 未执行 / 限制
 
