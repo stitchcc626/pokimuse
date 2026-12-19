@@ -339,6 +339,9 @@ final class ChatModel {
     /// Muse mode is active: the chat declares and runs the built-in Linux sandbox tools.
     /// Read the app's own ModeController instance (injected in the environment), not another singleton.
     private var museActive: Bool { app.modes.active == .muse }
+    /// The running Muse sandbox tool's user-facing tool_title, shown in the Muse status bar.
+    private(set) var museToolTitle: String?
+    private var museToolTitleToken: UUID?
     /// Token usage for this conversation: server-reported usage and clearly marked local estimates.
     private(set) var tokenUsage = SessionUsage()
     /// Metadata of the private context archives written before compactions.
@@ -1020,6 +1023,8 @@ final class ChatModel {
             let loop = modelLoop(provider: prepared.provider, model: piModel, inSplitView: splitSession != nil, sessionID: prepared.runSession)
             let outcome: PiLoop.Outcome
             if let request = prepared.quickRequest, splitSession == nil, !app.drivesDuoCompanion {
+                var quickHandled = false
+                var quickSucceeded = false
                 let reply: String
                 switch request {
                 case .version:
@@ -1027,9 +1032,29 @@ final class ChatModel {
                     outcome = .done
                 case .open(let bundle):
                     reply = AppLocalization.text(LocalizedStringResource("Done."))
-                    outcome = await openApp(bundle, token: token)
+                    let opened = await openApp(bundle, token: token)
+                    quickHandled = true
+                    switch opened {
+                    case .done:
+                        quickSucceeded = true
+                        outcome = opened
+                    case .failed:
+                        AppLog.shared.add("chat", "quick open could not verify \(bundle); handing off to the model")
+                        if runToken == token, !stopAsked, !Task.isCancelled {
+                            outcome = await runModel(loop, prepared: prepared, splitSession: splitSession, timing: timing, token: token)
+                        } else {
+                            outcome = opened
+                        }
+                    default:
+                        outcome = opened
+                    }
                 }
-                if outcome == .done, runToken == token {
+                if quickHandled {
+                    if quickSucceeded, runToken == token {
+                        loop.recordLocalReply(to: prepared.message, reply: reply)
+                        add(.poki(reply))
+                    }
+                } else if outcome == .done, runToken == token {
                     loop.recordLocalReply(to: prepared.message, reply: reply)
                     add(.poki(reply))
                 }
@@ -1679,6 +1704,8 @@ final class ChatModel {
         waitingForSplitView = false
         // A long shell/file tool in the Muse sandbox stops with the task.
         Task { await LinuxSandbox.shared.cancel(session: MuseSandboxTools.workspaceSession) }
+        museToolTitle = nil
+        museToolTitleToken = nil
         loop?.stop()
         task?.cancel()
         // A question waiting for its answer holds the task: it ends unanswered.
@@ -1889,6 +1916,16 @@ final class ChatModel {
         if MuseSandboxTools.handles(call.name) {
             guard museActive else {
                 return PokiCore.ToolAnswer(text: "Muse sandbox tools are only available while Muse Sandbox mode is active.", jpeg: nil, isError: true)
+            }
+            let title = (args["tool_title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let token = UUID()
+            museToolTitleToken = token
+            museToolTitle = title.isEmpty ? call.name : title
+            defer {
+                if museToolTitleToken == token {
+                    museToolTitle = nil
+                    museToolTitleToken = nil
+                }
             }
             if let answer = await MuseSandboxTools.perform(name: call.name, arguments: args, session: MuseSandboxTools.workspaceSession) {
                 return answer

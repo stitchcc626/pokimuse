@@ -70,7 +70,7 @@ run_xcodebuild() {
   xcodebuild build -project native/ios-app/PokiExternal.xcodeproj -scheme Poki -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED" -jobs 6 \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= \
-    ARCHS=arm64 MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${POKIMUSE_BUILD_NUMBER:-1}" \
+    ARCHS=arm64 MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${POKIMUSE_BUILD_NUMBER:-2}" \
     SWIFT_COMPILATION_MODE=incremental -skipPackagePluginValidation -skipMacroValidation \
     > "$1" 2>&1
 }
@@ -132,7 +132,11 @@ for appex in "$APP"/PlugIns/*.appex; do
 done
 
 # 6. Package Payload/Poki.app and record build facts.
-ARCHIVE_NAME="PokiMuse-${VERSION}-${CHANNEL}.ipa"
+if [[ "$VERSION" == *"-$CHANNEL" ]]; then
+  ARCHIVE_NAME="PokiMuse-${VERSION}.ipa"
+else
+  ARCHIVE_NAME="PokiMuse-${VERSION}-${CHANNEL}.ipa"
+fi
 PAYLOAD_ROOT="$BUILD_ROOT/pokimuse-payload"
 rm -rf "$PAYLOAD_ROOT"; mkdir -p "$PAYLOAD_ROOT/Payload"
 cp -R "$APP" "$PAYLOAD_ROOT/Payload/Poki.app"

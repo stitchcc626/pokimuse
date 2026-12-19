@@ -40,7 +40,7 @@ struct ComposerLayout: Layout {
         let leading = subviews[0].sizeThatFits(.unspecified)
         let trailing = subviews[2].sizeThatFits(.unspecified)
         let inlineWidth = width - leading.width - trailing.width - 2 * spacing
-        let progress = inlineWidth < 140 ? 1 : min(1, max(0, expansion))
+        let progress = inlineWidth < 100 ? 1 : min(1, max(0, expansion))
         let fieldWidth = inlineWidth + (width - 16 - inlineWidth) * progress
         let field = subviews[1].sizeThatFits(ProposedViewSize(width: fieldWidth, height: nil))
         let controlsHeight = max(leading.height, trailing.height)
@@ -68,4 +68,3 @@ struct ComposerShortcutReveal: ViewModifier, Animatable {
             .scaleEffect(0.94 + 0.06 * reveal)
     }
 }
-

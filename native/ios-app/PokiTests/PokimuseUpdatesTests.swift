@@ -647,6 +647,145 @@ final class PokimuseUpdatesTests: XCTestCase {
         try Data("abc".utf8).write(to: updates.appendingPathComponent(".hidden.ipa"))
         XCTAssertTrue(library.storedUpdates().isEmpty)
     }
+
+    // MARK: Update model refresh + BUILD-INFO
+
+    private static let newerReleaseJSON = #"""
+    [
+      {
+        "tag_name": "v0.2.1-alpha",
+        "name": "PokiMuse 0.2.1-alpha",
+        "body": "更新内容",
+        "published_at": "2026-12-20T02:00:00Z",
+        "prerelease": true,
+        "assets": [
+          {"name": "PokiMuse-0.2.1-alpha.ipa", "browser_download_url": "https://gitee.com/stitchxin/pokimuse/releases/download/v0.2.1-alpha/PokiMuse-0.2.1-alpha.ipa", "size": 52000000},
+          {"name": "BUILD-INFO.json", "browser_download_url": "https://gitee.com/stitchxin/pokimuse/releases/download/v0.2.1-alpha/BUILD-INFO.json", "size": 420}
+        ]
+      }
+    ]
+    """#
+
+    private static let sameVersionReleaseJSON = #"""
+    [
+      {
+        "tag_name": "v0.2.0",
+        "name": "PokiMuse 0.2.0",
+        "body": "",
+        "published_at": "2026-12-19T02:00:00Z",
+        "assets": [
+          {"name": "PokiMuse-0.2.0.ipa", "browser_download_url": "https://gitee.com/stitchxin/pokimuse/releases/download/v0.2.0/PokiMuse-0.2.0.ipa", "size": 52000000},
+          {"name": "BUILD-INFO.json", "browser_download_url": "https://gitee.com/stitchxin/pokimuse/releases/download/v0.2.0/BUILD-INFO.json", "size": 420}
+        ]
+      }
+    ]
+    """#
+
+    private static let newerBuildInfoJSON = #"{"name":"PokiMuse","version":"0.2.1-alpha","build":"1"}"#
+    private static let sameVersionBuildInfoJSON = #"{"name":"PokiMuse","version":"0.2.0","build":"2"}"#
+
+    @MainActor
+    private func makeUpdatesModel(installedVersion: String, installedBuild: String, fetcher: StubFetcher) throws -> PokimuseUpdatesModel {
+        let directory = try makeTemporaryDirectory()
+        let library = PokimuseUpdateLibrary(rootURL: directory.appendingPathComponent("Updates", isDirectory: true))
+        let service = PokimuseUpdateService(feeds: [giteeFeed, githubFeed], fetcher: fetcher)
+        return PokimuseUpdatesModel(installedVersion: installedVersion, installedBuild: installedBuild,
+                                    service: service, library: library, downloader: nil,
+                                    buildInfoFetcher: fetcher)
+    }
+
+    func testVersionRelationCoversPrereleaseAndBuildBoundaries() throws {
+        let newer = try XCTUnwrap(try PokimuseReleaseParser.parse(Data(Self.newerReleaseJSON.utf8), source: .gitee).first)
+        XCTAssertEqual(newer.displayVersion, "0.2.1-alpha")
+        XCTAssertEqual(PokimuseVersionCompare.relation(installedVersion: "0.2.0", installedBuild: "1", release: newer, releaseBuild: "1"), .updateAvailable)
+        XCTAssertEqual(PokimuseVersionCompare.relation(installedVersion: "0.2.1-alpha", installedBuild: "1", release: newer, releaseBuild: "2"), .updateAvailable)
+        XCTAssertEqual(PokimuseVersionCompare.relation(installedVersion: "0.2.1-alpha", installedBuild: "2", release: newer, releaseBuild: "2"), .upToDate)
+        XCTAssertEqual(PokimuseVersionCompare.relation(installedVersion: "0.2.1-alpha", installedBuild: "3", release: newer, releaseBuild: "2"), .installedNewer)
+        XCTAssertEqual(PokimuseVersionCompare.relation(installedVersion: "0.2.1", installedBuild: "1", release: newer, releaseBuild: "2"), .installedNewer,
+                       "Stable 0.2.1 outranks 0.2.1-alpha even with a lower build number")
+    }
+
+    @MainActor
+    func testRefreshAutoLoadsLatestBuildInfoForSameVersionBuildBump() async throws {
+        let buildInfoURL = URL(string: "https://gitee.com/stitchxin/pokimuse/releases/download/v0.2.0/BUILD-INFO.json")!
+        let fetcher = StubFetcher { url in
+            if url == self.giteeURL { return Data(Self.sameVersionReleaseJSON.utf8) }
+            if url == buildInfoURL { return Data(Self.sameVersionBuildInfoJSON.utf8) }
+            throw URLError(.badServerResponse)
+        }
+        let model = try makeUpdatesModel(installedVersion: "0.2.0", installedBuild: "1", fetcher: fetcher)
+        await model.refresh()
+        let latest = try XCTUnwrap(model.latestRelease)
+        XCTAssertEqual(latest.buildInfoAsset?.downloadURL, buildInfoURL)
+        XCTAssertEqual(model.buildInfos[latest.id]?.build, "2", "refresh() awaited BUILD-INFO before returning")
+        XCTAssertTrue(model.buildInfoErrors.isEmpty)
+        XCTAssertEqual(model.updateRelation, .updateAvailable)
+        XCTAssertTrue(model.hasUpdate)
+        XCTAssertTrue(model.hasLoaded)
+        XCTAssertNil(model.loadError)
+        XCTAssertNotNil(model.lastCheckedAt)
+        XCTAssertEqual(fetcher.requested.filter { $0 == buildInfoURL }.count, 1)
+
+        // The same release reuses its cached BUILD-INFO on the next refresh.
+        await model.refresh()
+        XCTAssertEqual(fetcher.requested.filter { $0 == buildInfoURL }.count, 1)
+        XCTAssertEqual(model.updateRelation, .updateAvailable)
+
+        let current = try makeUpdatesModel(installedVersion: "0.2.0", installedBuild: "2", fetcher: fetcher)
+        await current.refresh()
+        XCTAssertEqual(current.updateRelation, .upToDate)
+        XCTAssertFalse(current.hasUpdate)
+    }
+
+    @MainActor
+    func testRefreshAutoLoadsBuildInfoForNewerReleaseAndKeepsReleasesWhenItFails() async throws {
+        let buildInfoURL = URL(string: "https://gitee.com/stitchxin/pokimuse/releases/download/v0.2.1-alpha/BUILD-INFO.json")!
+        let successFetcher = StubFetcher { url in
+            if url == self.giteeURL { return Data(Self.newerReleaseJSON.utf8) }
+            if url == buildInfoURL { return Data(Self.newerBuildInfoJSON.utf8) }
+            throw URLError(.badServerResponse)
+        }
+        let model = try makeUpdatesModel(installedVersion: "0.2.0", installedBuild: "1", fetcher: successFetcher)
+        await model.refresh()
+        let latest = try XCTUnwrap(model.latestRelease)
+        XCTAssertEqual(latest.displayVersion, "0.2.1-alpha")
+        XCTAssertEqual(model.buildInfos[latest.id]?.build, "1")
+        XCTAssertEqual(model.updateRelation, .updateAvailable)
+        XCTAssertTrue(model.hasUpdate)
+        XCTAssertEqual(successFetcher.requested.filter { $0 == buildInfoURL }.count, 1)
+
+        // A BUILD-INFO failure is recorded separately and never blocks the release list.
+        let failingFetcher = StubFetcher { url in
+            if url == self.giteeURL { return Data(Self.newerReleaseJSON.utf8) }
+            throw URLError(.notConnectedToInternet)
+        }
+        let failing = try makeUpdatesModel(installedVersion: "0.2.0", installedBuild: "1", fetcher: failingFetcher)
+        await failing.refresh()
+        let failedLatest = try XCTUnwrap(failing.latestRelease)
+        XCTAssertNil(failing.buildInfos[failedLatest.id])
+        XCTAssertNotNil(failing.buildInfoErrors[failedLatest.id])
+        XCTAssertNil(failing.loadError)
+        XCTAssertTrue(failing.hasLoaded)
+        XCTAssertNotNil(failing.lastCheckedAt)
+        XCTAssertEqual(failing.updateRelation, .updateAvailable, "Version comparison still works without BUILD-INFO")
+    }
+
+    @MainActor
+    func testRefreshWithNoReleasesReportsNoRelease() async throws {
+        let fetcher = StubFetcher { url in
+            if url == self.giteeURL || url == self.githubURL { return Data("[]".utf8) }
+            throw URLError(.badServerResponse)
+        }
+        let model = try makeUpdatesModel(installedVersion: "0.2.0", installedBuild: "1", fetcher: fetcher)
+        await model.refresh()
+        XCTAssertNil(model.latestRelease)
+        XCTAssertEqual(model.updateRelation, .noRelease)
+        XCTAssertEqual(model.updateRelation.summary, "暂无发布版本")
+        XCTAssertFalse(model.hasUpdate)
+        XCTAssertTrue(model.hasLoaded)
+        XCTAssertNil(model.loadError)
+        XCTAssertNotNil(model.lastCheckedAt)
+    }
 }
 
 // MARK: - Helpers for tests

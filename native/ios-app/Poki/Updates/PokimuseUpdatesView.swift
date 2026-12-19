@@ -37,30 +37,37 @@ struct PokimuseUpdatesSections: View {
 
     @ViewBuilder private var currentSection: some View {
         Section {
+            checkForUpdatesButton
             if showCurrentVersion {
                 SettingsRow(title: "当前版本", symbol: "app.badge", value: model.currentVersionText)
             }
             if let latest = model.latestRelease {
                 let relation = model.relation(for: latest)
-                SettingsRow(title: "最新版本", symbol: "sparkles", value: latest.displayVersion,
+                SettingsRow(title: "最新版本", symbol: "sparkles", value: latestVersionText(for: latest),
                             warns: relation == .updateAvailable)
-                SettingsRow(title: "更新状态", symbol: relation == .updateAvailable ? "arrow.down.circle" : "checkmark.circle",
-                            value: relation.summary, warns: relation == .updateAvailable)
+                SettingsRow(title: "更新状态", symbol: statusSymbol(relation),
+                            value: relation.summary, warns: relation == .updateAvailable,
+                            accessory: relation == .upToDate ? .done : nil)
                 if let source = model.sourceLabel {
                     SettingsRow(title: "更新来源", symbol: "network", value: source)
                 }
-                if let checked = model.lastCheckedAt {
-                    SettingsRow(title: "检查时间", symbol: "clock",
-                                value: checked.formatted(date: .omitted, time: .shortened))
-                }
             } else {
                 SettingsRow(title: "最新版本", symbol: "sparkles", value: statusPlaceholder)
+                if model.hasLoaded && model.loadError == nil {
+                    SettingsRow(title: "更新状态", symbol: "tray", value: "暂无发布版本")
+                }
                 if let source = model.sourceLabel {
                     SettingsRow(title: "更新来源", symbol: "network", value: source)
                 }
             }
+            if let checked = model.lastCheckedAt {
+                SettingsRow(title: "检查时间", symbol: "clock",
+                            value: checked.formatted(date: .omitted, time: .shortened))
+            }
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: "点按“检查更新”或下拉刷新即可重新检查；检查时会同时读取最新 Release 的 BUILD-INFO.json，用于比较构建号。")
+                Text(verbatim: statusExplanation)
                 Text(verbatim: "优先从 Gitee 获取发布信息；Gitee 返回空列表、网络错误、HTTP 404 或解析失败时，自动回退到 GitHub。")
                 if let fallback = model.fallbackNotice {
                     Text(verbatim: fallback).foregroundStyle(Tint.amberInk)
@@ -71,6 +78,67 @@ struct PokimuseUpdatesSections: View {
             }
             .settingsFooter()
         }
+    }
+
+    private var checkForUpdatesButton: some View {
+        Button {
+            Task { await model.refresh() }
+        } label: {
+            HStack(spacing: 8) {
+                if model.isLoading {
+                    ProgressView().controlSize(.small)
+                    Text(verbatim: "正在检查…")
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                    Text(verbatim: "检查更新")
+                }
+            }
+            .font(.allo(.body, .semibold))
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(Tint.blue)
+        .disabled(model.isLoading)
+        .accessibilityLabel(Text(verbatim: model.isLoading ? "正在检查更新" : "检查更新"))
+        .accessibilityIdentifier("updates.check")
+    }
+
+    private func latestVersionText(for release: PokimuseRelease) -> String {
+        if let build = model.buildInfos[release.id]?.build, !build.isEmpty {
+            return "\(release.displayVersion)（构建 \(build)）"
+        }
+        return release.displayVersion
+    }
+
+    private func statusSymbol(_ relation: PokimuseUpdateRelation) -> String {
+        switch relation {
+        case .updateAvailable: return "arrow.down.circle"
+        case .upToDate: return "checkmark.circle.fill"
+        case .installedNewer: return "checkmark.circle"
+        case .unknown: return "questionmark.circle"
+        case .noRelease: return "tray"
+        }
+    }
+
+    /// One plain-language line under the status so "up to date" is not inferred from colour alone.
+    private var statusExplanation: String {
+        if model.isLoading { return "正在检查更新…" }
+        if model.loadError != nil { return "未能获取发布信息，可稍后再次点按“检查更新”。" }
+        if let latest = model.latestRelease {
+            let relation = model.relation(for: latest)
+            switch relation {
+            case .updateAvailable:
+                return "发现可下载的新版本：\(latestVersionText(for: latest))；当前安装的是 \(model.currentVersionText)。"
+            case .upToDate, .installedNewer:
+                return "更新状态为“\(relation.summary)”时，表示当前版本号/构建号不低于最新 Release。"
+            case .unknown:
+                return "当前版本号或 Release 标签无法比较，可对照上方版本号判断。"
+            case .noRelease:
+                return "暂无发布版本。"
+            }
+        }
+        if model.hasLoaded { return "暂无发布版本：Gitee 与 GitHub 当前都没有可用的 Release。" }
+        return "尚未检查，点按“检查更新”开始。"
     }
 
     private var statusPlaceholder: String {

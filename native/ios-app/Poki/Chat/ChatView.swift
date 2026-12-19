@@ -225,6 +225,9 @@ struct ChatView: View {
                         .accessibilityIdentifier("chat.counted-scroll.reply")
                     }
                 }
+                MuseSandboxStatusBar(activityTitle: chat.museToolTitle)
+                    .frame(maxWidth: 720)
+                    .padding(.horizontal, 18)
                 ComposerInputView(input: draft, focused: $writing, adding: $adding,
                                   settingsPresented: $composerSettingsPresented, running: busy,
                                   answering: chat.waitingQuestion?.other == true,
@@ -1749,7 +1752,6 @@ struct ComposerInputView: View {
                         HStack(spacing: 2) {
                             if dictation.on { dictating } else if dictationButton, !running { microphone }
                             ModeQuickSwitch(buttonDiameter: buttonDiameter, hitHeight: buttonHitSide)
-                                .frame(width: 32, height: buttonHitSide)
                             mainButton
                         }
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

@@ -12,6 +12,7 @@ final class PokimuseUpdatesModel {
     let service: PokimuseUpdateService
     let library: PokimuseUpdateLibrary
     let downloader: PokimuseIPADownloader
+    let buildInfoFetcher: any PokimuseReleaseFetching
 
     private(set) var releases: [PokimuseRelease] = []
     private(set) var sourceUsed: PokimuseReleaseSource?
@@ -46,12 +47,14 @@ final class PokimuseUpdatesModel {
         installedBuild: String = PokimuseUpdatesModel.bundleBuild,
         service: PokimuseUpdateService = PokimuseUpdateService(),
         library: PokimuseUpdateLibrary = PokimuseUpdateLibrary(),
-        downloader: PokimuseIPADownloader? = nil
+        downloader: PokimuseIPADownloader? = nil,
+        buildInfoFetcher: any PokimuseReleaseFetching = PokimuseURLSessionFetcher()
     ) {
         self.installedVersion = installedVersion
         self.installedBuild = installedBuild
         self.service = service
         self.library = library
+        self.buildInfoFetcher = buildInfoFetcher
         let resolvedDownloader = downloader ?? PokimuseIPADownloader(partialDirectory: library.partialDirectoryURL)
         self.downloader = resolvedDownloader
         resolvedDownloader.onSnapshot = { [weak self] snapshot in
@@ -131,6 +134,11 @@ final class PokimuseUpdatesModel {
             if let active = activeRelease {
                 activeRelease = result.releases.first { $0.id == active.id } ?? active
             }
+            // Load the newest release's manifest so a same-version build bump is detected right away.
+            // Cached manifests for an unchanged release are reused; a different release loads its own.
+            if let latest = releases.first, latest.buildInfoAsset != nil {
+                await loadBuildInfo(for: latest)
+            }
         } catch {
             attempts = (error as? PokimuseUpdateServiceError)?.attempts ?? []
             loadError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -141,7 +149,14 @@ final class PokimuseUpdatesModel {
 
     /// Loads `BUILD-INFO.json` from the same release/source as the release it describes.
     func loadBuildInfo(for release: PokimuseRelease) async {
-        guard buildInfos[release.id] == nil, !loadingBuildInfo.contains(release.id) else { return }
+        guard buildInfos[release.id] == nil else { return }
+        if loadingBuildInfo.contains(release.id) {
+            // Another caller (a card's .task or a download) is already fetching this manifest; wait for it.
+            while loadingBuildInfo.contains(release.id) && !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            return
+        }
         guard let asset = release.buildInfoAsset else { return }
         guard PokimuseURLPolicy.isAllowed(asset.downloadURL) else {
             buildInfoErrors[release.id] = "BUILD-INFO.json 地址不在允许的 HTTPS 域名内。"
@@ -150,8 +165,7 @@ final class PokimuseUpdatesModel {
         loadingBuildInfo.insert(release.id)
         defer { loadingBuildInfo.remove(release.id) }
         do {
-            let fetcher = PokimuseURLSessionFetcher()
-            let (data, _) = try await fetcher.data(from: asset.downloadURL)
+            let (data, _) = try await buildInfoFetcher.data(from: asset.downloadURL)
             if let info = PokimuseBuildInfo.parse(data) {
                 buildInfos[release.id] = info
                 buildInfoErrors[release.id] = nil

@@ -36,6 +36,9 @@ public struct ToolResult: Sendable {
     var replayedSkills: [String] = []
     var offeredMemories: [MemoryNote] = []
     public var readApp: String?
+    /// The bundle in front of the phone when this answer was produced, even if the element tree was
+    /// not read (readApp stays nil then). Lets launch confirmation accept a successful open without a tree.
+    public var observedBundleID: String? = nil
     public var automationAuthorizationDeclined = false
     public var manualUnlockRequired = false
     var screenEvidence: ScreenEvidence? = nil
@@ -877,6 +880,7 @@ final class Computer: @unchecked Sendable {
                           waitingForOwner: fastVoiceDirect ? false : handoffWaiting, actionGeneration: actionGeneration,
                           evidenceSourceAt: evidenceSourceAt, evidenceID: evidenceID,
                           screenshotIsStale: screenshotIsStale, readApp: treeRead ? reading.foreground?.bundleID : nil,
+                          observedBundleID: reading.foreground?.bundleID,
                           screenEvidence: evidence, numberedScreen: numberedScreen, itemPictureSource: itemPictureSource,
                           freshPNG: wantPicture ? reading.png : nil, thumbnail: encodedThumb, observedApp: lastForeground?.describe,
                           pictureQuality: jpeg != nil ? jpegQuality : nil)
@@ -2314,6 +2318,7 @@ final class Computer: @unchecked Sendable {
                     actionFinishedUptime: firstEffectiveActionUptime,
                     replayedSkills: replayedSkills + moreReplayedSkills,
                     readApp: nil,
+                    observedBundleID: nil,
                     screenEvidence: [],
                     observedApp: lastForeground?.describe
                 )
@@ -2346,6 +2351,7 @@ final class Computer: @unchecked Sendable {
                     actionFinishedUptime: firstEffectiveActionUptime,
                     replayedSkills: replayedSkills + moreReplayedSkills,
                     readApp: launched,
+                    observedBundleID: launched,
                     screenEvidence: [],
                     observedApp: verifiedFront.describe
                 )
@@ -2368,6 +2374,7 @@ final class Computer: @unchecked Sendable {
                 actionFinishedUptime: firstEffectiveActionUptime,
                 replayedSkills: replayedSkills + moreReplayedSkills,
                 readApp: observedFront?.bundleID,
+                observedBundleID: observedFront?.bundleID,
                 screenEvidence: [],
                 observedApp: observedFront?.describe
             )
@@ -2405,6 +2412,7 @@ final class Computer: @unchecked Sendable {
                 actionFinishedUptime: firstEffectiveActionUptime,
                 replayedSkills: replayedSkills + moreReplayedSkills,
                 readApp: expectedBundle,
+                observedBundleID: expectedBundle,
                 screenEvidence: keptAuthEvidence,
                 observedApp: before?.describe
             )

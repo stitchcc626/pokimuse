@@ -27,6 +27,7 @@ enum QuickRequest: Equatable {
 
     static func verified(_ bundle: String, after answer: PokiCore.ToolAnswer) -> Bool {
         !answer.isError && !answer.waitingForOwner && !answer.automationAuthorizationDeclined &&
-            !answer.manualUnlockRequired && answer.readApp == bundle
+            !answer.manualUnlockRequired &&
+            (answer.readApp == bundle || (answer.readApp == nil && answer.observedBundleID == bundle))
     }
 }

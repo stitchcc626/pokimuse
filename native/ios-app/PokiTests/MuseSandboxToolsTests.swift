@@ -45,19 +45,33 @@ final class MuseSandboxToolsTests: XCTestCase {
             Set(((specs[name]?.schema["properties"] as? [String: Any]) ?? [:]).keys)
         }
 
-        XCTAssertEqual(required("shell_execute"), ["command"])
-        XCTAssertEqual(properties("shell_execute"), ["command", "timeout"])
-        XCTAssertEqual(required("file_read"), ["path"])
-        XCTAssertEqual(properties("file_read"), ["path", "offset", "lines", "max_length", "direction"])
-        XCTAssertEqual(required("file_write"), ["path", "content"])
-        XCTAssertEqual(properties("file_write"), ["path", "content", "append", "create_dirs"])
-        XCTAssertEqual(required("file_edit"), ["path", "old_string", "new_string"])
-        XCTAssertEqual(properties("file_edit"), ["path", "old_string", "new_string", "replace_all"])
+        XCTAssertEqual(required("shell_execute"), ["tool_title", "command"])
+        XCTAssertEqual(properties("shell_execute"), ["tool_title", "command", "timeout"])
+        XCTAssertEqual(required("file_read"), ["tool_title", "path"])
+        XCTAssertEqual(properties("file_read"), ["tool_title", "path", "offset", "lines", "max_length", "direction"])
+        XCTAssertEqual(required("file_write"), ["tool_title", "path", "content"])
+        XCTAssertEqual(properties("file_write"), ["tool_title", "path", "content", "append", "create_dirs"])
+        XCTAssertEqual(required("file_edit"), ["tool_title", "path", "old_string", "new_string"])
+        XCTAssertEqual(properties("file_edit"), ["tool_title", "path", "old_string", "new_string", "replace_all"])
 
         let direction = try XCTUnwrap((specs["file_read"]?.schema["properties"] as? [String: Any])?["direction"] as? [String: Any])
         XCTAssertEqual(direction["enum"] as? [String], ["head", "tail"])
         XCTAssertTrue(MuseSandboxTools.instructions.contains("/var/poki/workspace"))
         XCTAssertTrue(MuseSandboxTools.instructions.contains("shell_execute"))
+        XCTAssertTrue(MuseSandboxTools.instructions.contains("tool_title"))
+    }
+
+    func testMuseToolSchemasRequireStringToolTitle() throws {
+        for spec in MuseSandboxTools.specs {
+            let required = try XCTUnwrap(spec.schema["required"] as? [String], "\(spec.name) must declare required fields")
+            XCTAssertTrue(required.contains("tool_title"), "\(spec.name) must require tool_title")
+            let properties = try XCTUnwrap(spec.schema["properties"] as? [String: Any], "\(spec.name) must declare properties")
+            let toolTitle = try XCTUnwrap(properties["tool_title"] as? [String: Any], "\(spec.name) must declare a tool_title property")
+            XCTAssertEqual(toolTitle["type"] as? String, "string", "\(spec.name) tool_title must be a string")
+            let description = try XCTUnwrap(toolTitle["description"] as? String)
+            XCTAssertTrue(description.contains("5-10 word"), "\(spec.name) tool_title description should follow the nanoMuse 5-10 word summary format")
+            XCTAssertTrue(description.contains("shown to the user"), "\(spec.name) tool_title description should say it is shown to the user")
+        }
     }
 
     func testTaskInstructionsAddMuseSandboxOnlyWhenEnabled() {

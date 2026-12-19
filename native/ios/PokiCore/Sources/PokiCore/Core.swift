@@ -817,10 +817,11 @@ public final class PokiCore: @unchecked Sendable {
         public let numberedScreen: NumberedScreen?
         public let offeredMemories: [MemoryNote]
         public let readApp: String?
+        public let observedBundleID: String?
         public let actionFinishedAt: Date?
         public let actionFinishedUptime: Double?
         public let pictureQuality: Double?
-        public init(text: String, jpeg: Data?, isError: Bool, splitView: SplitViewRead? = nil, splitViewNeedsRead: Bool = false, screen: String? = nil, waitingForOwner: Bool = false, runnerStarting: Bool = false, automationAuthorizationDeclined: Bool = false, manualUnlockRequired: Bool = false, replayedSkills: [String] = [], numberedScreen: NumberedScreen? = nil, offeredMemories: [MemoryNote] = [], readApp: String? = nil, actionFinishedAt: Date? = nil, actionFinishedUptime: Double? = nil, pictureQuality: Double? = nil) {
+        public init(text: String, jpeg: Data?, isError: Bool, splitView: SplitViewRead? = nil, splitViewNeedsRead: Bool = false, screen: String? = nil, waitingForOwner: Bool = false, runnerStarting: Bool = false, automationAuthorizationDeclined: Bool = false, manualUnlockRequired: Bool = false, replayedSkills: [String] = [], numberedScreen: NumberedScreen? = nil, offeredMemories: [MemoryNote] = [], readApp: String? = nil, observedBundleID: String? = nil, actionFinishedAt: Date? = nil, actionFinishedUptime: Double? = nil, pictureQuality: Double? = nil) {
             self.text = text; self.jpeg = jpeg; self.isError = isError; self.splitView = splitView
             self.splitViewNeedsRead = splitViewNeedsRead; self.screen = screen; self.waitingForOwner = waitingForOwner
             self.runnerStarting = runnerStarting
@@ -830,6 +831,7 @@ public final class PokiCore: @unchecked Sendable {
             self.numberedScreen = numberedScreen
             self.offeredMemories = offeredMemories
             self.readApp = readApp
+            self.observedBundleID = observedBundleID
             self.actionFinishedAt = actionFinishedAt
             self.actionFinishedUptime = actionFinishedUptime
             self.pictureQuality = pictureQuality
@@ -849,6 +851,7 @@ public final class PokiCore: @unchecked Sendable {
                           automationAuthorizationDeclined: output.automationAuthorizationDeclined,
                           manualUnlockRequired: output.manualUnlockRequired, replayedSkills: output.replayedSkills,
                           numberedScreen: output.numberedScreen, offeredMemories: output.offeredMemories, readApp: output.readApp,
+                          observedBundleID: output.observedBundleID,
                           actionFinishedAt: output.actionFinishedAt, actionFinishedUptime: output.actionFinishedUptime,
                           pictureQuality: output.pictureQuality)
     }

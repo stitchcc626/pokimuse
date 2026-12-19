@@ -18,17 +18,26 @@ enum MuseSandboxTools {
 
     /// Appended to the task instructions only while Muse mode is active.
     static let instructions = """
-    Muse mode has the built-in iSH/Alpine Linux sandbox enabled on this iPhone. Use the sandbox tools shell_execute, file_read, file_write and file_edit to run commands, inspect files and change files inside that isolated Linux environment; do not ask the owner to run commands by hand or to open a full-screen terminal when a sandbox tool can do the step. The shared working directory is /var/poki/workspace, its files persist across tool calls, and every new shell command starts there. Each shell_execute call runs in a fresh /bin/sh process, so a cd or an exported variable from an earlier call does not carry over; chain steps in one command or use absolute paths. Always pass absolute Linux paths; file_read, file_write and file_edit only access the shared /var/poki/workspace (use shell_execute for other paths or binary files). Prefer those file tools over shell redirection for text files: they validate their arguments, report clearer errors and return structured results. The sandbox is isolated from the iPhone's apps, photos and the rest of iOS; use the phone tools for those. A command that exceeds its timeout is killed and reported as an error, so keep timeouts between 1 and 600 seconds and split long work into smaller steps. When a command fails, read its output and adjust the command instead of retrying it unchanged.
+    Muse mode has the built-in iSH/Alpine Linux sandbox enabled on this iPhone. Use the sandbox tools shell_execute, file_read, file_write and file_edit to run commands, inspect files and change files inside that isolated Linux environment; do not ask the owner to run commands by hand or to open a full-screen terminal when a sandbox tool can do the step. The shared working directory is /var/poki/workspace, its files persist across tool calls, and every new shell command starts there. Each shell_execute call runs in a fresh /bin/sh process, so a cd or an exported variable from an earlier call does not carry over; chain steps in one command or use absolute paths. Always pass absolute Linux paths; file_read, file_write and file_edit only access the shared /var/poki/workspace (use shell_execute for other paths or binary files). Prefer those file tools over shell redirection for text files: they validate their arguments, report clearer errors and return structured results. The sandbox is isolated from the iPhone's apps, photos and the rest of iOS; use the phone tools for those. A command that exceeds its timeout is killed and reported as an error, so keep timeouts between 1 and 600 seconds and split long work into smaller steps. When a command fails, read its output and adjust the command instead of retrying it unchanged. Every sandbox tool call must include tool_title, a concise 5-10 word summary in the same language as the user describing the action about to run; the app shows it in the Muse sandbox status bar while the tool executes, so write it from the user's point of view.
     """
 
     static let specs: [ToolSpec] = [shellSpec, fileReadSpec, fileWriteSpec, fileEditSpec]
 
     // MARK: - Tool definitions
 
+    /// Required nanoMuse-style summary of each call, shown to the user while the tool runs.
+    private static func toolTitleProperty(example: String) -> [String: Any] {
+        [
+            "type": "string",
+            "description": "A concise 5-10 word summary of what this tool call does, shown to the user (e.g. '\(example)'). Use the same language as the user.",
+        ]
+    }
+
     private static let shellSpec = ToolSpec(
         name: "shell_execute",
         description: "Run a shell command in the built-in iSH/Alpine Linux sandbox on this iPhone via /bin/sh -c. The command runs in an isolated Linux process with no access to iOS apps or data; stdout and stderr are captured and returned together with exit_code. Each call starts a fresh process, so working directory changes and shell variables do not persist between calls (files under /var/poki/workspace do). The default working directory is /var/poki/workspace. timeout: seconds before the process group is killed (default 60, clamped to 1-600).",
         schema: object([
+            "tool_title": toolTitleProperty(example: "Run shell command in sandbox"),
             "command": [
                 "type": "string",
                 "description": "Shell command to execute with /bin/sh -c. Multi-line commands are supported. For longer scripts, write a file with file_write and run it.",
@@ -39,38 +48,41 @@ enum MuseSandboxTools {
                 "maximum": maxShellTimeout,
                 "description": "Timeout in seconds (default \(defaultShellTimeout), clamped to 1-\(maxShellTimeout)).",
             ],
-        ], ["command"]))
+        ], ["tool_title", "command"]))
 
     private static let fileReadSpec = ToolSpec(
         name: "file_read",
         description: "Read a UTF-8 text file inside the shared Muse Linux workspace (/var/poki/workspace). path: absolute Linux path under /var/poki/workspace. offset: 1-based line number to start reading from (default 1; ignored when direction is tail). lines: maximum number of lines to return (default all lines). max_length: maximum number of characters to return (default 15000). direction: head (default) reads from the start, tail reads from the end. Returns a header with the line range followed by the selected text; truncated output reports next_offset for continuing.",
         schema: object([
+            "tool_title": toolTitleProperty(example: "Read Python script contents"),
             "path": ["type": "string", "description": "Absolute Linux path to read, for example /var/poki/workspace/data.txt."],
             "offset": ["type": "integer", "minimum": 1, "description": "1-based line number to start reading from (default 1). Ignored when direction is tail."],
             "lines": ["type": "integer", "minimum": 1, "description": "Maximum number of lines to return (default all lines)."],
             "max_length": ["type": "integer", "minimum": 1, "description": "Maximum number of characters to return (default \(defaultReadMaxLength))."],
             "direction": ["type": "string", "enum": ["head", "tail"], "description": "Read direction: head (from the start, default) or tail (from the end of the file)."],
-        ], ["path"]))
+        ], ["tool_title", "path"]))
 
     private static let fileWriteSpec = ToolSpec(
         name: "file_write",
         description: "Write text to a file inside the shared Muse Linux workspace (/var/poki/workspace). Creates the file if it does not exist and overwrites it unless append is true. path: absolute Linux path. content: text to write. append: true appends to an existing file instead of overwriting (default false). create_dirs: true creates missing parent directories first (default false). Prefer file_edit for small changes to existing files. Reports the number of bytes written.",
         schema: object([
+            "tool_title": toolTitleProperty(example: "Create Python statistics script"),
             "path": ["type": "string", "description": "Absolute Linux path to write, for example /var/poki/workspace/script.py."],
             "content": ["type": "string", "description": "Text content to write to the file."],
             "append": ["type": "boolean", "description": "Append to the existing file instead of overwriting it (default false)."],
             "create_dirs": ["type": "boolean", "description": "Create missing parent directories before writing (default false)."],
-        ], ["path", "content"]))
+        ], ["tool_title", "path", "content"]))
 
     private static let fileEditSpec = ToolSpec(
         name: "file_edit",
         description: "Edit an existing UTF-8 text file inside the shared Muse Linux workspace (/var/poki/workspace) by exact string replacement. Read the file with file_read first. path: absolute Linux path. old_string: exact text to find, including whitespace and indentation; it must match exactly one location unless replace_all is true. new_string: replacement text (may be empty to delete text). replace_all: true replaces every occurrence (default false). Reports how many occurrences were replaced.",
         schema: object([
+            "tool_title": toolTitleProperty(example: "Fix typo in Python script"),
             "path": ["type": "string", "description": "Absolute Linux path of the file to edit."],
             "old_string": ["type": "string", "description": "Exact text to replace. Must be non-empty and must match exactly once unless replace_all is true."],
             "new_string": ["type": "string", "description": "Replacement text; use an empty string to delete old_string."],
             "replace_all": ["type": "boolean", "description": "Replace every occurrence of old_string instead of requiring a unique match (default false)."],
-        ], ["path", "old_string", "new_string"]))
+        ], ["tool_title", "path", "old_string", "new_string"]))
 
     // MARK: - Dispatch
 
