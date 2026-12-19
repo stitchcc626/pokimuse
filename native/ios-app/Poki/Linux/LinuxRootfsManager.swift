@@ -312,6 +312,18 @@ final class LinuxRootfsManager {
     /// rootfs/meta.db. Safe to call on every prepare (including the
     /// already-installed early return and right after a fresh install or
     /// restore); meta.db problems are logged and never block boot.
+    ///
+    /// The repair bootstraps /var, /var/poki, workspace and bucket records
+    /// through transactional metadata helpers. A broken workspace record is
+    /// quarantined by moving its host data tree under rootfs/data first and
+    /// then renaming its paths rows, so existing child rows, inodes and files
+    /// are preserved; only a truly empty quarantine is cleaned.
+    ///
+    /// Runtime guest mkdir/rename/delete stay outside this guarantee: the iSH
+    /// libfakefs implementation is a vendored binary without source, so those
+    /// operations cannot be made transactional with meta.db in the C layer.
+    /// The shell prelude command guard is heuristic only, not a security
+    /// boundary; the next boot's self-check repairs any resulting bad records.
     private func repairFakefsMetadata() {
         _ = LinuxFakefsMetadata.repairWorkspace(
             rootfsPath: rootfsPath,

@@ -122,8 +122,15 @@ final class LinuxFakefsRepairTests: XCTestCase {
         try insertStat(db, inode: 70, mode: dirMode)
         try insertPath(db, "/var/poki/ghost", inode: 88)
 
+        // An empty host workspace tree still has to be moved into quarantine
+        // before the DB rename, then removed with the empty quarantine.
+        let emptyWorkspaceDir = dataURL.appendingPathComponent("var/poki/workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: emptyWorkspaceDir, withIntermediateDirectories: true)
+
         let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
         let quarantine = "/var/poki/workspace.broken-1700000000000"
+        let quarantineData = dataURL.appendingPathComponent(
+            "var/poki/workspace.broken-1700000000000", isDirectory: true)
         var operations: [String] = []
         let summary = try XCTUnwrap(LinuxFakefsMetadata.repairWorkspace(
             rootfsPath: rootfsURL,
@@ -140,8 +147,12 @@ final class LinuxFakefsRepairTests: XCTestCase {
         XCTAssertTrue(summary.workspaceQuarantined)
         XCTAssertTrue(summary.workspaceQuarantineRemoved)
 
-        // Production repair went through the public renamePath / ensureDirectory / removePath APIs.
-        XCTAssertTrue(operations.contains("renamePath(/var/poki/workspace -> \(quarantine))"), "\(operations)")
+        // Production repair moved the host tree first, then went through the
+        // public renamePath / ensureDirectory / removePath APIs.
+        let moveTrace = "moveHostData(/var/poki/workspace -> \(quarantine))"
+        let renameTrace = "renamePath(/var/poki/workspace -> \(quarantine))"
+        XCTAssertTrue(operations.contains(moveTrace), "\(operations)")
+        XCTAssertTrue(operations.contains(renameTrace), "\(operations)")
         XCTAssertTrue(operations.contains("ensureDirectory(/var)"), "\(operations)")
         XCTAssertTrue(operations.contains("ensureDirectory(/var/poki)"), "\(operations)")
         XCTAssertTrue(operations.contains("ensureDirectory(/var/poki/workspace)"), "\(operations)")
@@ -149,9 +160,11 @@ final class LinuxFakefsRepairTests: XCTestCase {
         XCTAssertTrue(operations.contains("ensureDirectory(/var/poki/offloads)"), "\(operations)")
         XCTAssertTrue(operations.contains("ensureDirectory(/var/poki/browser)"), "\(operations)")
         XCTAssertTrue(operations.contains("removePath(\(quarantine))"), "\(operations)")
-        let renameIndex = try XCTUnwrap(operations.firstIndex(of: "renamePath(/var/poki/workspace -> \(quarantine))"))
+        let moveIndex = try XCTUnwrap(operations.firstIndex(of: moveTrace))
+        let renameIndex = try XCTUnwrap(operations.firstIndex(of: renameTrace))
         let ensureIndex = try XCTUnwrap(operations.firstIndex(of: "ensureDirectory(/var/poki/workspace)"))
         let removeIndex = try XCTUnwrap(operations.firstIndex(of: "removePath(\(quarantine))"))
+        XCTAssertLessThan(moveIndex, renameIndex)
         XCTAssertLessThan(renameIndex, ensureIndex)
         XCTAssertLessThan(ensureIndex, removeIndex)
 
@@ -165,9 +178,12 @@ final class LinuxFakefsRepairTests: XCTestCase {
         XCTAssertEqual(mode(from: workspaceStat), dirMode)
         XCTAssertEqual(try inodeForPath(db, "/var/poki/attachments"), 5)
         var isDir: ObjCBool = false
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: dataURL.appendingPathComponent("var/poki/workspace").path, isDirectory: &isDir))
+        let workspaceData = dataURL.appendingPathComponent("var/poki/workspace", isDirectory: true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: workspaceData.path, isDirectory: &isDir))
         XCTAssertTrue(isDir.boolValue)
+        // The moved empty quarantine directory was removed with its metadata.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: quarantineData.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: workspaceData.path), [])
         XCTAssertNil(try statForInode(db, inode: 70))
         XCTAssertNil(try inodeForPath(db, "/var/poki/ghost"))
 
@@ -184,7 +200,7 @@ final class LinuxFakefsRepairTests: XCTestCase {
         XCTAssertEqual(try inodeForPath(db, "/var/poki/workspace"), workspaceInode)
     }
 
-    func testRepairKeepsQuarantineRecordWhenQuarantineDataHasContent() throws {
+    func testRepairQuarantineMovesHostDataAndKeepsChildRowsAndInodes() throws {
         let db = try openDB()
         defer { sqlite3_close(db) }
         try seedRoot(db)
@@ -192,20 +208,30 @@ final class LinuxFakefsRepairTests: XCTestCase {
         try insertPath(db, "/var", inode: 2)
         try insertStat(db, inode: 3, mode: dirMode)
         try insertPath(db, "/var/poki", inode: 3)
+        // Broken workspace record with existing child paths.
         try insertStat(db, inode: 4, mode: fileMode)
         try insertPath(db, "/var/poki/workspace", inode: 4)
-        let originalStat = try XCTUnwrap(statForInode(db, inode: 4))
+        try insertStat(db, inode: 5, mode: dirMode)
+        try insertPath(db, "/var/poki/workspace/docs", inode: 5)
+        try insertStat(db, inode: 6, mode: fileMode)
+        try insertPath(db, "/var/poki/workspace/docs/note.txt", inode: 6)
+        let originalWorkspaceStat = try XCTUnwrap(statForInode(db, inode: 4))
+        let originalChildStat = try XCTUnwrap(statForInode(db, inode: 6))
+
+        // Real old host files under data/var/poki/workspace.
+        let oldNote = dataURL.appendingPathComponent("var/poki/workspace/docs/note.txt")
+        let oldTop = dataURL.appendingPathComponent("var/poki/workspace/top.txt")
+        try FileManager.default.createDirectory(
+            at: oldNote.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("important old content".utf8).write(to: oldNote)
+        try Data("top content".utf8).write(to: oldTop)
 
         let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
         let quarantine = "/var/poki/workspace.broken-1700000000000"
-        // Simulate host content already sitting at the quarantine path: the
-        // quarantine must be kept rather than cleared with removePath.
-        let savedFile = dataURL.appendingPathComponent(
-            "var/poki/workspace.broken-1700000000000/keep.txt")
-        try FileManager.default.createDirectory(
-            at: savedFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("legacy content".utf8).write(to: savedFile)
-
+        let movedNote = dataURL.appendingPathComponent(
+            "var/poki/workspace.broken-1700000000000/docs/note.txt")
+        let movedTop = dataURL.appendingPathComponent(
+            "var/poki/workspace.broken-1700000000000/top.txt")
         var operations: [String] = []
         let summary = try XCTUnwrap(LinuxFakefsMetadata.repairWorkspace(
             rootfsPath: rootfsURL,
@@ -215,27 +241,157 @@ final class LinuxFakefsRepairTests: XCTestCase {
 
         XCTAssertTrue(summary.workspaceQuarantined)
         XCTAssertFalse(summary.workspaceQuarantineRemoved)
-        XCTAssertTrue(operations.contains("renamePath(/var/poki/workspace -> \(quarantine))"), "\(operations)")
-        XCTAssertTrue(operations.contains("ensureDirectory(/var/poki/workspace)"))
-        XCTAssertFalse(operations.contains("removePath(\(quarantine))"))
 
-        // Original inode and stat are preserved under the quarantine path.
+        // Move host data before DB rename, then ensure the new workspace; never
+        // run removePath on a non-empty quarantine.
+        let moveTrace = "moveHostData(/var/poki/workspace -> \(quarantine))"
+        let renameTrace = "renamePath(/var/poki/workspace -> \(quarantine))"
+        XCTAssertTrue(operations.contains(moveTrace), "\(operations)")
+        XCTAssertTrue(operations.contains(renameTrace), "\(operations)")
+        XCTAssertTrue(operations.contains("ensureDirectory(/var/poki/workspace)"), "\(operations)")
+        XCTAssertFalse(operations.contains("removePath(\(quarantine))"), "\(operations)")
+        let moveIndex = try XCTUnwrap(operations.firstIndex(of: moveTrace))
+        let renameIndex = try XCTUnwrap(operations.firstIndex(of: renameTrace))
+        let ensureIndex = try XCTUnwrap(operations.firstIndex(of: "ensureDirectory(/var/poki/workspace)"))
+        XCTAssertLessThan(moveIndex, renameIndex)
+        XCTAssertLessThan(renameIndex, ensureIndex)
+
+        // Files moved with the host tree and kept their exact content.
+        XCTAssertEqual(try String(contentsOf: movedNote, encoding: .utf8), "important old content")
+        XCTAssertEqual(try String(contentsOf: movedTop, encoding: .utf8), "top content")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldNote.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldTop.path))
+
+        // Quarantine retains the original inode/stat and every child row.
         XCTAssertEqual(try inodeForPath(db, quarantine), 4)
-        XCTAssertEqual(try statForInode(db, inode: 4), originalStat)
-        XCTAssertEqual(try String(contentsOf: savedFile, encoding: .utf8), "legacy content")
+        XCTAssertEqual(try statForInode(db, inode: 4), originalWorkspaceStat)
+        XCTAssertEqual(try inodeForPath(db, quarantine + "/docs"), 5)
+        XCTAssertEqual(try inodeForPath(db, quarantine + "/docs/note.txt"), 6)
+        XCTAssertEqual(try statForInode(db, inode: 6), originalChildStat)
 
+        // The new workspace is a fresh directory with its own inode and an empty
+        // host directory; old children are not under the new workspace path.
         let workspaceInode = try XCTUnwrap(inodeForPath(db, "/var/poki/workspace"))
         XCTAssertNotEqual(workspaceInode, 4)
-        let workspaceStat = try XCTUnwrap(statForInode(db, inode: workspaceInode))
-        XCTAssertEqual(mode(from: workspaceStat), dirMode)
+        XCTAssertEqual(mode(from: try XCTUnwrap(statForInode(db, inode: workspaceInode))), dirMode)
+        XCTAssertNil(try inodeForPath(db, "/var/poki/workspace/docs"))
+        let newWorkspaceData = dataURL.appendingPathComponent("var/poki/workspace", isDirectory: true)
+        var isDir: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: newWorkspaceData.path, isDirectory: &isDir))
+        XCTAssertTrue(isDir.boolValue)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: newWorkspaceData.path), [])
 
-        // A later repair finds the workspace healthy and leaves the quarantine alone.
+        // Repeated repair is idempotent and leaves quarantine + new workspace alone.
+        var secondOperations: [String] = []
         let second = try XCTUnwrap(LinuxFakefsMetadata.repairWorkspace(
-            rootfsPath: rootfsURL, workspacePath: "/var/poki/workspace", now: fixedNow))
+            rootfsPath: rootfsURL,
+            workspacePath: "/var/poki/workspace",
+            now: fixedNow,
+            onOperation: { secondOperations.append($0) }))
         XCTAssertEqual(second.totalRepairs, 0)
+        XCTAssertEqual(second, LinuxFakefsRepairSummary())
+        XCTAssertTrue(secondOperations.contains("ensureDirectory(/var/poki/workspace)"))
+        XCTAssertFalse(secondOperations.contains { $0.hasPrefix("renamePath(") || $0.hasPrefix("removePath(") })
         XCTAssertEqual(try inodeForPath(db, quarantine), 4)
-        XCTAssertEqual(try statForInode(db, inode: 4), originalStat)
+        XCTAssertEqual(try inodeForPath(db, quarantine + "/docs/note.txt"), 6)
+        XCTAssertEqual(try statForInode(db, inode: 4), originalWorkspaceStat)
         XCTAssertEqual(try inodeForPath(db, "/var/poki/workspace"), workspaceInode)
+        XCTAssertEqual(try String(contentsOf: movedNote, encoding: .utf8), "important old content")
+    }
+
+    func testRepairMoveHostDataFailureLeavesEverythingUntouched() throws {
+        let db = try openDB()
+        defer { sqlite3_close(db) }
+        try seedRoot(db)
+        try insertStat(db, inode: 2, mode: dirMode)
+        try insertPath(db, "/var", inode: 2)
+        try insertStat(db, inode: 3, mode: dirMode)
+        try insertPath(db, "/var/poki", inode: 3)
+        try insertStat(db, inode: 4, mode: fileMode)
+        try insertPath(db, "/var/poki/workspace", inode: 4)
+        try insertStat(db, inode: 5, mode: fileMode)
+        try insertPath(db, "/var/poki/workspace/a.txt", inode: 5)
+
+        let oldFile = dataURL.appendingPathComponent("var/poki/workspace/a.txt")
+        try FileManager.default.createDirectory(
+            at: oldFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("keep me".utf8).write(to: oldFile)
+        let pathsBefore = try allPaths(db)
+        let statsBefore = try allStatInodes(db)
+
+        struct InjectedMoveFailure: Error {}
+        let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
+        let quarantine = "/var/poki/workspace.broken-1700000000000"
+        var operations: [String] = []
+        let result = LinuxFakefsMetadata.repairWorkspace(
+            rootfsPath: rootfsURL,
+            workspacePath: "/var/poki/workspace",
+            now: fixedNow,
+            onOperation: { operations.append($0) },
+            moveHostData: { _, _ in throw InjectedMoveFailure() })
+
+        XCTAssertNil(result)
+        XCTAssertEqual(try allPaths(db), pathsBefore)
+        XCTAssertEqual(try allStatInodes(db), statsBefore)
+        XCTAssertEqual(try String(contentsOf: oldFile, encoding: .utf8), "keep me")
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: dataURL.appendingPathComponent("var/poki/workspace.broken-1700000000000").path))
+        XCTAssertTrue(operations.contains("moveHostDataFailed(/var/poki/workspace -> \(quarantine))"), "\(operations)")
+        XCTAssertFalse(operations.contains { $0.hasPrefix("renamePath(") || $0.hasPrefix("ensureDirectory(") || $0.hasPrefix("removePath(") })
+    }
+
+    func testRepairRenameFailureRollsBackMovedHostData() throws {
+        let db = try openDB()
+        defer { sqlite3_close(db) }
+        try seedRoot(db)
+        try insertStat(db, inode: 2, mode: dirMode)
+        try insertPath(db, "/var", inode: 2)
+        try insertStat(db, inode: 3, mode: dirMode)
+        try insertPath(db, "/var/poki", inode: 3)
+        try insertStat(db, inode: 4, mode: fileMode)
+        try insertPath(db, "/var/poki/workspace", inode: 4)
+        try insertStat(db, inode: 5, mode: fileMode)
+        try insertPath(db, "/var/poki/workspace/a.txt", inode: 5)
+
+        let oldFile = dataURL.appendingPathComponent("var/poki/workspace/a.txt")
+        try FileManager.default.createDirectory(
+            at: oldFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("keep me".utf8).write(to: oldFile)
+        // Force the UPDATE inside renamePath to fail after the host tree moved.
+        try exec(db, """
+            CREATE TRIGGER fail_quarantine_rename
+            BEFORE UPDATE ON paths
+            WHEN CAST(NEW.path AS TEXT) LIKE '%workspace.broken-%'
+            BEGIN
+                SELECT RAISE(ABORT, 'injected rename failure');
+            END;
+            """)
+        let pathsBefore = try allPaths(db)
+        let statsBefore = try allStatInodes(db)
+
+        let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
+        let quarantine = "/var/poki/workspace.broken-1700000000000"
+        var operations: [String] = []
+        let result = LinuxFakefsMetadata.repairWorkspace(
+            rootfsPath: rootfsURL,
+            workspacePath: "/var/poki/workspace",
+            now: fixedNow,
+            onOperation: { operations.append($0) })
+
+        XCTAssertNil(result)
+        XCTAssertEqual(try allPaths(db), pathsBefore)
+        XCTAssertEqual(try allStatInodes(db), statsBefore)
+        // Host tree was moved back to its original path with content intact.
+        XCTAssertEqual(try String(contentsOf: oldFile, encoding: .utf8), "keep me")
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: dataURL.appendingPathComponent("var/poki/workspace.broken-1700000000000").path))
+        let moveTrace = "moveHostData(/var/poki/workspace -> \(quarantine))"
+        let rollbackTrace = "rollbackMoveHostData(\(quarantine) -> /var/poki/workspace)"
+        XCTAssertTrue(operations.contains(moveTrace), "\(operations)")
+        XCTAssertTrue(operations.contains(rollbackTrace), "\(operations)")
+        XCTAssertLessThan(try XCTUnwrap(operations.firstIndex(of: moveTrace)),
+                          try XCTUnwrap(operations.firstIndex(of: rollbackTrace)))
+        XCTAssertFalse(operations.contains { $0.hasPrefix("renamePath(") || $0.hasPrefix("ensureDirectory(") || $0.hasPrefix("removePath(") })
     }
 
     func testRepairBootstrapsCanonicalDirsAndBaseBucketsViaEnsureDirectory() throws {

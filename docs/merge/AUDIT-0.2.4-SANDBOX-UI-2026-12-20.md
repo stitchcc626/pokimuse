@@ -5,6 +5,7 @@
 - 范围：工作区 `D:\workspaces\deepseekworkspace\pokimuse` 当前 git diff + 未跟踪文件（task-24..27），对应 v8 需求四块 + 多智能体/独立审计。
 - 约束：只读审计，唯一写入本文件；未改源码、未 commit。
 - 结论口径：**P0 无；P1 见下（需主控处置/补证）；P2 为规格偏差、可维护性与测试质量问题**。静态结论与待验证证据分开列出，最终验收 verdict 待主控补齐构建/IPA/Release/真机证据后再定。
+- **第三轮复审（task-33，2026-12-20）见文末 H 节：P1-1 已关闭（隔离前先同卷移动宿主数据树、失败零改动、DB 失败回滚宿主移动、Step5 仅清真空隔离）；P1-2、P1-3 维持静态关闭；P0 无。** 正文第 0/A/C 节与 G 节保留前两轮记录，结论以 H 节为准。
 
 ## 0. 结论摘要
 
@@ -125,3 +126,98 @@
 4. Release 页面/说明（docs/releases/0.2.4-alpha.md 或 GitHub/Gitee Release 内容），确认版本号、变更说明与限制声明。
 5. 真机/模拟器 live 与应用证据：Muse 时间线竖排卡片（思考卡数量/淡蓝灯泡/展开、命令卡 tool_title/实时与固定耗时/展开命令+输出、多轮滚动、思考命令交错）、状态条嵌入不破坏 0.2.3 模式门控与终端、满宽气泡+表格/代码横向滚动渐隐、长路径换行；若无法越狱，需提供 fallback 截图/日志（basic 正常、elevated 探测失败回退不崩溃）并接受 P1-2 作为“未验证/限制”。
 6. 对 P1-1 的处置决定：是补 iSH kernel 事务/rename 修复（若可行），还是正式降级需求 1 为“仅启动自检修复 + 运行时依赖 iSH 原生实现”，并在 Release 说明明示；对 P1-2 是接线 root shell/ps/launchctl 到用户/模型入口并修 `/var/poki/system` 根为 `/` 的包含判断，还是明确 elevated 仅提供 /var/poki/system 文件映射的验收范围；对 P1-3 的最终签名方案。
+
+## G. 第二轮复审（task-31，2026-12-20）
+
+复审范围：本轮新增改动 `Harness.swift`、`LinuxShellExecutor.swift`、`MuseSandboxTools.swift`、`DevicePrivilegeView.swift`、`DevicePrivilege.swift`（shared 可注入）、`ChatModel.swift`（Muse 错误文案）、`project-base.yml`、新增 `Poki/Poki-Jailbreak.entitlements` 与测试扩展；重新核对了 `LinuxFakefsMetadata.swift` 的 repair 重写。未跑构建/XCTest/真机，结论为静态复审。
+
+### G0 复审结论
+
+- **P0：无。**
+- **P1-1（workspace/fakefs）：未关闭，仍为 P1。** 修复方向（生产 repair 改走公开 `renamePath`/`ensureDirectory`/`removePath`，隔离坏 workspace 记录保留 inode）已落盘，但隔离流程与宿主数据路径不一致，会在真实“workspace 记录坏但宿主有内容”场景下删除全部子路径元数据，使原有用户文件在 guest 中消失；shell 层 bucket 根防护也只能算启发式，可被相对路径/`//`/`find -delete`/直接二进制调用绕过。
+- **P1-2（elevated 接线）：关闭（静态）。** 四个 elevated 工具真实接到 `DevicePrivilege` API，specs/activeToolNames 动态 4/8，basic 返回真实不可用原因且 `handles` 优先路由；`DevicePrivilegeView` 新增调用生产 API 的动作按钮；`MuseSandboxTools.fileURL` 的 `rootPath == "/"` 前缀 `//` 缺陷已修并有 elevated 单测（`DevicePrivilegeTests.swift:340-365`）。剩余为 P2（见 G2）。
+- **P1-3（entitlements）：关闭（静态）。** `project-base.yml` 默认 target entitlements 仅保留 `com.apple.security.application-groups` 与 `get-task-allow`，`platform-application`/`no-sandbox`/`container-required=false`/`skip-library-validation`/`increased-memory-limit`/`extended-virtual-addressing`/`multicast` 已从默认工程移除并注释；这些键只存在于未被 `project.yml`/`project-base.yml`/构建脚本引用的 `native/ios-app/Poki/Poki-Jailbreak.entitlements`，供越狱/特殊签名手动 `ldid -S` 使用。最终 IPA 实际 entitlements 与非越狱安装仍待主控证据；`get-task-allow: true` 保留为调试 entitlement，普通 sideload 通常可接受但不应声称对 App Store 分发安全。
+
+### G1 P1-1 细节（未关闭）
+
+- **确定性缺陷：隔离（quarantine）检查的宿主路径不是 `renamePath` 会产生的路径。**
+  - `LinuxFakefsMetadata.renamePath`（`LinuxFakefsMetadata.swift:133-207`）只对 `meta.db` 的 `paths` 行做 `UPDATE`，不创建、不移动 `rootfs/data` 下任何宿主文件；新增的 `repairWorkspace` 第 1 步对坏 workspace 调用的就是它（`:312-321`）。
+  - iSH fakefs 的宿主内容按 guest 路径镜像在 `rootfs/data/...`（`native/ish/include/ish/fs/fake.h` 明确 `data/` 为 fakefs 宿主根、bind mount 在 `data/` 建符号链接；既有测试也把 `/var/poki/workspace/notes.txt` 放在 `data/var/poki/workspace/notes.txt`）。
+  - 第 5 步 `quarantineDataIsEmpty(quarantine)` 检查 `rootfs/data/var/poki/workspace.broken-<ts>`（`:410-417,466-478`）。由于 `renamePath` 从未创建该目录，生产中此检查几乎恒为 true → `removePath(quarantine)` 把隔离路径**及其全部子路径/子 stats 行**删除。
+  - 结果：原 workspace 的子条目（如 `notes.txt`、`sub/`）path 行被删；第 3 步 `ensureDirectory(workspace)` 新建了一个没有子行的空 workspace 记录，而宿主真实字节仍留在 `data/var/poki/workspace/...`，对 guest 不可见；之后同名写入会覆盖旧字节。恰好命中原始需求场景（workspace 有内容/子目录但记录被破坏）。
+  - 测试盲区：`testRepairKeepsQuarantineRecordWhenQuarantineDataHasContent`（`LinuxFakefsRepairTests.swift:187-239`）在 `data/var/poki/workspace.broken-.../keep.txt` **人为预置**内容来模拟“隔离有内容”，但生产 `renamePath` 不会把 `data/var/poki/workspace` 移到这里；`testRepairQuarantinesWrongTypeWorkspaceViaRenamePathAndCleansEmptyQuarantine`（`:107-185`）的坏 workspace 没有子行、没有宿主内容，测不到子行丢失。故“真实 meta.db 运行 PASS”无法证明数据安全。
+  - 建议：`repairWorkspace` 在 `renamePath` 成功后把宿主目录 `rootfs/data/<workspace>` `moveItem` 到 `rootfs/data/<quarantine>`（同卷 rename；失败则不删除隔离、回退/保留原因），再做空的判定与 `removePath`；或先移动宿主数据再改 meta，保证元数据与宿主路径一致。补测试：workspace 非目录 stat + 子路径行 + 旧宿主目录含文件 → 断言子行仍在 quarantine、宿主文件迁至 quarantine、新 workspace 不吞旧内容。
+  - 说明：`ensureDirectory` 对“workspace 记录缺失/父链缺失”仍会保留原有 `data/var/poki/workspace` 内容（`testRepairWorkspaceRebuilds...` 覆盖，修复有效）；问题只在触发 quarantine 的分支。
+- **Shell bucket-root guard 的边界（降级为声明性防护，不应宣传为安全边界）**：`LinuxShellExecutor.bucketRootGuardPrelude()` 的 `mv/rm/rmdir` 函数只匹配绝对且仅末尾 `/`、`/.` 规整的 6 个根；`cd /var/poki && rm -rf workspace`（相对路径）、`rm -rf /var//poki/workspace`、`rm -rf /var/./poki/workspace`（中间未规整）、`find /var/poki/workspace -delete`、`busybox rm`、`command /bin/rm`、直接 unlinkat/rename syscall 均绕过。测试（`SandboxCapabilityAccessTests.swift:164-201`）只跑绝对规整路径与内部路径放行，未覆盖上述绕过；建议至少补相对路径与 `//` 用例（若要保留该防护），或明确只依赖 boot 前 repair 兜底。
+- **运行时 libfakefs 源缺失边界**：`native/ish/libs/libfakefs.a` 与 patches 仍未改动，因而 boot 后 guest mkdir 多记录同事务、rename 保留原记录/子树仍不由本仓库代码保证；`repairWorkspace` 只在下次启动修复已存在行（且不扫描宿主目录发现丢失行）。这是可接受的产品边界，但必须在 Release 说明明确写明“运行期由 iSH 原生实现决定、异常时重启由开机自检恢复”，并在 G1 隔离缺陷修复后才成立。
+
+### G2 P1-2 核实与剩余 P2
+
+- 已核实通过：`MuseSandboxTools.handles` 覆盖 4 basic + 4 elevated 名称并在 basic 也优先路由（`MuseSandboxTools.swift` 的 handles/perform 分支），basic 下调用 elevated 工具返回含 fallback reason 的 `unavailable` 错误而非落到手机工具；`specs`/`activeToolNames`/`instructions` 动态读 `DevicePrivilege.shared.snapshot.mode`；`Harness.toolSpecs(... museOnly: true)` 返回 `MuseSandboxTools.specs`；`runHostExec/system_processes/system_tools/system_daemon` 分别调用 `runRootCommand`/`systemProcessList`/`systemTools`/`launchDaemon` 并校验 plist 绝对路径，不伪造输出；`DevicePrivilegeView` 新增 4 个动作按钮 + load/unload plist 输入并调用同一生产 API；`DevicePrivilegeTests` 用 `DevicePrivilege.shared` 注入 basic/elevated/fallback 验证 4/8 工具与执行/拒绝（`DevicePrivilegeTests.swift:237-365`）。
+- **P2 工具目录/指令随越狱状态变化不刷新已有 PiLoop**：`ChatModel.modelLoop`（`ChatModel.swift:1507-1537`）只在 provider/model/session/muse 标志变化时保持 `loop` 复用，缓存条件不含 elevated 状态；`PiLoop` 的 tools 在创建时快照 `Harness.toolSpecs(...)`。而 `DevicePrivilege.refreshAtLaunch` 是 `Task.detached` 异步探测：冷启动后立即发 Muse 消息、refresh 才完成时，该会话 loop 仍是 4 工具（之后每轮 instructions 动态含 `elevatedInstructions`，出现“提示词告知有 host_exec 但工具表未声明”的不一致）；反向在会话中通过设置页刷新从 elevated 回退后，loop 仍向模型声明 host_exec（perform 会返回 unavailable，不会误执行）。建议把 elevated 状态纳入 `modelLoop` 缓存 key 或在 `didChangeNotification` 后重建 loop。
+- **P2 host_exec 输出/取消**：`DevicePrivilege.spawnAndWait` 把 stdout/stderr 全量写入临时文件，结束后 `String(contentsOf:)` 一次性读入，无大小上限；`runHostExec` 暴露给模型后，`yes`/`find /` 等大输出在 elevated 下会占满临时磁盘或读入时 OOM，且任务 stop/cancel 不会终止该 root 进程（只等 timeout，最长 600s）。建议对捕获文件设上限/截断并让取消传播 kill。
+- **P2 时间线一致性**：elevated 工具卡（host_exec 等）不调用 `MuseSandboxRuntime.appendCommand/appendOutput`，展开只显示 arguments 里的 command，无输出；`Task.isCancelled` 只在入口检查。
+- **P2 测试卫生**：测试替换进程级 `DevicePrivilege.shared`（`internal static var`），依赖 XCTest 串行与 `defer` 恢复；若并行执行会互相污染，建议仅测试内注入 provider 或确保非并行。`testSystemFileRootMapsHostRootOnlyWhenElevated` 实际读 `/etc/hosts` 并依赖 `PokiFsRouter.shared` 全局状态恢复，属环境耦合但已 defer。
+- 未闭合的第一轮 P1-2 项（`fileURL` 前缀 bug、无生产调用）已解决；`get-task-allow` 保留本身的说明见 G3。
+
+### G3 P1-3 核实
+
+- `git diff project-base.yml`：默认 entitlements 仅 `com.apple.security.application-groups: [$(POKI_APP_GROUP)]` + `get-task-allow: true`，并注释说明受限键位置；全仓库（project-base/project.yml/project-external/build 脚本）无 `Poki-Jailbreak.entitlements` 引用，无受限键残留（仅注释/plist）。`Poki-Jailbreak.entitlements` 是完整 10 键 plist（含 app group + get-task-allow + 7 个私有/受限键），符合“越狱/特殊签名手动使用”定位。
+- 待最终证据：实际 IPA 中 `Info.plist` 版本（0.2.4-alpha / 5）、`ldid -e`/`codesign -d --entitlements` 的实际 entitlements 应只剩 app group + get-task-allow（或签名器注入的等价集合），并在非越狱设备完成安装 + 冷启动。若最终 IPA 仍带受限键则 P1-3 重新打开。
+
+### G4 第一轮 P2 仍待处理（本轮未改）
+
+- 时间线：思考图标橙色灯泡/命令卡 terminal 图标非蓝灯泡与 `>_`；delta 增长期间不自动滚底；输出未独立默认收起；多会话共享 runtime/thinking token；无 XCTest/UI/集成测试证据。
+- 气泡：无图片块实现；`tablePinsHeaderRow=true` 无实际吸顶实现、首列固定未做；助手 10pt vs 用户 16pt；代码块按钮/语言标签与时间线文案硬编码未本地化；无 UI 回归测试。
+- 工程：`docs/releases/0.2.4-alpha.md` 与 `docs/merge/IMPLEMENTATION-0.2.4-alpha.md` 仍缺失；新增文案未进 xcstrings（catalog l10n 0 gap 不覆盖硬编码）；最终 build/XCTest/真机/live 证据待补。主控本轮说明 parse 28 files 0、l10n 0/未解析、build job 运行中，均未由本审计独立复现。
+
+### G5 更新后的最终证据清单
+
+除 F 节 1-6 外，还需：
+1. 修复 G1 隔离流程后的新源码、对应新增测试结果（含“坏 workspace + 子路径 + 旧宿主文件”用例）与真实 boot 前 repair 日志；若选择接受“运行时 libfakefs 不改”的边界，Release 说明须明确写出并声明恢复路径。
+2. 最终 IPA 实际 entitlements、Info.plist 版本、非越狱安装/冷启动证据（确认 P1-3 关闭）。
+3. elevated 真机证据（若可得）：设置页动作按钮/模型 host_exec 输出、fallback 后工具目录与错误文案；若无越狱设备，需明确记录 P1-2 只完成静态与 fake 测试验证。
+4. 完整 XCTest 真跑结果（含本轮新增 shell guard、elevated 工具、fileURL 根路径测试）。
+
+## H. 第三轮复审（task-33，2026-12-20）
+
+复审范围：`LinuxFakefsMetadata.swift`（repairWorkspace 隔离流程重写）、`LinuxFakefsRepairTests.swift`（新增/重写 3 组隔离测试与断言）、`LinuxRootfsManager.swift`（注释声明运行时边界）、`PiLoop.swift`/`ChatModel.swift`（museToolSignature 缓存失效）。结论为静态复审；主控汇报的 WSL SQLite3 跑 6 组 + 真实 meta.db 副本 PASS 与最终 build 日志未由本审计独立复现。
+
+### H0 结论
+
+- **P0：无。**
+- **P1-1（workspace/fakefs）：关闭（静态）。** 上一轮报告的“隔离时只改 meta.db、不移动宿主树 → quarantine 判空恒真 → 删除子行”的确定性缺陷已被修复；隔离前同卷 `FileManager.moveItem` 整个 `rootfs/data/var/poki/workspace` 树到 `<workspace>.broken-<ts>`，move 失败零改动返回 nil，`renamePath` 失败回滚宿主移动并返回 nil，Step5 基于移动后的真实隔离目录判空且只对真空目录 `removePath` + 删除空目录，非空隔离保留全部子行/inode/stat/宿主文件。
+- **P1-2（elevated）：维持关闭（静态）。** 本轮额外修复 `modelLoop` 缓存不含 elevated 状态的问题：`PiLoop.museToolSignature` 在创建时记录 `MuseSandboxTools.activeToolNames`，`ChatModel.modelLoop` 命中缓存时比较签名，elevated 状态变化会重建 PiLoop 工具目录（`PiLoop.swift:163,441`、`ChatModel.swift:1510-1515`），携带原会话消息 `carried`。
+- **P1-3（entitlements）：维持关闭（静态）。** 默认工程仅 app group + `get-task-allow`，私有键只在未引用的 `Poki/Poki-Jailbreak.entitlements`；最终 IPA 实际 entitlements 与非越狱安装仍待主控证据。
+
+### H1 P1-1 核实细节（通过项）
+
+- 隔离路径选择：`uniqueQuarantinePath`（`LinuxFakefsMetadata.swift:505-515`）同时避开 `meta.db` 已存在 path 行与该路径已有宿主文件/目录，避免 move 覆盖。
+- 宿主数据先行：`moveHostDataIfPresent`（`:535-559`）源不存在返回 false（跳过，不创建空壳）；目标已存在抛 `destinationExists`；默认 `FileManager.moveItem` 同卷移动整棵树，不复制内容。失败时在外层 catch 记录 `moveHostDataFailed` 并 `return nil`，此前未做任何 DB 修改，也不进入 cleanup/ensureDirectory/removePath。测试 `testRepairMoveHostDataFailureLeavesEverythingUntouched` 注入 move 失败并断言 paths/stats 全量不变、宿主文件原样、无 quarantine 目录、无后续 trace。
+- DB 改名与回滚：move 成功后调用公开 `renamePath`（`:344-349`）；`renamePath` 在 `BEGIN IMMEDIATE` 事务中逐行 UPDATE 并校验 `changes==1`，失败自动 ROLLBACK 并抛错；外层 catch 在 `hostDataMoved` 时 `moveItem(data/<quarantine>, data/<workspace>)` 把宿主树移回原位，再 `return nil`（`:350-368`）。测试 `testRepairRenameFailureRollsBackMovedHostData` 用 SQLite `BEFORE UPDATE ... RAISE(ABORT)` trigger 强制改名失败，断言 DB paths/stats 与宿主文件完全恢复、quarantine 目录不存在、trace 顺序 move→rollback、无 renamePath/ensureDirectory/removePath 后续操作。
+- 悬空 stat 处理：`fillMissingQuarantineStat`（`:566-581`）在 Step2 清理前，为“原 workspace 行缺 stats”的 quarantine inode 按宿主移动后的类型（目录/常规文件）补 16 字节 stat，避免随后的 `orphanPathsRemoved` 把隔离行及其子树误删；`regularFileMode=0o100644`、`statBytes(mode:preserving:)` 重构保留 uid/gid/rdev。
+- 新建 workspace：Step3 用公开 `ensureDirectory` 逐级确保 `/var`、`/var/poki`、`workspace`、`attachments`、`offloads`、`browser` 及既有 bucket；由于旧宿主树已移走，`ensureHostDirectory` 为 workspace 新建空目录，元数据上是新 inode、无旧子行。
+- Step5 判空与清理：`quarantineDataIsEmpty`（`:589-601`）检查移动后的真实隔离路径：缺失或空目录 → true；目录读取失败 → 保守返回 false（保留）；非目录（文件）→ false（保留）。为 true 时才 `removePath(quarantine)` 清元数据并调用 `removeEmptyQuarantineDirectoryIfPresent` 删除空宿主目录；非空隔离不调用 `removePath`，保留全部子行/inode/stat/文件。
+- 测试覆盖已对上真实生产状态：`testRepairQuarantineMovesHostDataAndKeepsChildRowsAndInodes` 构造坏 workspace（fileMode）+ 子行 `/docs`（inode 5）、`/docs/note.txt`（inode 6）+ 宿主真实文件 `docs/note.txt`、`top.txt`；断言 move<rename<ensure 顺序、绝不 removePath、文件内容原样且旧路径无残留、quarantine 保留 inode4/5/6 与原 stat、新 workspace 新 inode/空宿主目录/无旧子行、二次 repair totalRepairs=0 且保留 quarantine；空隔离用例断言 move→rename→ensure→remove 顺序、quarantine 宿主目录被删、新 workspace 空目录；悬空 stat 隔离用例断言隔离保留。
+- 运行时边界声明已写入 `LinuxFakefsMetadata.swift:19-27` 与 `LinuxRootfsManager.swift:315-326` 注释：iSH libfakefs 无源码，guest mkdir/rename/unlink 的 C 层同事务无法由本 App 保证；shell prelude 仅启发式、非安全边界；启动 repair 不丢子行/文件；坏记录下次启动自检修复。与主控汇报一致，Release 说明仍需写入该边界（docs/releases/0.2.4-alpha.md 仍缺，见 H3）。
+
+### H2 非阻断残余风险（新发现，P3/P2）
+
+- **P3 崩溃窗口**：若进程在 `moveHostData` 成功之后、`renamePath` 提交之前被杀，下次启动 workspace DB 行仍是坏记录（宿主源缺失）→ 会选新的时间戳 quarantine 路径、move 因源缺失跳过、rename 后 Step5 视新 quarantine 宿主目录不存在而清掉其元数据；旧时间戳 quarantine 宿主树仍在磁盘但无 DB 行，guest 不可见（需手工恢复）。窗口极短（启动前 repair），且不会删除宿主字节；若要彻底消除可改用固定/可识别 quarantine 名并在启动时接管既有 quarantine，或在移动前写小 journal。
+- **P3 遗留孤儿清理**：坏 workspace 子路径行若自身 `stats` 缺失（悬空子行），仍会被 Step2 `orphanPathsRemoved` 删除，宿主对应字节成为无行内容；这是既有语义（本轮只修了 workspace 根 inode 缺 stat 的情形），若要求“任何子行都不丢”可后续改为对隔离子树补 stat 或隔离悬空子行。
+- **P2 shell guard 仍为启发式**：相对路径（`cd /var/poki && rm -rf workspace`）、`/var//poki/workspace`、`find -delete`、`/bin/rm`/`busybox rm`、直接 syscall 可绕过（代码注释与本轮汇报已如实声明“非边界”，不再算隐藏缺陷）；如需保留该防护价值，建议在测试中补相对路径/`//` 用例。
+
+### H3 剩余 P2（截至 task-33，均不影响 P1 结论）
+
+- 时间线：思考卡橙色 `lightbulb.fill` / 命令卡 `terminal` 图标（非蓝灯泡/`>_`）；思考 delta 合并增长与输出增长不触发自动滚底；命令卡展开把完整命令+输出一次展开（无“输出默认收起”的二级折叠）；多会话共享 runtime/thinkingRunToken；缺少 XCTest/UI/PiLoop 集成测试证据。
+- 气泡：无图片块实现；`tablePinsHeaderRow=true` 无实际吸顶实现、首列固定未做；助手 10pt 与用户/其他行 16pt 边距不一致；代码块按钮/语言标签与时间线文案硬编码未本地化；无 UI 回归测试。
+- 权限：`host_exec` 输出临时文件整读无上限且不响应任务取消（elevated 大输出有 OOM/磁盘占满风险）；elevated 工具不写 timeline output；`DevicePrivilege.shared` 为 internal static var、测试替换需串行；`get-task-allow` 保留为调试 entitlement（sideload 可接受，Release 可注明）；elevated 状态在一次流式生成中途变化要等下一次 send 重建 loop（本轮签名修复已覆盖常规场景）。
+- 工程：`docs/releases/0.2.4-alpha.md` 与 `docs/merge/IMPLEMENTATION-0.2.4-alpha.md` 仍缺；新增文案未进 xcstrings；最终 build/XCTest 真跑结果、IPA 路径/SHA256/实际 entitlements、Release 页面、真机/模拟器 live 证据待主控提供。
+- 主控本轮汇报：WSL SQLite3 6 组全 PASS、bundled 真实 meta.db 副本首次 statsCreated=5/pathsRegistered=5/dirsEnsured=6、二次全 0；parse 28 files 0；build job 运行中。这些为汇报证据，未由本审计独立复现。
+
+### H4 最终验收仍待
+
+1. 最终 build 日志与 XCTest 真跑结果（含本轮 LinuxFakefsRepairTests 新增 3 组与文件移动/回滚断言）。
+2. 最终 IPA 路径 + SHA256、实际 entitlements（预期仅 app group + get-task-allow 或签名器等价集合）、非越狱设备安装+冷启动。
+3. `docs/releases/0.2.4-alpha.md` / Release 页面，需写入：运行时 libfakefs 同事务边界、shell prelude 仅启发式、开机 repair 保证不丢子行/文件、elevated 仅越狱设备可用及 fallback 行为、P2 未做项（表头吸顶/首列固定/图片块等按最终实现如实记录）。
+4. Muse 时间线/满宽气泡/状态条嵌入的真机或模拟器 live 截图/录屏证据，以及（若可得）elevated 真机动作证据。

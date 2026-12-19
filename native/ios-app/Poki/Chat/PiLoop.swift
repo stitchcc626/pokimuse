@@ -163,6 +163,7 @@ final class PiLoop {
     let sessionID: String
     let inSplitView: Bool
     let museSandbox: Bool
+    let museToolSignature: String
     let requestOptions: RequestOptions
     private let agent: Agent
     private let toolVariants: [ToolVariant]
@@ -440,6 +441,7 @@ final class PiLoop {
         self.sessionID = sessionID
         self.inSplitView = inSplitView
         self.museSandbox = museSandbox
+        self.museToolSignature = museSandbox ? MuseSandboxTools.activeToolNames.joined(separator: ",") : ""
         self.requestOptions = requestOptions
         let gate = self.gate
         let terminalBox = self.terminalBox

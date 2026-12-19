@@ -16,6 +16,14 @@
 //  back on failure. These helpers are meant to run before the iSH kernel opens
 //  meta.db (startup self-check and pre-boot directory preparation).
 //
+//  Runtime boundary: the iSH libfakefs implementation is shipped as a vendored
+//  binary without source, so guest `mkdir`/`rename`/`unlink` cannot be made
+//  atomic with meta.db in the C layer from this app. The shell prelude command
+//  guard is heuristic only, not a security boundary. What startup repair
+//  guarantees is that existing bad records are repaired before boot: a broken
+//  workspace host tree is moved (same volume) into its quarantine path before
+//  the DB rows are renamed, so child rows, inodes and files are preserved.
+//
 
 import Foundation
 import SQLite3
@@ -89,6 +97,7 @@ struct LinuxFakefsMetadata {
     }
 
     private static let directoryMode: UInt32 = 0o040755
+    private static let regularFileMode: UInt32 = 0o100644
     private static let fileTypeMask: UInt32 = 0o170000
     private static let directoryType: UInt32 = 0o040000
     private static let statSize = 16
@@ -265,27 +274,39 @@ struct LinuxFakefsMetadata {
     ///
     /// Order of operations:
     ///   1. If the workspace path exists but its stat is missing, not a
-    ///      directory or malformed, move the original path record (same inode,
-    ///      same stats row, no copy, no new directory) to
-    ///      `<workspace>.broken-<timestamp>` with the public `renamePath`.
+    ///      directory or malformed, choose `<workspace>.broken-<timestamp>`,
+    ///      move the whole host tree `data/<workspace>` to
+    ///      `data/<workspace>.broken-<timestamp>` on the same volume first, then
+    ///      move the original path record (same inode, same stats row and
+    ///      child rows, no copy, no new directory) with the public `renamePath`.
+    ///      If the host move fails, nothing in meta.db or the host tree
+    ///      changes. If the DB rename fails after the move, the host tree is
+    ///      moved back before returning.
     ///   2. In one transaction remove orphan stats and paths rows whose stat is
-    ///      missing.
+    ///      missing (a still-dangling quarantine row gets a matching stat so
+    ///      its inode/subtree survive).
     ///   3. Bootstrap /var, /var/poki, the workspace, the base buckets and
     ///      existing /var/poki/<bucket> directory placeholders by calling the
-    ///      public transactional `ensureDirectory` for each path.
+    ///      public transactional `ensureDirectory` for each path. The new
+    ///      workspace host directory is created fresh because the old tree was
+    ///      moved to quarantine.
     ///   4. Register missing parent directories for any other existing path.
-    ///   5. If the quarantined record still exists and its host data directory
-    ///      is missing or empty, clear its metadata with the public
-    ///      `removePath`; a quarantine with content is kept intact.
+    ///   5. If the quarantined record still exists and its moved host data
+    ///      directory is absent or truly empty, clear its metadata with the
+    ///      public `removePath` and remove the empty host directory. A
+    ///      quarantine with files keeps its paths rows, inodes and host tree.
     ///
     /// Idempotent; logs counts only. `onOperation` is an optional diagnostic
-    /// trace used by tests to observe the production API calls. Returns nil
-    /// after logging when meta.db is missing, unreadable or corrupt.
+    /// trace used by tests to observe the production API calls, and
+    /// `moveHostData` lets tests inject a host-move failure. Returns nil after
+    /// logging when meta.db is missing, unreadable or corrupt, or when a
+    /// quarantine move/rename cannot complete safely.
     static func repairWorkspace(
         rootfsPath: URL,
         workspacePath: String = "/var/poki/workspace",
         now: Date = Date(),
-        onOperation: ((String) -> Void)? = nil
+        onOperation: ((String) -> Void)? = nil,
+        moveHostData: ((URL, URL) throws -> Void)? = nil
     ) -> LinuxFakefsRepairSummary? {
         let metadata = LinuxFakefsMetadata(rootfsPath: rootfsPath)
         guard let workspace = canonicalPath(workspacePath), workspace != "/" else {
@@ -310,12 +331,43 @@ struct LinuxFakefsMetadata {
 
         var summary = LinuxFakefsRepairSummary()
         if let quarantine = quarantinePath {
+            // Move the host tree first. The fakefs metadata and the host data
+            // tree live under the same rootfs; moving the whole directory
+            // (same volume) keeps every child file together with the rows that
+            // renamePath is about to rewrite.
+            var hostDataMoved = false
+            do {
+                hostDataMoved = try metadata.moveHostDataIfPresent(
+                    from: workspace, to: quarantine, mover: moveHostData)
+                if hostDataMoved {
+                    onOperation?("moveHostData(\(workspace) -> \(quarantine))")
+                }
+            } catch {
+                NSLog("[PokiLinux] fakefs self-check quarantine data move failed: %@", String(describing: error))
+                onOperation?("moveHostDataFailed(\(workspace) -> \(quarantine))")
+                return nil
+            }
+
             do {
                 try metadata.renamePath(from: workspace, to: quarantine)
                 summary.workspaceQuarantined = true
                 onOperation?("renamePath(\(workspace) -> \(quarantine))")
             } catch {
-                NSLog("[PokiLinux] fakefs self-check quarantine failed: %@", String(describing: error))
+                if hostDataMoved {
+                    // DB rename failed and rolled back: put the host tree back
+                    // exactly where it was so nothing is lost or hidden.
+                    do {
+                        try FileManager.default.moveItem(
+                            at: metadata.hostDataURL(for: quarantine),
+                            to: metadata.hostDataURL(for: workspace))
+                        onOperation?("rollbackMoveHostData(\(quarantine) -> \(workspace))")
+                    } catch {
+                        NSLog("[PokiLinux] fakefs self-check quarantine rollback data move failed: %@",
+                              String(describing: error))
+                        onOperation?("rollbackMoveHostDataFailed(\(quarantine) -> \(workspace))")
+                    }
+                }
+                NSLog("[PokiLinux] fakefs self-check quarantine rename failed: %@", String(describing: error))
                 return nil
             }
         }
@@ -329,6 +381,13 @@ struct LinuxFakefsMetadata {
                 step.orphanStatsRemoved = try metadata.execute(
                     db,
                     "DELETE FROM stats WHERE NOT EXISTS (SELECT 1 FROM paths WHERE paths.inode = stats.inode)")
+                // A quarantined workspace whose old stat was missing has no
+                // stat blob to move; give the quarantine inode a matching stat
+                // so the dangling-paths cleanup below (and later repairs) keeps
+                // its rows instead of stranding its moved host tree.
+                if let quarantine = quarantinePath {
+                    step.statsCreated += try metadata.fillMissingQuarantineStat(db, quarantine: quarantine)
+                }
                 step.orphanPathsRemoved = try metadata.execute(
                     db,
                     "DELETE FROM paths WHERE NOT EXISTS (SELECT 1 FROM stats WHERE stats.inode = paths.inode)")
@@ -414,6 +473,7 @@ struct LinuxFakefsMetadata {
                     _ = try metadata.removePath(quarantine)
                     summary.workspaceQuarantineRemoved = true
                     onOperation?("removePath(\(quarantine))")
+                    metadata.removeEmptyQuarantineDirectoryIfPresent(quarantine)
                 }
             } catch {
                 NSLog("[PokiLinux] fakefs self-check failed: %@", String(describing: error))
@@ -450,7 +510,8 @@ struct LinuxFakefsMetadata {
         let base = "\(workspace).broken-\(millis)"
         var candidate = base
         var suffix = 2
-        while try lookupInode(db, pathBlob: Self.pathBlob(candidate)) != nil {
+        while try lookupInode(db, pathBlob: Self.pathBlob(candidate)) != nil
+            || FileManager.default.fileExists(atPath: hostDataURL(for: candidate).path) {
             candidate = "\(base)-\(suffix)"
             suffix += 1
         }
@@ -463,9 +524,58 @@ struct LinuxFakefsMetadata {
         return try lookupInode(db, pathBlob: Self.pathBlob(canonical)) != nil
     }
 
-    /// A quarantine host directory is considered empty when the corresponding
-    /// data directory does not exist or has no entries. A file or non-empty
-    /// directory means content exists and its metadata must be kept.
+    /// Moves the host tree for `source` to `destination` when it exists,
+    /// using a same-volume move so files are never copied or partially written.
+    /// Returns false when there is nothing to move. A failed move leaves the
+    /// source tree untouched and throws.
+    private func moveHostDataIfPresent(
+        from source: String,
+        to destination: String,
+        mover: ((URL, URL) throws -> Void)?
+    ) throws -> Bool {
+        let sourceURL = hostDataURL(for: source)
+        guard FileManager.default.fileExists(atPath: sourceURL.path) else { return false }
+        let destinationURL = hostDataURL(for: destination)
+        guard !FileManager.default.fileExists(atPath: destinationURL.path) else {
+            throw LinuxFakefsError.destinationExists
+        }
+        do {
+            if let mover {
+                try mover(sourceURL, destinationURL)
+            } else {
+                try FileManager.default.moveItem(at: sourceURL, to: destinationURL)
+            }
+            return true
+        } catch {
+            NSLog("[PokiLinux] fakefs host data move failed: %@", String(describing: error))
+            throw error
+        }
+    }
+
+    /// A quarantined workspace whose original paths row had no stats row gets a
+    /// matching stat under the same inode, using the moved host item type, so
+    /// cleanup and subsequent repairs keep the quarantine subtree instead of
+    /// deleting its rows.
+    private func fillMissingQuarantineStat(_ db: OpaquePointer, quarantine: String) throws -> Int {
+        let blob = Self.pathBlob(quarantine)
+        guard let inode = try lookupInode(db, pathBlob: blob) else { return 0 }
+        if try lookupStat(db, inode: inode) != nil { return 0 }
+        let url = hostDataURL(for: quarantine)
+        var isDirectory: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+        let mode = (exists && !isDirectory.boolValue) ? Self.regularFileMode : Self.directoryMode
+        let insert = try prepare(db, "INSERT INTO stats (inode, stat) VALUES (?1, ?2)")
+        defer { sqlite3_finalize(insert) }
+        sqlite3_bind_int64(insert, 1, inode)
+        bindBlob(insert, 2, Self.statBytes(mode: mode, preserving: nil))
+        try stepDone(insert, db: db)
+        return 1
+    }
+
+    /// A quarantine host directory is considered empty only when the moved
+    /// data directory does not exist or is an actually empty directory. A file
+    /// or non-empty directory means content exists and its metadata and host
+    /// tree must be kept.
     private func quarantineDataIsEmpty(_ canonical: String) -> Bool {
         let url = hostDataURL(for: canonical)
         var isDirectory: ObjCBool = false
@@ -473,8 +583,29 @@ struct LinuxFakefsMetadata {
             return true
         }
         guard isDirectory.boolValue else { return false }
-        let entries = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: url.path) else {
+            return false
+        }
         return entries.isEmpty
+    }
+
+    /// Removes an empty host quarantine directory after its metadata was
+    /// cleared. Non-empty directories are never removed here.
+    private func removeEmptyQuarantineDirectoryIfPresent(_ canonical: String) {
+        let url = hostDataURL(for: canonical)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              isDirectory.boolValue,
+              let entries = try? FileManager.default.contentsOfDirectory(atPath: url.path),
+              entries.isEmpty else {
+            return
+        }
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch {
+            NSLog("[PokiLinux] fakefs could not remove empty quarantine directory: %@",
+                  String(describing: error))
+        }
     }
 
     // MARK: - Path helpers
@@ -518,22 +649,28 @@ struct LinuxFakefsMetadata {
         return (mode & fileTypeMask) == directoryType
     }
 
-    /// Builds the 16-byte directory stat with mode 0o040755, preserving
+    /// Builds the 16-byte stat blob with the given mode, preserving
     /// uid/gid/rdev from an existing stat when present.
-    private static func directoryStat(preserving existing: Data?) -> Data {
+    private static func statBytes(mode: UInt32, preserving existing: Data?) -> Data {
         var bytes = [UInt8](repeating: 0, count: statSize)
         if let existing {
             for index in 0..<min(existing.count, statSize) {
                 bytes[index] = existing[existing.startIndex + index]
             }
         }
-        var mode = directoryMode.littleEndian
-        withUnsafeBytes(of: &mode) { raw in
+        var littleEndianMode = mode.littleEndian
+        withUnsafeBytes(of: &littleEndianMode) { raw in
             for index in 0..<4 {
                 bytes[index] = raw[index]
             }
         }
         return Data(bytes)
+    }
+
+    /// Builds the 16-byte directory stat with mode 0o040755, preserving
+    /// uid/gid/rdev from an existing stat when present.
+    private static func directoryStat(preserving existing: Data?) -> Data {
+        statBytes(mode: directoryMode, preserving: existing)
     }
 
     // MARK: - Database access

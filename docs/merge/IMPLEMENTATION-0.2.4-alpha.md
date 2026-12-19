@@ -1,7 +1,7 @@
-# pokimuse 0.2.4-alpha 实现、根因与验证记录
+﻿# pokimuse 0.2.4-alpha 实现、根因与验证记录
 
 - 基线：0.2.3-alpha 文档提交 `8952ff1`；版本 `0.2.4-alpha`（build 5）。
-- 交付：`dist/PokiMuse-0.2.4-alpha.ipa`（81,623,682 B，SHA-256 `d3a0f07aabdc7bfbbcc3ff7e8f6756315f9d7b520126b739c5547a437e069e44`）、`dist/BUILD-INFO-0.2.4-alpha.json`。
+- 交付：`dist/PokiMuse-0.2.4-alpha.ipa`（81,624,998 B，SHA-256 `f435a72af4f5118ababfed40457271551a1a32f59b881402d38b0b65c358f02a`）、`dist/BUILD-INFO-0.2.4-alpha.json`。
 - Release：GitHub / Gitee `v0.2.4-alpha`（prerelease），资产 IPA + `BUILD-INFO.json`。
 - 多智能体：workspace-fs(task-24/29)、privilege-max(task-25/30)、muse-timeline(task-26)、bubble-canvas(task-27) 并发实现；auditor-r5(task-28/31) 独立代码/项目审计，静态 P1 三项均已补修。
 
@@ -11,12 +11,12 @@
 
 **改动**
 - 新 `Linux/LinuxFakefsMetadata.swift`：`import SQLite3`；打开 `rootfsPath/meta.db` 前校验 schema；全部写操作 `BEGIN IMMEDIATE/COMMIT/ROLLBACK`。`ensureDirectory` 逐级确保 `/`、`/var`、`/var/poki` 等 paths+stats 并在 `data/` 建目录（缺 path/stats 修复、孤儿复用、非目录 stat 修正为 `0o040755`，保留 uid/gid/rdev）；`renamePath` 在原行替换 `from`/`from/` 前缀、保留 inode、冲突回滚；`removePath` 删子树 paths 及无引用 stats（共享 inode 保留）。
-- `repairWorkspace`：生产路径调用公开 `renamePath` 隔离坏 workspace（`workspace.broken-<ts>`，保留原 inode/stats；非空隔离保留）、随后公开 `ensureDirectory` 建干净 workspace 与父链/buckets、空隔离用公开 `removePath` 清元数据；清理无 path 孤儿 stats 与悬空 path；幂等。
+- `repairWorkspace`（数据丢失修复后）：检测坏 workspace 后选唯一 quarantine（同时避开 DB 与宿主路径），先 `FileManager.moveItem` 同卷移动 `data/var/poki/workspace` 整树（含文件/子目录）到 `data/var/poki/workspace.broken-<ts>`；源不存在跳过；移动失败记录并返回 nil、不改 DB/不建新 workspace/不删内容；移动成功后公开 `renamePath` 改原 inode/子行到 quarantine，若 DB 事务失败则把宿主树 move 回原路径并返回 nil；旧 workspace 悬空 paths 无 stats 时先补匹配 stat 避免清理误删子行；随后公开 `ensureDirectory` 建独立新 workspace 与父链/buckets；仅真实 quarantine 目录缺失/为空才公开 `removePath` 清元数据并删空目录，非空保留全部子行/inode/stat/文件且不 removePath；清理其它孤儿 stats/悬空 path；幂等。
 - `LinuxRootfsManager.installIfNeeded` 在已安装早返回与 fresh install/restore 后（kernel boot 前）均调用 repair；不改 `didResetWhileBooted`。
-- `LinuxShellExecutor` prelude 用 shell 函数拦截 `mv/rm/rmdir` 对受保护 bucket 根（workspace/app/files/shared/system、`/var/poki`）的整根操作；内部子路径允许；直接 syscall 边界由 iSH 二进制与下次启动修复兜底。
-- 测试 `LinuxFakefsRepairTests`：缺父链/缺 workspace/孤儿 stat/僵尸 path/旧内容保留/幂等；错类型隔离 trace `renamePath→ensureDirectory→removePath`、非空隔离保留 inode/stat/内容、bootstrap 全部 buckets；helper rename/remove/共享 inode；缺失/损坏 meta.db 安全。WSL 临时 SQLite modulemap 实跑 6 组 PASS；真实 bundled `alpine-rootfs.zip` meta.db 副本运行首次修复 statsCreated=5/pathsRegistered=5 且二次全 0。
+- `LinuxShellExecutor` prelude 用 shell 函数拦截 `mv/rm/rmdir` 对受保护 bucket 根的整根操作（仅启发式，不是安全边界；相对路径/`//`/`find -delete`/直接 syscall 可绕过；内部子路径允许）。
+- 测试 `LinuxFakefsRepairTests`：缺父链/缺 workspace/孤儿 stat/僵尸 path/幂等；坏 stat workspace + 子行 `/docs`、`/docs/note.txt` + `data/` 真旧文件 → 文件移至 quarantine 内容不变、旧路径无文件、quarantine 保留 inode4/子行 inode5/6/stat、不 removePath、新 workspace 独立 inode/空目录、二次 repair 全0；`moveHostData` 故障注入零改动；SQLite trigger rename 失败宿主树回滚；空隔离搬运后清理；悬空 stat 隔离保留；helper rename/remove/共享 inode；缺失/损坏 meta.db 安全。WSL SQLite3 modulemap 实跑 6 组 PASS；真实 bundled `alpine-rootfs.zip` meta.db 副本首次修复 statsCreated=5/pathsRegistered=5/dirsEnsured=6、二次全 0。
 
-**边界**：iSH `libfakefs.a/libish.a` 无源码可改，运行期 guest C 层 `mkdir`/`rename` 事务缺陷无法在二进制内修；启动自检可修持久坏记录，shell prelude 拦截典型命令；`renamePath` 只改元数据不移动宿主内容；非空隔离不删用户内容。
+**边界**：iSH `libfakefs.a/libish.a` 为无源码预编译库，运行期 guest `mkdir`/`rename`/`unlink` 的 C 层同事务/rename 原记录缺陷无法在二进制内修；shell prelude 仅启发式防护，不能作为运行时安全边界；启动自检无损修复既有坏记录（含用户子行/宿主文件，失败回滚/零改动），运行时异常由下次启动自检兜底；崩溃窗口可能留下无 DB 行的旧 quarantine 宿主树（字节不删但 guest 不可见，审计 P3）。
 
 ## 2. Muse 流水卡片时间线
 
@@ -58,8 +58,8 @@
 ## 5. 构建、发布与验证
 
 - l10n 3459 keys/0 gap/0 unresolved；28 个改动/新增 Swift parse exit 0；生成 `Poki.entitlements` 仅 app group + get-task-allow。
-- WSL `xcodebuild`（0.2.4-alpha build 5）：`BUILD SUCCEEDED=1`、`LM_SKIP=0`、`errors=0`（日志 826 行）；`verify-ipa.sh`：`IPA_VERIFY_OK`（0.2.4-alpha/build 5/arm64/signature=none）。
-- IPA 81,623,682 B，SHA-256 `d3a0f07aabdc7bfbbcc3ff7e8f6756315f9d7b520126b739c5547a437e069e44`；`BUILD-INFO` version/build/size/sha 一致。
+- WSL `xcodebuild`（0.2.4-alpha build 5）：`BUILD SUCCEEDED=1`、`LM_SKIP=0`、`errors=0`（日志 838 行）；`verify-ipa.sh`：`IPA_VERIFY_OK`（0.2.4-alpha/build 5/arm64/signature=none）。
+- IPA 81,624,998 B，SHA-256 `f435a72af4f5118ababfed40457271551a1a32f59b881402d38b0b65c358f02a`；`BUILD-INFO` version/build/size/sha 一致。
 - PENDING_PUSH_DETAIL
 - PENDING_LIVE_UPDATE_DETAIL
 - PENDING_AUDIT_VERDICT

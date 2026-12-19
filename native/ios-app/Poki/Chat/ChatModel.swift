@@ -1510,7 +1510,8 @@ final class ChatModel {
         if let loop, loop.provider == provider, loop.model.id == model.id,
            loop.model.baseUrl == model.baseUrl, loop.model.provider == model.provider, loop.model.api == model.api,
            loop.model.reasoning == model.reasoning, loop.hasCurrentCustomBackups, loop.sessionID == sessionID,
-           !changedWorkspace, loop.museSandbox == museActive { return loop }
+           !changedWorkspace, loop.museSandbox == museActive,
+           loop.museToolSignature == (museActive ? MuseSandboxTools.activeToolNames.joined(separator: ",") : "") { return loop }
         // A different workspace starts without old screen evidence. After a compaction or a restored
         // archive, the next loop starts from that seed instead of the old transcript.
         let carried: [AgentMessage]
