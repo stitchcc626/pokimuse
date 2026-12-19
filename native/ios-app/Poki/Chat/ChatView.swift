@@ -125,16 +125,6 @@ struct ChatView: View {
         chat.running || ["working", "approval", "handoff", "question", "questionApps", "questionMeaning", "answered"].contains(sampleScene ?? "")
     }
 
-    /// A newer Poki is on the channel, or downloaded and ready to install: its version, for the home
-    /// page's hint. `-pokiUpdate <version>` shows the hint for the screenshots.
-    private var update: String? {
-        if let sample = UserDefaults.standard.string(forKey: "pokiUpdate") { return sample }
-        guard sampleScene == nil else { return nil }
-        if model.signer.updateNotReady, let latest = model.signer.latest { return latest.version }
-        if let next = model.signer.next, next.kind == "update" { return next.version }
-        return nil
-    }
-
     /// `-pokiChat backdrop`: the home page's ground alone, to lay beside the design's rendering of it.
     private var bare: Bool { sampleScene == "backdrop" }
 
@@ -182,7 +172,6 @@ struct ChatView: View {
             // touched, so a new conversation brings it back on the same animation.
             HomePage(home: home, writing: writing || composerSettingsPresented, rise: flightRise, sessionStore: sessionStore, shortcutStore: shortcutStore,
                      pick: { model.prepareForTask(); chat.setDraftActivity(true); draft.wrappedValue = $0; writing = true }) {
-                if home, let update { UpdatePill(version: update, open: openUpdates) }
                 if home, let hint = homeHint {
                     SetupHintLine(hint: hint, openSetupStep: openSetupStep, openSetup: openSetup, openModel: openModel,
                                   openAgents: openAgents, openUpdates: openUpdates)

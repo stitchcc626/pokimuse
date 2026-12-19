@@ -18,9 +18,10 @@ import PiSwiftAI
 enum OpenCodeGoRouting {
     /// The API and trusted base URL for one Go model, or nil for a model that is not a chat model.
     static func route(for info: OpenCodeGoModelInfo) -> (api: Api, baseURL: String)? {
-        guard info.type == "chat" else { return nil }
-        let recommended = (info.recommendedAPI ?? "").lowercased()
-        let apis = info.apiBaseURLs
+        guard info.type.lowercased() == "chat" else { return nil }
+        let recommended = (info.recommendedAPI ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var apis: [String: String] = [:]
+        for (name, url) in info.apiBaseURLs { apis[name.lowercased()] = url }
         func base(_ name: String) -> String? { apis[name].flatMap { OpenCodeGo.trustedBase($0) } }
         switch recommended {
         case "chat-completions":
@@ -41,6 +42,10 @@ enum OpenCodeGoRouting {
         if let url = base("responses") { return (.openAIResponses, url) }
         if let url = base("messages") { return (.anthropicMessages, OpenCodeGo.anthropicBase(url)) }
         if apis["interactions"] != nil || apis["generate-content"] != nil { return (.openAICompletions, OpenCodeGo.baseURL) }
+        // A chat model with no usable api entry at all (an older cache or an unusual list shape)
+        // falls back to the preset's own OpenAI-compatible route. A model that names only
+        // untrusted addresses stays unroutable.
+        if apis.isEmpty { return (.openAICompletions, OpenCodeGo.baseURL) }
         return nil
     }
 
@@ -101,6 +106,10 @@ enum OpenCodeGoRouting {
         let chatCompat = OpenAICompat(supportsStore: false, maxTokensField: .maxTokens, supportsStrictMode: true)
         let compat: OpenAICompat? = route.api == .openAICompletions && known?.api != .openAICompletions
             ? chatCompat : (known?.compat ?? (route.api == .openAICompletions ? chatCompat : nil))
+        // The gateway's limit.context / limit.output win; an empty or zero limit falls back to pi's
+        // bundled opencode-go entry, then to a conservative window.
+        let listedContext = info.contextWindow.flatMap { $0 > 0 ? $0 : nil }
+        let listedMaxTokens = info.maxTokens.flatMap { $0 > 0 ? $0 : nil }
         return Model(
             id: modelID,
             name: info.name.isEmpty ? modelID : info.name,
@@ -110,8 +119,8 @@ enum OpenCodeGoRouting {
             reasoning: reasoning,
             input: inputs,
             cost: cost,
-            contextWindow: info.contextWindow ?? known?.contextWindow ?? 128_000,
-            maxTokens: info.maxTokens ?? known?.maxTokens ?? 32_768,
+            contextWindow: listedContext ?? known?.contextWindow ?? 128_000,
+            maxTokens: listedMaxTokens ?? known?.maxTokens ?? 32_768,
             compat: compat,
             thinkingLevelMap: levels)
     }

@@ -906,6 +906,16 @@ final class FastVoiceActions {
 
     /// Resolves the active chat/voice model configured in Poki for fast streaming actions.
     static func resolveFastModel(in storage: PokiStorage = .live) -> FastVoiceModelSelection? {
+        // Voice may pick its own OpenCode Go model; when it does, Fast Voice uses that model and
+        // never changes the chat model.
+        if let go = ModelUseGoStore.pick(.voice, in: storage),
+           let custom = CustomProviders.provider(go.provider, storage: storage),
+           CustomProviders.key(go.provider, storage: storage) != nil,
+           let goModel = OpenCodeGoRouting.piModel(modelID: go.model, provider: custom, storage: storage) {
+            let thinking = fastThinkingLevel(for: goModel)
+            return FastVoiceModelSelection(provider: .custom, model: goModel, thinkingLevel: thinking,
+                                           apiReasoning: apiThinkingLevel(from: thinking))
+        }
         guard ModelKeys.hasUsableKey(in: storage) else { return nil }
         let provider = ModelKeys.selectedProvider(in: storage)
         var modelID = ModelKeys.selectedModel(in: storage)

@@ -155,6 +155,8 @@ struct RootView: View {
     /// The welcome is up, over everything (`FirstRunGuide`): after a fresh install or a new version.
     @State private var welcome = FirstRun.due()
     private var welcoming: Bool { welcome != nil }
+    /// The first-level page under the bottom tab bar: Chat, Senses, Mode or Sandbox.
+    @State private var tab: PokimuseTab = .chat
     /// A setup step a link opened while the first run is up: it opens there.
     @State private var welcomeLink: SetupStep?
     /// The Apple Account sign-in for a free account's install, as a sheet after setup (`RenewSignIn`).
@@ -188,6 +190,8 @@ struct RootView: View {
         // Ordinary navigation must not replay a previously selected search result.
         searchNavigation = ConversationSearchNavigation()
         if threadsOpen { withAnimation(ThreadsDrawerMotion.settle) { threadsOpen = false } }
+        // Routes pushed over the chat (a voice page, a session, setup) live in the Chat tab.
+        tab = .chat
         wide = route
         home = route == .chat ? NavigationPath() : NavigationPath([route])
     }
@@ -226,7 +230,7 @@ struct RootView: View {
         case .setup: openDetails([DetailsRoute.connection])
         case .model: openDetails([DetailsRoute.model])
         case .agents: openDetails([DetailsRoute.agents])
-        case .updates: openDetails([DetailsRoute.updates])
+        case .updates: openDetails([DetailsRoute.pokimuseUpdates])
         }
     }
 
@@ -299,13 +303,52 @@ struct RootView: View {
         }
     }
 
+    /// The tab bar is hidden while a full-screen layer covers the app (launch curtain, welcome,
+    /// What's New, the iPhone settings cover, the full-screen Muse layer).
+    private var showsTabBar: Bool {
+        PokimuseTabBarVisibility.isVisible(curtain: curtain, welcoming: welcoming, whatsNewOpen: whatsNewOpen,
+                                            showsMuse: model.modes.showsMuse, detailsOpen: detailsOpen,
+                                            split: showsSidebar)
+    }
+
+    /// The selected non-chat tab. Senses is the existing HistoryPage; Mode is the mode center;
+    /// Sandbox is the native iSH Linux sandbox. Settings never selects a page: its tab opens
+    /// the existing profile cover through `openPokiSettings`.
+    @ViewBuilder private var secondaryTab: some View {
+        switch tab {
+        case .chat, .settings:
+            EmptyView()
+        case .senses:
+            NavigationStack { HistoryPage() }
+        case .modes:
+            NavigationStack {
+                PokimuseModeCenterView(openMuseSandbox: { tab = .sandbox })
+            }
+        case .sandbox:
+            NavigationStack { MuseLinuxSandboxView() }
+        }
+    }
+
+    /// Chat stays mounted under the other tabs, so its navigation path, draft, scroll position
+    /// and running composer survive switching; the other tab pages are built when selected.
+    private var tabbedContent: some View {
+        ZStack {
+            mainNavigation
+                .opacity(tab == .chat ? 1 : 0)
+                .allowsHitTesting(tab == .chat)
+                .accessibilityHidden(tab != .chat)
+            secondaryTab
+        }
+    }
+
     /// The navigation and Poki's profile, apart from `body`: together with its alerts and handlers the one
     /// expression was more than the compiler would type-check in its time limit (main #145).
     private var navigation: some View {
-        mainNavigation
+        tabbedContent
             // Every page's top scroll edge is the system's soft one: the chat, the conversations, and
             // the pages pushed over them under the system's bar.
             .softTopEdge()
+            .pokimuseTabBar(selection: $tab, visible: showsTabBar)
             // Settings opens from the bottom of the conversations.
             .environment(\.openPokiSettings, { openDetails() })
             .environment(\.pokiDetailsOpen, detailsOpen)
@@ -327,6 +370,9 @@ struct RootView: View {
             }
             .onChange(of: PokiEntry.shared.pending, initial: true) { takeEntry() }
             .onChange(of: scenePhase) { takeEntry() }
+            .onChange(of: tab) { _, next in
+                if next != .chat, threadsOpen { withAnimation(ThreadsDrawerMotion.settle) { threadsOpen = false } }
+            }
     }
 
     private var profilePage: some View {
@@ -554,7 +600,12 @@ struct RootView: View {
         if case .showSetup(let step) = opening {
             detailsOpen = false
             threadsOpen = false
-            if showsSidebar { openDetails([DetailsRoute.connection, step]) } else { home = NavigationPath([step]) }
+            if showsSidebar {
+                openDetails([DetailsRoute.connection, step])
+            } else {
+                tab = .chat
+                home = NavigationPath([step])
+            }
         } else if url.host() == "setup", !url.absoluteString.contains("relay=") {
             openDetails([DetailsRoute.connection])
         } else if url.host() == "reconnect" {
@@ -765,7 +816,7 @@ struct RootView: View {
         case "screenHistory":
             openDetails([DetailsRoute.screenHistory])
         case "updates":
-            openDetails([DetailsRoute.updates])
+            openDetails([DetailsRoute.pokimuseUpdates])
         case "about":
             openDetails([DetailsRoute.about])
         case "steps":

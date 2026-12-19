@@ -48,19 +48,25 @@ enum QuickFixes {
     /// (Cloudflare, TypeSafe, a custom address) reads as Off: that page is gone, and its token goes
     /// from the keychain with it.
     static var choice: Choice {
-        get {
-            guard let raw = UserDefaults.standard.string(forKey: choiceKey) else { return .none }
-            if let kept = Choice(raw: raw) { return kept }
-            UserDefaults.standard.set(Choice.none.raw, forKey: choiceKey)
-            UserDefaults.standard.removeObject(forKey: "quickFixes.settings")
-            Keychain.delete("quick-fixes.token")
-            return .none
-        }
-        set {
-            UserDefaults.standard.set(newValue.raw, forKey: choiceKey)
-            // The Models page and the pages under it show the pick: they redraw on this.
-            ModelKeys.saved += 1
-        }
+        get { choice(in: .live) }
+        set { setChoice(newValue, in: .live) }
+    }
+
+    /// The decision pick in `storage`'s defaults: its own keys, apart from Chat and every other use.
+    static func choice(in storage: PokiStorage) -> Choice {
+        let defaults = storage.defaults
+        guard let raw = defaults.string(forKey: choiceKey) else { return .none }
+        if let kept = Choice(raw: raw) { return kept }
+        defaults.set(Choice.none.raw, forKey: choiceKey)
+        defaults.removeObject(forKey: "quickFixes.settings")
+        if defaults === UserDefaults.standard { Keychain.delete("quick-fixes.token") }
+        return .none
+    }
+
+    static func setChoice(_ value: Choice, in storage: PokiStorage) {
+        storage.defaults.set(value.raw, forKey: choiceKey)
+        // The Models page and the pages under it show the pick: they redraw on this.
+        ModelKeys.saved += 1
     }
 
     private static let accountProviderKey = "quickFixes.account.provider"
@@ -68,26 +74,29 @@ enum QuickFixes {
 
     /// The account and its model that decide while the pick is an account's (set on the account's
     /// own page, Settings › Models › the account › Decisions).
-    static var accountPick: (provider: ModelProvider, model: String)? {
-        guard let raw = UserDefaults.standard.string(forKey: accountProviderKey), let provider = ModelProvider(rawValue: raw),
-              let model = UserDefaults.standard.string(forKey: accountModelKey), !model.isEmpty else { return nil }
+    static var accountPick: (provider: ModelProvider, model: String)? { accountPick(in: .live) }
+
+    static func accountPick(in storage: PokiStorage) -> (provider: ModelProvider, model: String)? {
+        let defaults = storage.defaults
+        guard let raw = defaults.string(forKey: accountProviderKey), let provider = ModelProvider(rawValue: raw),
+              let model = defaults.string(forKey: accountModelKey), !model.isEmpty else { return nil }
         return (provider, model)
     }
 
     /// The model of `provider` that is the decision model now, if one of its models is.
-    static func accountModel(_ provider: ModelProvider) -> String? {
-        guard choice == .account, let pick = accountPick, pick.provider == provider else { return nil }
+    static func accountModel(_ provider: ModelProvider, in storage: PokiStorage = .live) -> String? {
+        guard choice(in: storage) == .account, let pick = accountPick(in: storage), pick.provider == provider else { return nil }
         return pick.model
     }
 
     /// Picks an account's model as the decision model; nil turns it off when this account's was.
-    static func pickAccount(_ provider: ModelProvider, model: String?) {
+    static func pickAccount(_ provider: ModelProvider, model: String?, in storage: PokiStorage = .live) {
         if let model {
-            UserDefaults.standard.set(provider.rawValue, forKey: accountProviderKey)
-            UserDefaults.standard.set(model, forKey: accountModelKey)
-            choice = .account
-        } else if accountModel(provider) != nil {
-            choice = .none
+            storage.defaults.set(provider.rawValue, forKey: accountProviderKey)
+            storage.defaults.set(model, forKey: accountModelKey)
+            setChoice(.account, in: storage)
+        } else if accountModel(provider, in: storage) != nil {
+            setChoice(.none, in: storage)
         }
     }
 
@@ -105,14 +114,32 @@ enum QuickFixes {
         }
     }
 
-    /// The decider PokiCore asks, read at each run: nil while the pick is Off or cannot run.
+    /// The decider PokiCore asks, read at each run: nil while the pick is Off or cannot run. The
+    /// picked model stays the decision model; a usable Chat model on a different model is wrapped
+    /// around it as an assistant (AuxiliaryDecider) for oversized states, failures and unsettled
+    /// answers. Nothing here changes which model any use has picked.
     static var decider: Decider? {
+        let primary: Decider?
+        var window: Int?
+        var identity: String?
         switch choice {
         case .none: return nil
-        case .apple: return OnDeviceDecisions.apple
-        case .downloaded: return OnDeviceDecisions.downloaded
-        case .account: return accountPick.flatMap { AccountDecisions.decider($0.provider, model: $0.model) }
+        case .apple:
+            primary = OnDeviceDecisions.apple
+            identity = "local|apple"
+        case .downloaded:
+            primary = OnDeviceDecisions.downloaded
+            identity = "local|downloaded"
+        case .account:
+            guard let pick = accountPick else { return nil }
+            primary = AccountDecisions.decider(pick.provider, model: pick.model)
+            window = AccountDecisions.contextWindow(pick.provider, model: pick.model)
+            identity = AccountDecisions.identity(pick.provider, pick.model)
         }
+        guard let primary else { return nil }
+        guard let chat = AccountDecisions.chatDecision(), chat.identity != identity else { return primary }
+        return AuxiliaryDecider(primary: primary, chat: chat.decider, primaryContextWindow: window,
+                               primaryMaxState: (primary as? PromptDecider)?.maxState)
     }
 }
 

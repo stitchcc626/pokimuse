@@ -15,6 +15,7 @@ private final class FakeSignerTransport {
     var holdTeams = false
     private var heldTeams: [CheckedContinuation<Void, Never>] = []
     private(set) var ops: [String] = []
+    private(set) var prepareKinds: [String] = []
 
     init(
         signedIn: Bool = true,
@@ -69,10 +70,11 @@ private final class FakeSignerTransport {
                 "v": [["team_id": "TEAMID1234", "name": "Tester", "kind": "Individual", "is_free": true]],
             ])
         case "prepare":
+            prepareKinds.append(request["kind"] as? String ?? "")
             if let prepareError { throw prepareError }
             return try JSONSerialization.data(withJSONObject: [
                 "v": [
-                    "kind": request["kind"] as? String ?? "update",
+                    "kind": request["kind"] as? String ?? "refresh",
                     "ipa": "/tmp/nonexistent-poki.ipa",
                     "bundle_id": "nz.zheha.poki.TEAMID1234",
                     "version": latestValue["version"] ?? "9.9.9",
@@ -122,24 +124,78 @@ final class SelfSignerTests: XCTestCase {
         for _ in 0..<40 { await Task.yield() }
     }
 
-    func testDueUpdatePreflightsAndResumesWithTheRestoredPhoneConnection() async {
-        let fake = FakeSignerTransport(latestVersion: "99.0.0", latestBuild: "999")
-        let signer = SelfSigner(transport: { req, prog in try await fake.send(req, prog) })
-        var connected = false
-        signer.phone = { connected ? ["host": "10.7.0.1"] : nil }
-        signer.ensurePhoneConnection = { automatic in
-            XCTAssertTrue(automatic)
-            XCTAssertFalse(fake.ops.contains("prepare"), "Signing cannot start while loopback is down")
-            await Task.yield()
-            connected = true
-            return true
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() {
+            try? await Task.sleep(for: .milliseconds(10))
         }
-        await signer.reload()
-        _ = await signer.checkLatest()
+    }
 
-        XCTAssertEqual(fake.ops.filter { $0 == "prepare" }.count, 1)
-        XCTAssertEqual(signer.ready["update"]?.version, "99.0.0")
-        XCTAssertFalse(fake.ops.contains("install"), "Automatic preparation must not install")
+    /// A simulator profile that ends soon, so automatic renewal preparation is due.
+    private func withExpiringSigning(_ body: () async throws -> Void) async rethrows {
+        let key = "pokiSigningDays"
+        let saved = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(0.5, forKey: key)
+        defer {
+            if let saved { UserDefaults.standard.set(saved, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        try await body()
+    }
+
+    func testMaintainPreparesDueRenewalWithoutCheckingForUpdates() async {
+        await withExpiringSigning {
+            let fake = FakeSignerTransport(signedIn: true, latestVersion: "99.0.0", latestBuild: "999")
+            let signer = SelfSigner(transport: { req, prog in try await fake.send(req, prog) })
+            var connected = false
+            signer.phone = { connected ? ["host": "10.7.0.1"] : nil }
+            signer.ensurePhoneConnection = { automatic in
+                XCTAssertTrue(automatic)
+                XCTAssertFalse(fake.ops.contains("prepare"), "Signing cannot start while loopback is down")
+                await Task.yield()
+                connected = true
+                return true
+            }
+            await signer.reload()
+            signer.maintain()
+            await waitUntil { !fake.prepareKinds.isEmpty }
+
+            XCTAssertFalse(fake.ops.contains("check_update"), "maintain must not query the built-in update channel")
+            XCTAssertEqual(fake.prepareKinds, ["refresh"], "maintain only prepares a renewal")
+            XCTAssertEqual(signer.ready["refresh"]?.version, "99.0.0")
+            XCTAssertNil(signer.ready["update"])
+            XCTAssertFalse(fake.ops.contains("install"), "Automatic preparation must not install")
+            XCTAssertNil(signer.latest)
+            XCTAssertFalse(signer.updateAvailable)
+            XCTAssertFalse(signer.updateNotReady)
+        }
+    }
+
+    func testPrepareUpdateIsIgnoredAndNeverReachesTheCore() async {
+        let fake = FakeSignerTransport(signedIn: true, latestVersion: "99.0.0", latestBuild: "999")
+        let signer = SelfSigner(transport: { req, prog in try await fake.send(req, prog) })
+        signer.phone = { ["host": "10.7.0.1"] }
+
+        await signer.prepare(kind: "update")
+        await signer.prepare(kind: "update", automatic: true)
+
+        XCTAssertEqual(fake.ops, [], "update preparation is disabled before any core call")
+        XCTAssertTrue(fake.prepareKinds.isEmpty)
+        XCTAssertNil(signer.ready["update"])
+        XCTAssertNil(signer.next)
+    }
+
+    func testPrepareRefreshStillReachesTheCore() async {
+        let fake = FakeSignerTransport(signedIn: true, latestVersion: "99.0.0", latestBuild: "999")
+        let signer = SelfSigner(transport: { req, prog in try await fake.send(req, prog) })
+        signer.phone = { ["host": "10.7.0.1"] }
+
+        await signer.prepare(kind: "refresh")
+
+        XCTAssertEqual(fake.prepareKinds, ["refresh"])
+        XCTAssertEqual(signer.next?.kind, "refresh")
+        XCTAssertNil(signer.ready["update"])
+        XCTAssertFalse(fake.ops.contains("check_update"))
+        XCTAssertFalse(fake.ops.contains("install"))
     }
 
     func testRenewalInstallStopsWhenFreshPreflightCannotRestoreLoopback() async {
@@ -214,21 +270,19 @@ final class SelfSignerTests: XCTestCase {
         XCTAssertFalse(recovery.failurePending)
     }
 
-    func testMaintainThrottlesChannelChecksEvenWhenSignedInWithLoopback() async {
-        let fake = FakeSignerTransport(signedIn: true, needsCode: false, latestVersion: "0.0.1", latestBuild: "1")
+    func testMaintainNeverChecksForUpdatesAndOnlyPreparesRenewal() async {
+        let fake = FakeSignerTransport(signedIn: true, needsCode: false, latestVersion: "99.0.0", latestBuild: "999")
         let signer = SelfSigner(transport: { req, prog in try await fake.send(req, prog) })
         signer.phone = { ["host": "10.7.0.1"] }
         await signer.reload()
 
-        signer.maintain()
-        await settle()
-        XCTAssertEqual(fake.ops.filter { $0 == "check_update" }.count, 1)
-
-        for _ in 0..<5 {
+        for _ in 0..<3 {
             signer.maintain()
             await settle()
         }
-        XCTAssertEqual(fake.ops.filter { $0 == "check_update" }.count, 1, "repeated foreground or loopback transitions within 3 hours must not re-query the channel")
+        XCTAssertEqual(fake.ops.filter { $0 == "check_update" }.count, 0, "maintain must not query the built-in update channel")
+        XCTAssertTrue(fake.prepareKinds.isEmpty, "no renewal is due without an expiring profile")
+        XCTAssertNil(signer.ready["update"])
     }
 
     func testWaitingForVerificationCodeBlocksBackgroundSigningAndTeamLoads() async {
@@ -239,37 +293,41 @@ final class SelfSignerTests: XCTestCase {
 
         signer.maintain()
         await settle()
-        _ = await signer.checkLatest()
         await signer.loadTeams()
 
         XCTAssertFalse(fake.ops.contains("prepare"), "auto-prepare must stay quiet until the user enters the verification code")
         XCTAssertFalse(fake.ops.contains("teams"), "loading teams must not run while a verification code is pending")
+        XCTAssertFalse(fake.ops.contains("check_update"))
     }
 
-    func testRateLimitedAccountBlocksBackgroundSigningAndFailedAutoPrepareBacksOff() async {
-        let fake = FakeSignerTransport(signedIn: true, needsCode: false, rateLimited: true, latestVersion: "99.0.0", latestBuild: "999")
-        let signer = SelfSigner(transport: { req, prog in try await fake.send(req, prog) })
-        signer.phone = { ["host": "10.7.0.1"] }
-        await signer.reload()
+    func testRateLimitedAccountBlocksBackgroundRenewalAndFailedAutoPrepareBacksOff() async {
+        await withExpiringSigning {
+            let fake = FakeSignerTransport(signedIn: true, needsCode: false, rateLimited: true, latestVersion: "99.0.0", latestBuild: "999")
+            let signer = SelfSigner(transport: { req, prog in try await fake.send(req, prog) })
+            signer.phone = { ["host": "10.7.0.1"] }
+            await signer.reload()
 
-        signer.maintain()
-        await settle()
-        _ = await signer.checkLatest()
-        await signer.loadTeams()
-        XCTAssertFalse(fake.ops.contains("prepare"))
-        XCTAssertFalse(fake.ops.contains("teams"))
+            signer.maintain()
+            await settle()
+            await signer.loadTeams()
+            XCTAssertFalse(fake.ops.contains("prepare"))
+            XCTAssertFalse(fake.ops.contains("teams"))
+            XCTAssertFalse(fake.ops.contains("check_update"))
 
-        fake.statusValue["rate_limited"] = false
-        fake.prepareError = SignerError(message: "Apple has had too many sign-in attempts or codes for this Apple Account.", code: "apple_account_limit")
-        await signer.reload()
+            fake.statusValue["rate_limited"] = false
+            fake.prepareError = SignerError(message: "Apple has had too many sign-in attempts or codes for this Apple Account.", code: "apple_account_limit")
+            await signer.reload()
 
-        _ = await signer.checkLatest()
-        XCTAssertEqual(fake.ops.filter { $0 == "prepare" }.count, 1)
+            signer.maintain()
+            await waitUntil { fake.prepareKinds.count == 1 && signer.lastError != nil }
+            XCTAssertEqual(fake.prepareKinds, ["refresh"])
+            XCTAssertEqual(fake.ops.filter { $0 == "prepare" }.count, 1)
 
-        _ = await signer.checkLatest()
-        signer.maintain()
-        await settle()
-        XCTAssertEqual(fake.ops.filter { $0 == "prepare" }.count, 1, "failed automatic prepare must back off instead of retrying on every foreground wake")
+            signer.maintain()
+            await settle()
+            XCTAssertEqual(fake.ops.filter { $0 == "prepare" }.count, 1, "failed automatic prepare must back off instead of retrying on every foreground wake")
+            XCTAssertFalse(fake.ops.contains("check_update"))
+        }
     }
 
     func testConcurrentLoadTeamsCoalescesIntoSingleBridgeCall() async {
@@ -454,10 +512,10 @@ final class SelfSignerTests: XCTestCase {
         await signer.loadTeams()
         signer.maintain()
         await settle()
-        _ = await signer.checkLatest()
 
         XCTAssertEqual(fake.ops.filter { $0 == "teams" }.count, 0, "loadTeams must not run after keyless 409 verification")
         XCTAssertEqual(fake.ops.filter { $0 == "prepare" }.count, 0, "background renewal must not prepare after keyless 409 verification")
+        XCTAssertEqual(fake.ops.filter { $0 == "check_update" }.count, 0, "background maintenance must not query updates")
         XCTAssertFalse(signer.signedIn, "UI must not present account as signed in when manual re-login is required")
         XCTAssertFalse(signer.needsCodeSheet, "consumed verification code sheet must close")
         XCTAssertTrue(signer.lastError?.lowercased().contains("sign in again") == true)

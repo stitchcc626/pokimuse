@@ -4,9 +4,9 @@ import UserNotifications
 
 /// Poki keeps its own signing, the way Poki Setup does on a computer (PokiLauncher's signer, which is
 /// Poki Setup's Rust core): the Apple Account is signed in here, with anisette from a remote server,
-/// the next build is signed ahead of time (the installed copy for a refresh, the newest release
-/// for an update), and it is installed over the loopback only when the person taps Install
-/// and no task is running, because iOS ends Poki when the new copy lands.
+/// the installed copy is signed ahead of time for a renewal, and it is installed over the loopback
+/// only when the person taps Install and no task is running, because iOS ends Poki when the new
+/// copy lands. Built-in app updates are disabled; the Update Center handles newer versions.
 ///
 /// Secrets (the Apple session, the kept password, the team key, the anisette identity) live only in
 /// the Keychain, after first unlock, on this device.
@@ -55,7 +55,7 @@ final class SelfSigner {
         let profile_expires_at: Int64
         let prepared_at: Int64
         var expires: Date { Date(timeIntervalSince1970: TimeInterval(profile_expires_at)) }
-        var title: String { kind == "update" ? "Poki \(version) (\(build))" : "Refreshed Poki \(version) (\(build))" }
+        var title: String { "Refreshed Poki \(version) (\(build))" }
     }
 
     struct Release: Decodable, Equatable {
@@ -70,20 +70,22 @@ final class SelfSigner {
     static let refreshWithDaysLeft: Double = 3
     /// Home warns, and a notification reminds once a day, when the installed profile has this many days left.
     static let warnWithDaysLeft: Double = 2
-    /// How often Poki looks after its signing by itself while it stays up. Without an Apple Account it
-    /// only looks up the newest build, and no more often than this: GitHub limits unsigned reads per hour.
+    /// How often Poki checks whether a renewal is due while it stays up.
     static let checkEvery: TimeInterval = 3 * 3600
 
     private(set) var status: Status?
     private(set) var teams: [Team] = []
     private(set) var ready: [String: Prepared] = [:]
-    private(set) var latest: Release?
-    private(set) var updateCheckError: String?
+    /// Retained for source compatibility with existing callers; the built-in update channel is disabled.
+    var latest: Release? { nil }
+    /// Retained for source compatibility with existing callers; the built-in update channel is disabled.
+    var updateAvailable: Bool { false }
+    /// Retained for source compatibility with existing callers; the built-in update channel is disabled.
+    var updateNotReady: Bool { false }
     /// What the signer is doing now, for the Setup page.
     private(set) var working: String?
     private(set) var fraction: Double?
     private(set) var lastError: String?
-    private(set) var lastCheck: Date?
     /// When the installed Poki stops opening: its own profile's expiry. Nil when it has none (simulator).
     let expiry: Date? = SelfSigner.installedProfileExpiry() ?? SelfSigner.screenshotExpiry
     /// A free Apple Account's team signed the installed Poki: its profile lasts 7 days, so Poki keeps
@@ -195,29 +197,8 @@ final class SelfSigner {
         try SignerBridge.unwrap(type, from: try await transport(request, progress))
     }
     var daysLeft: Double? { expiry.map { $0.timeIntervalSinceNow / 86_400 } }
-    /// The build Install would put on: an update when one is ready, else a refresh.
-    var next: Prepared? { ready["update"] ?? ready["refresh"] }
-    /// There is a newer Poki than the installed one.
-    var updateAvailable: Bool { latest.map(isNewer) ?? false }
-    /// A newer Poki is out, but no signed copy of it is ready to install yet. Compared by
-    /// version and build, not tag: the rolling releases (app-prealpha-latest, ios-prealpha-latest)
-    /// keep one tag for every build, so a copy prepared from an earlier build has the same tag.
-    var updateNotReady: Bool {
-        guard updateAvailable, let latest else { return false }
-        guard let u = ready["update"] else { return true }
-        return u.version != latest.version || u.build != latest.build
-    }
-    /// Why Poki cannot download the update by itself, when it cannot. Nil when it can.
-    var updateBlocker: String? {
-        guard updateNotReady else { return nil }
-        if !signedIn { return AppLocalization.text(LocalizedStringResource("Sign in to your Apple Account so Poki can download updates automatically, or update Poki using Poki Setup on your Mac.")) }
-        if phone() == nil { return unreachable }
-        return nil
-    }
-    /// How to get the newer Poki from here, or nil when there is none.
-    var updateStep: UpdateStep? { UpdateStep(updateAvailable: updateAvailable, copyReady: !updateNotReady, signedIn: signedIn) }
-    /// The newest build is being looked up now.
-    var lookingUp: Bool { lookup != nil }
+    /// The renewal build Install would put on.
+    var next: Prepared? { ready["refresh"] }
     /// The core's own sign-in server (its anisette DEFAULT_REMOTE), which the page does not spell out.
     static let defaultSignInServer = "https://new.ani.sidestore.io"
     /// The sign-in server the person named, or nil while Poki uses its own.
@@ -259,8 +240,8 @@ final class SelfSigner {
                 log.add("signing", "signer did not start: \(error.localizedDescription)")
             }
         }
-        // Poki stays up in the background while it is on; a check every three hours is plenty for
-        // a 7-day profile.
+        // Poki stays up in the background while it is on; a renewal check every three hours is
+        // plenty for a 7-day profile.
         timer = Timer.scheduledTimer(withTimeInterval: Self.checkEvery, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.maintain() }
         }
@@ -411,14 +392,6 @@ final class SelfSigner {
         await reload()
     }
 
-    /// Follows another release channel and looks up its newest build.
-    func setChannel(_ id: String) async {
-        await run(nil) { _ = try await self.call(["op": "set_channel", "channel": id]) }
-        await reload()
-        latest = nil
-        await checkLatest()
-    }
-
     func setAnisette(_ url: String) async {
         await run(nil) { _ = try await self.call(["op": "set_anisette", "url": url]) }
         await reload()
@@ -428,15 +401,13 @@ final class SelfSigner {
 
     private func loadReady() {
         var found: [String: Prepared] = [:]
-        for kind in ["refresh", "update"] {
-            let url = Self.home.appendingPathComponent("ready/\(kind)/manifest.json")
-            if let data = try? Data(contentsOf: url), let p = try? JSONDecoder().decode(Prepared.self, from: data), FileManager.default.fileExists(atPath: p.ipa) {
-                found[kind] = p
-            }
+        let url = Self.home.appendingPathComponent("ready/refresh/manifest.json")
+        if let data = try? Data(contentsOf: url), let p = try? JSONDecoder().decode(Prepared.self, from: data),
+           p.kind == "refresh", FileManager.default.fileExists(atPath: p.ipa) {
+            found["refresh"] = p
         }
-        // A build that is already on, or older than what is on (Poki Setup installed a newer one
+        // A renewal already on, or older than what is on (Poki Setup installed a newer one
         // meanwhile), has nothing left to give.
-        if let u = found["update"], !isNewer(version: u.version, build: u.build) { found["update"] = nil }
         if let r = found["refresh"], let expiry, r.expires <= expiry.addingTimeInterval(3600) { found["refresh"] = nil }
         ready = found
     }
@@ -447,100 +418,33 @@ final class SelfSigner {
         return true
     }
 
-    static func isMaintainThrottled(lastCheck: Date?, now: Date = .now) -> Bool {
-        guard let lastCheck else { return false }
-        return now.timeIntervalSince(lastCheck) < checkEvery - 60
-    }
-
-    /// At launch, back in front and every few hours: looks up the newest build, so Home and
-    /// Signing & Updates can say an update is out, and prepares what is due. Throttled across foreground and
-    /// loopback transitions, and paused while a 2FA code or rate-limit cooldown is active.
+    /// At launch, back in front and every few hours: prepares a renewal when the installed signing
+    /// profile is close to expiring. Never checks for or prepares app updates. Paused while a 2FA
+    /// code or rate-limit cooldown is active.
     func maintain() {
         guard installFinish == .idle else { return }
         // Not before start() has the signer configured (it calls this itself once it has).
         guard status != nil, !needsCode, !rateLimited else { return }
-        if Self.isMaintainThrottled(lastCheck: lastCheck) {
-            if canPrepare { Task { await prepareDue() } }
-            return
-        }
-        Task { await checkLatest() }
-    }
-
-    /// Looks up the newest build, then prepares what is due. Works without an Apple Account.
-    /// False when the lookup failed.
-    @discardableResult
-    func checkLatest() async -> Bool {
-        let found = await lookUp()
-        await prepareDue()
-        return found
-    }
-
-    /// One lookup at a time: a caller that comes while one runs gets its answer.
-    private var lookup: Task<Bool, Never>?
-
-    /// Asks what the newest build is and prepares nothing. False when the lookup failed.
-    @discardableResult
-    func lookUp() async -> Bool {
-        if let lookup { return await lookup.value }
-        let task = Task { () -> Bool in
-            do {
-                var found = Self.screenshotRelease(installedVersion: installedVersion, installedBuild: installedBuild)
-                if found == nil { found = try await self.decode(Release.self, ["op": "check_update"]) }
-                guard let rel = found else { return false }
-                if rel != latest { log.add("signing", "newest build: \(rel.version) (\(rel.build))") }
-                latest = rel
-                lastCheck = Date()
-                updateCheckError = nil
-                return true
-            } catch {
-                latest = nil
-                updateCheckError = error.localizedDescription
-                log.add("signing", "looking up the newest build: \(error.localizedDescription)")
-                return false
-            }
-        }
-        lookup = task
-        defer { lookup = nil }
-        return await task.value
+        Task { await prepareDue() }
     }
 
     private var canPrepare: Bool { installFinish == .idle && signedIn && !checkingPhoneConnection }
 
-    /// Prepares what is due, by itself: an update when there is a newer Poki, a refresh when
-    /// the installed profile is close to expiring. Never installs.
+    /// Prepares a renewal when the installed profile is close to expiring. Never installs and
+    /// never prepares app updates.
     private func prepareDue() async {
         guard Self.shouldAllowAutoPrepare(canPrepare: canPrepare, needsCode: needsCode, rateLimited: rateLimited, working: working, lastFailure: lastPrepareFailure) else { return }
-        if updateNotReady {
-            await prepare(kind: "update", automatic: true)
-            return
-        }
-        if let days = daysLeft, days <= Self.refreshWithDaysLeft, ready["refresh"] == nil, ready["update"] == nil {
+        if let days = daysLeft, days <= Self.refreshWithDaysLeft, ready["refresh"] == nil {
             await prepare(kind: "refresh", automatic: true)
         }
         remindIfExpiring()
     }
 
-    /// Download and Install Update, in one tap: gets the newest build and signs it, then installs it.
-    /// install() still checks that Poki is idle: with a task running it waits and says why, and the
-    /// downloaded build stays ready for Install Update.
-    func downloadAndInstallUpdate() async {
-        if updateNotReady { await prepare(kind: "update") }
-        guard !updateNotReady, ready["update"] != nil, lastError == nil else { return }
-        await install()
-    }
-
-    func isNewer(_ rel: Release) -> Bool { isNewer(version: rel.version, build: rel.build) }
-
-    func isNewer(version: String, build: String) -> Bool {
-        let installed = (installedVersion, Int(installedBuild) ?? 0)
-        switch version.compare(installed.0, options: .numeric) {
-        case .orderedDescending: return true
-        case .orderedAscending: return false
-        case .orderedSame: return (Int(build) ?? 0) > installed.1
-        }
-    }
-
     func prepare(kind: String, automatic: Bool = false) async {
+        guard kind == "refresh" else {
+            log.add("signing", "ignored prepare for \(kind): built-in updates are disabled")
+            return
+        }
         guard installFinish == .idle, working == nil, !checkingPhoneConnection else { return }
         let account = status?.apple_id
         guard var request = await connectedPhone(automatic: automatic) else { return }
@@ -550,24 +454,24 @@ final class SelfSigner {
         request["automatic"] = automatic
         request["app_path"] = Bundle.main.bundlePath
         request["device_name"] = UIDevice.current.name
-        await run(kind == "update" ? "Preparing the update" : "Preparing a renewal") {
+        await run("Preparing a renewal") {
             let p: Prepared
             do {
                 p = try await self.decode(Prepared.self, request) { [weak self] progress in
                     Task { @MainActor in self?.show(progress) }
                 }
-            } catch where kind == "update" && self.step == "release" {
+            } catch {
                 // The core's sentence names its servers. It goes to the log; the page says what to do.
-                self.log.add("signing", "getting the update: \(error.localizedDescription)")
-                throw SignerError(message: AppLocalization.text(LocalizedStringResource("Poki couldn’t download the update. Check your internet connection and try again.")), code: (error as? SignerError)?.code ?? "")
+                self.log.add("signing", "preparing a renewal: \(error.localizedDescription)")
+                throw SignerError(message: AppLocalization.text(LocalizedStringResource("Poki couldn’t prepare the renewal. Check your internet connection and try again.")), code: (error as? SignerError)?.code ?? "")
             }
             self.lastPrepareFailure = nil
             // Preparing went through Apple's developer portal, so the sign-in works again.
             self.sessionExpired = false
             self.ready[kind] = p
-            self.log.add("signing", "prepared \(kind): \(p.version) (\(p.build)), profile until \(p.expires)")
-            self.notify(title: kind == "update" ? AppLocalization.text(LocalizedStringResource("Poki Update Ready")) : AppLocalization.text(LocalizedStringResource("Poki Renewal Ready")),
-                        body: AppLocalization.text(LocalizedStringResource("Go to Settings > Signing & Updates to install it when Poki isn’t running a task.")))
+            self.log.add("signing", "prepared renewal: \(p.version) (\(p.build)), profile until \(p.expires)")
+            self.notify(title: AppLocalization.text(LocalizedStringResource("Poki Renewal Ready")),
+                        body: AppLocalization.text(LocalizedStringResource("Go to Settings > Signing & Installation to install it when Poki isn’t running a task.")))
         }
         if lastError != nil, automatic || needsCode || rateLimited {
             lastPrepareFailure = Date()
@@ -817,7 +721,7 @@ final class SelfSigner {
         UserDefaults.standard.set(Date(), forKey: key)
         let when = expiry.map { $0.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale)) } ?? ""
         notify(title: AppLocalization.text(LocalizedStringResource("Poki Expires Soon")),
-               body: next != nil ? AppLocalization.text(LocalizedStringResource("Poki’s renewal is ready. Go to Settings > Signing & Updates and tap Install before \(when).")) : AppLocalization.text(LocalizedStringResource("Go to Settings > Signing & Updates to renew Poki before \(when).")))
+        body: next != nil ? AppLocalization.text(LocalizedStringResource("Poki’s renewal is ready. Go to Settings > Signing & Installation and tap Install before \(when).")) : AppLocalization.text(LocalizedStringResource("Go to Settings > Signing & Installation to renew Poki before \(when).")))
     }
 
     /// `-pokiSigningDays 1`: a simulator has no profile, so a screenshot gives Poki one that ends then.
@@ -825,21 +729,6 @@ final class SelfSigner {
         #if targetEnvironment(simulator)
         guard UserDefaults.standard.object(forKey: "pokiSigningDays") != nil else { return nil }
         return Date().addingTimeInterval(UserDefaults.standard.double(forKey: "pokiSigningDays") * 86_400)
-        #else
-        nil
-        #endif
-    }
-
-    /// `-pokiLatest newer|same`: a simulator's screenshots and tests get a build one past the
-    /// installed one, or the installed one, as the newest build instead of the network's.
-    nonisolated private static func screenshotRelease(installedVersion: String, installedBuild: String) -> Release? {
-        #if targetEnvironment(simulator)
-        let build = Int(installedBuild) ?? 0
-        switch UserDefaults.standard.string(forKey: "pokiLatest") {
-        case "newer": return Release(tag: "app-\(installedVersion)-beta.\(build + 1)", version: installedVersion, build: String(build + 1), source: nil, source_notice: nil)
-        case "same": return Release(tag: "app-\(installedVersion)-beta.\(build)", version: installedVersion, build: installedBuild, source: nil, source_notice: nil)
-        default: return nil
-        }
         #else
         nil
         #endif

@@ -119,6 +119,11 @@ struct VoiceView: View {
             let id = ModelCatalog.voiceModelID(for: account, storage: app.storage)
             return ModelCatalog.voiceChoices(for: account, storage: app.storage).first { $0.id == id }?.name ?? id
         }
+        // No live account is on: a Go model picked for Voice is the model Voice dictates to, kept
+        // apart from Chat's model.
+        if let go = ModelUseGoStore.pick(.voice, in: app.storage) {
+            return OpenCodeGoModels.displayName(go.model, providerID: go.provider, storage: app.storage)
+        }
         return voice.bridge == nil ? nil : AppLocalization.text("Voice bridge")
     }
 

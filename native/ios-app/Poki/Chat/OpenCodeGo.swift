@@ -19,6 +19,10 @@ enum OpenCodeGo {
     static let baseURL = "https://opencode.ai/inference/go/openai/v1"
     static let modelsURL = URL(string: "https://opencode.ai/inference/go/v1/models")!
     static let usageURL = URL(string: "https://opencode.ai/inference/go/v1/usage")!
+    /// Go's non-chat model endpoints: System One decisions and OpenAI-compatible embeddings.
+    static let systemOneURL = URL(string: "https://opencode.ai/inference/go/systemone/v1/systemone")!
+    static let decisionsURL = URL(string: "https://opencode.ai/inference/go/openai/v1/decisions")!
+    static let embeddingsURL = URL(string: "https://opencode.ai/inference/go/openai/v1/embeddings")!
     static let defaultModel = "deepseek-v4.1-flash"
     /// The chat models the preset offers before the list is read. Every one is a chat-type model.
     static let suggestedModels = [

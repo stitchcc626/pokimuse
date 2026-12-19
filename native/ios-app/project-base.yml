@@ -46,6 +46,13 @@ targets:
         group: Poki/Debug
       - path: ../../src/data/voice-behavior-spec.json
         buildPhase: resources
+      # Linux sandbox (iSH-ARM64): Alpine rootfs, guest VDSO and the rootfs patch bundle.
+      - path: ../ish/resources/alpine-rootfs.zip
+        buildPhase: resources
+      - path: ../ish/resources/libvdso.so.elf
+        buildPhase: resources
+      - path: ../ish/resources/RootfsPatch.bundle
+        buildPhase: resources
     info:
       path: Poki/Info.plist
       properties:
@@ -148,7 +155,9 @@ targets:
         # PokiLauncher: the Rust static library from native/launcher, built for aarch64-apple-ios
         # before this project (see .github/workflows/ios-app.yml).
         SWIFT_OBJC_BRIDGING_HEADER: Poki/Runtime/Poki-Bridging-Header.h
-        HEADER_SEARCH_PATHS: $(SRCROOT)/../launcher/include $(SRCROOT)/Poki/Native
+        HEADER_SEARCH_PATHS: $(SRCROOT)/../launcher/include $(SRCROOT)/Poki/Native $(SRCROOT)/../ish/include $(SRCROOT)/../ish/include/ish
+        # iSH-ARM64 headers require ISH_INTERNAL and GUEST_ARM64.
+        OTHER_CFLAGS: ['-DISH_INTERNAL=1', '-DGUEST_ARM64=1', '-DENGINE_ASBESTOS=1', '-DKERNEL_ISH=1']
         # The XCTest libraries of the mounted developer disk image, loaded at run time (Poki/Native).
         LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/Frameworks /System/Developer/usr/lib /System/Developer/Library/PrivateFrameworks /System/Developer/Library/Frameworks
         POKI_CODEX_RUST_TARGET: aarch64-apple-ios
@@ -156,7 +165,7 @@ targets:
         LIBRARY_SEARCH_PATHS:
           - $(SRCROOT)/../launcher/target/$(POKI_CODEX_RUST_TARGET)/release
           - $(SRCROOT)/../../build/codex-voice/$(POKI_CODEX_RUST_TARGET)/target/$(POKI_CODEX_RUST_TARGET)/release
-        OTHER_LDFLAGS: [-lpoki_launcher, -lpoki_codex_voice, -lc++, -framework, Security, -framework, SystemConfiguration]
+        OTHER_LDFLAGS: [-lpoki_launcher, -lpoki_codex_voice, -lc++, -framework, Security, -framework, SystemConfiguration, '-Wl,-force_load,$(SRCROOT)/../ish/libs/libish.a', '-Wl,-force_load,$(SRCROOT)/../ish/libs/libish_emu.a', '-Wl,-force_load,$(SRCROOT)/../ish/libs/libfakefs.a', -lsqlite3, -lresolv]
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
   PokiTests:
@@ -174,7 +183,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         # @testable import Poki re-reads the app's bridging header, which includes the launcher's C
         # header and Poki/Native's headers.
-        HEADER_SEARCH_PATHS: $(SRCROOT)/../launcher/include $(SRCROOT)/Poki/Native
+        HEADER_SEARCH_PATHS: $(SRCROOT)/../launcher/include $(SRCROOT)/Poki/Native $(SRCROOT)/../ish/include $(SRCROOT)/../ish/include/ish
   PokiUITests:
     type: bundle.ui-testing
     platform: iOS

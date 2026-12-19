@@ -4,9 +4,10 @@ import XCTest
 
 @MainActor
 final class SigningPageTests: XCTestCase {
-    /// Settings › Signing & Updates and the page under it, read as a person reads them with an update
-    /// waiting and the signing about to end: every word is in Poki's language, and none of them is a
-    /// word only the maintainers use. A release channel's name appears only as a choice on Advanced.
+    /// Settings › Signing & Installation and the page under it, read as a person reads them with the
+    /// signing about to end: every word is in Poki's language, none of them is a word only the
+    /// maintainers use, and no built-in update entry is shown even with the old `-pokiLatest newer`
+    /// simulator hook set. Advanced offers the sign-in server only.
     func testSigningPagesUseThePersonsLanguageAndNoInternalWords() async throws {
         try XCTSkipUnless(Bundle.main.preferredLocalizations.first == "en", "Requires iOS app language English (-AppleLanguages (en))")
         let language = AppLocalization.shared.preference
@@ -24,23 +25,25 @@ final class SigningPageTests: XCTestCase {
             hooks.keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
         }
         let app = AppModel(launcher: FakeLauncher(), pairer: FakePairing())
-        await app.signer.checkLatest()
-        XCTAssertTrue(app.signer.updateAvailable, "the simulator's newer build is known")
         // The core's own answer (its channels and its sign-in server), as the signer asks at launch.
         SignerBridge.installVault()
         try await SignerBridge.call(["op": "configure", "home": SelfSigner.home.path, "device_name": UIDevice.current.name])
         await app.signer.reload()
-        let channels = try XCTUnwrap(app.signer.status, "the signer answers on the simulator").channels.map(\.title)
-        XCTAssertFalse(channels.isEmpty, "the core offers a release channel")
+        XCTAssertNotNil(app.signer.status, "the signer answers on the simulator")
         let output = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("SigningPageEvidence")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
 
         let internalWords = ["Beta", "anisette", "GitHub", "R2", "https://", "headers", "Signing Options", "Set up Poki", "Renew in"]
-        let titles = ["en": "Signing & Updates", "zh-Hans": "安装签名与更新", "zh-Hant": "安裝簽名與更新"]
-        let choices = ["en": ["Release Channel", "Sign-In Server", "Default", "Custom"],
-                       "zh-Hans": ["更新通道", "登录服务器", "默认", "自定义"],
-                       "zh-Hant": ["更新通道", "登入伺服器", "預設", "自訂"]]
+        let titles = ["en": "Signing & Installation", "zh-Hans": "安装与签名", "zh-Hant": "安裝與簽名"]
+        let choices = ["en": ["Sign-In Server", "Default", "Custom"],
+                       "zh-Hans": ["登录服务器", "默认", "自定义"],
+                       "zh-Hant": ["登入伺服器", "預設", "自訂"]]
+        let removedUpdateWords = [
+            "en": ["Latest Version", "Update Ready", "Install Update", "Download and Install Update", "Update Available", "Release Channel", "Sign In to Download the Update"],
+            "zh-Hans": ["最新版本", "更新已就绪", "安装更新", "下载并安装更新", "有可用更新", "更新通道", "登录以下载更新"],
+            "zh-Hant": ["最新版本", "更新已就緒", "安裝更新", "下載並安裝更新", "有可用更新", "更新通道", "登入以下載更新"],
+        ]
         for options in [false, true] {
             for preference in ["en", "zh-Hans", "zh-Hant"] {
                 AppLocalization.shared.preference = preference
@@ -72,12 +75,15 @@ final class SigningPageTests: XCTestCase {
 
                 XCTAssertGreaterThanOrEqual(words.all.count, 4, "\(name): the page shows its rows")
                 if options {
-                    for word in choices[preference]! + channels {
+                    for word in choices[preference]! {
                         XCTAssertTrue(words.all.contains { $0.contains(word) }, "\(name): “\(word)” is on Advanced")
                     }
-                    words.leaveOut(channels)
                 } else {
                     XCTAssertTrue(words.all.contains(titles[preference]!), "\(name): the page has the name of its row in Settings")
+                }
+                for word in removedUpdateWords[preference]! {
+                    let found = words.all.filter { $0.localizedCaseInsensitiveContains(word) }
+                    XCTAssertEqual(found, [], "\(name): “\(word)” must not appear on the signing pages")
                 }
                 for word in internalWords {
                     let found = words.all.filter { $0.localizedCaseInsensitiveContains(word) }
@@ -114,7 +120,7 @@ final class SigningPageTests: XCTestCase {
         XCTAssertEqual(core.received, ["https://ani.second.example"])
     }
 
-    /// ESP-987: with an Apple Account signed in, its row on Signing & Updates stays two short lines whatever
+    /// ESP-987: with an Apple Account signed in, its row on Signing & Installation stays two short lines whatever
     /// the address, where a long address beside the name left the name a strip one letter wide.
     func testTheAppleAccountRowStaysTwoLinesForALongAddress() {
         let addresses = ["zhou.sefu@icloud.com", "long.address.for.layout.checks.2026@example-university.edu"]
@@ -125,11 +131,11 @@ final class SigningPageTests: XCTestCase {
         }
     }
 
-    /// With Apple's saved sign-in expired, Settings says "Sign In Again" beside Signing & Updates. The value
+    /// With Apple's saved sign-in expired, Settings says "Sign In Again" beside Signing & Installation. The value
     /// keeps its width, so the name has to keep its line too.
     func testSettingsKeepsSigningAndUpdatesOnOneLineBesideSignInAgain() {
         let row = UIHostingController(rootView:
-            SettingsRow(title: "Signing & Updates", symbol: "signature", value: "Sign In Again", warns: true))
+            SettingsRow(title: "Signing & Installation", symbol: "signature", value: "Sign In Again", warns: true))
         XCTAssertLessThan(row.sizeThatFits(in: CGSize(width: 321, height: 2_000)).height, 60)
     }
 

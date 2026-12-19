@@ -1382,6 +1382,10 @@ final class VoiceModel {
         }
         if VoiceDirect.apiKey(in: storage) != nil { return AppLocalization.text(LocalizedStringResource("Your OpenAI key, straight from this iPhone")) }
         if let bridge { return AppLocalization.text(LocalizedStringResource("Voice bridge at \(bridge.display)")) }
+        if let go = ModelUseGoStore.pick(.voice, in: storage) {
+            let name = OpenCodeGoModels.displayName(go.model, providerID: go.provider, storage: storage)
+            return AppLocalization.text(LocalizedStringResource("Dictation to \(name); Poki reads the answer aloud"))
+        }
         if VoiceDirect.canDictate(in: storage) { return AppLocalization.text(LocalizedStringResource("Dictation to \(ModelKeys.selectedModelName(in: storage)); Poki reads the answer aloud")) }
         return AppLocalization.text(LocalizedStringResource("Not set up"))
     }

@@ -74,7 +74,7 @@ struct CustomProviderDetail: View {
 
                 if OpenCodeGo.isGo(provider) {
                     Section {
-                        ForEach(OpenCodeGoModels.chatModels(providerID: id).prefix(10), id: \.id) { model in
+                        ForEach(OpenCodeGoModels.chatModels(providerID: id), id: \.id) { model in
                             LabeledContent {
                                 Text(verbatim: routeLabel(for: model.id)).foregroundStyle(Color(.secondaryLabel))
                             } label: {

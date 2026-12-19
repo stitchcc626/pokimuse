@@ -590,7 +590,13 @@ final class ChatModel {
     /// A task Voice dictation sends: Voice waits for the task's end to speak the reply, and nobody looks
     /// at the chat to answer a question, so the model gets neither ask_user nor the prompt that asks.
     func send(spoken text: String) {
-        send(text, again: false, asking: false)
+        // Voice may have its own OpenCode Go model, apart from Chat. Only this voice-originated
+        // turn uses it; the chat's own model and settings stay untouched.
+        var voiceModel: (provider: ModelProvider, model: String)?
+        if let go = ModelUseGoStore.pick(.voice, in: .live), CustomProviders.key(go.provider) != nil {
+            voiceModel = (.custom, CustomProviders.choiceID(go.provider, go.model))
+        }
+        send(text, again: false, asking: false, voiceModel: voiceModel)
     }
 
     var countedScrollQuestion: UUID? {
@@ -679,7 +685,7 @@ final class ChatModel {
 
     private func send(_ text: String, again: Bool, thumbnails: [Data] = [], documents: [ChatTextDocument] = [],
                       inSplitView: Bool = false, chooseWorkspace: Bool = false, replyingTo: UUID? = nil,
-                      asking: Bool = true) {
+                      asking: Bool = true, voiceModel: (provider: ModelProvider, model: String)? = nil) {
         if let message = app.signer.installMessage {
             add(.note(.problem(message)))
             return
@@ -724,7 +730,7 @@ final class ChatModel {
                 self.lastImages = capturedImages
                 guard let prepared = self.prepareSend(text, again: again, thumbnails: thumbnails, documents: documents,
                                                       inSplitView: inSplitView, chooseWorkspace: chooseWorkspace,
-                                                      replyingTo: replyingTo, asking: asking) else {
+                                                      replyingTo: replyingTo, asking: asking, voiceModel: voiceModel) else {
                     self.running = false
                     self.awaitingModel = false
                     return
@@ -735,7 +741,7 @@ final class ChatModel {
         }
         guard let prepared = prepareSend(text, again: again, thumbnails: thumbnails, documents: documents,
                                          inSplitView: inSplitView, chooseWorkspace: chooseWorkspace,
-                                         replyingTo: replyingTo, asking: asking) else { return }
+                                         replyingTo: replyingTo, asking: asking, voiceModel: voiceModel) else { return }
         running = true
         awaitingModel = !app.hasVisibleDuoCompanion
         stopAsked = false
@@ -767,7 +773,7 @@ final class ChatModel {
 
     private func prepareSend(_ text: String, again: Bool, thumbnails: [Data], documents: [ChatTextDocument],
                              inSplitView: Bool, chooseWorkspace: Bool, replyingTo: UUID?,
-                             asking: Bool = true) -> PreparedSend? {
+                             asking: Bool = true, voiceModel: (provider: ModelProvider, model: String)? = nil) -> PreparedSend? {
         expireAskingQuestions()
         let replyRequestID = replyingTo.flatMap { $0 == countedScrollQuestion ? entries.last?.countedScrollRequestID : nil }
         let previousRequest = again ? entries.last(where: { if case .you = $0.kind { true } else { false } }) : nil
@@ -845,16 +851,16 @@ final class ChatModel {
         lastSplitViewLayout = nil
         waitingForSplitView = false
         if kind == .poki { Haptics.sent() }
-        let provider = ModelKeys.selectedProvider
-        let key = ModelKeys.key(provider)
-        let available = provider.signsIn ? ChatGPTAccount.signedIn : key != nil || provider == .custom && ModelKeys.hasUsableKey
+        let provider = voiceModel?.provider ?? ModelKeys.selectedProvider
+        let key = voiceModel == nil ? ModelKeys.key(provider) : nil
+        let available = voiceModel != nil || (provider.signsIn ? ChatGPTAccount.signedIn : key != nil || provider == .custom && ModelKeys.hasUsableKey)
         guard provider.wired, available else {
             add(.poki(provider.signsIn ? AppLocalization.text(LocalizedStringResource("Sign in to ChatGPT first. Open Settings, then Models."))
                                        : AppLocalization.text(LocalizedStringResource("Add a model key first. Open Settings, then Models."))))
             return nil
         }
         let runSession = sessionID
-        let model = ModelKeys.selectedModel
+        let model = voiceModel?.model ?? ModelKeys.selectedModel
         let quickRequest = SpeedOptions.instant && kind == .poki && asking && !again && !inSplitView && !app.hasVisibleDuoCompanion
             && replyingTo == nil && continuation == nil && countedScroll == nil && thumbnails.isEmpty && documents.isEmpty && lastImages.isEmpty
             && !Self.direct ? QuickRequest.match(text) : nil

@@ -116,7 +116,7 @@ struct SessionExpiredLabel: View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Apple Sign-In Expired").font(Prominent.font(.headline, .semibold))
-                Text("Poki signs itself with your Apple Account to renew and update without a Mac. Sign in again to keep that working.")
+                Text("Poki signs itself with your Apple Account to renew without a Mac. Sign in again to keep that working.")
                     .font(.allo(.subheadline)).foregroundStyle(Color(.secondaryLabel))
             }
         } icon: {
@@ -125,7 +125,7 @@ struct SessionExpiredLabel: View {
     }
 }
 
-/// The Apple Account as a page of its own under Signing & Updates.
+/// The Apple Account as a page of its own under Signing & Installation.
 struct AppleAccountPage: View {
     var body: some View {
         Form { AccountPage() }
@@ -162,16 +162,6 @@ struct SignerActivityRows: View {
             // The signer's words are English; those the strings table knows are shown in the owner's language.
             Section { problem(Text(verbatim: local(error))) }
         }
-        // The core's own sentences name its servers. They are in the log; the page says what to do.
-        if signer.updateCheckError != nil {
-            Section { problem(Text("Poki couldn’t check for updates. Check your internet connection and try again.")) }
-        } else if signer.latest?.source_notice != nil {
-            Section {
-                Label { Text("The primary download server is unavailable. Poki is using a backup server for this update.") } icon: { Image(systemName: "info.circle") }
-                    .labelStyle(.titleAndIcon)
-                    .foregroundStyle(Color(.secondaryLabel))
-            }
-        }
     }
 
     /// The signer's words are English; those the strings table knows are shown in Poki's language.
@@ -184,22 +174,14 @@ struct SignerActivityRows: View {
     }
 }
 
-/// Settings › Signing & Updates: the installed Poki and the newest one, when its signing ends, the
-/// update or the renewal to install, and the way to the Apple Account and to Advanced.
+/// Settings › Signing & Installation: the installed Poki, when its signing ends, the renewal to
+/// install, and the way to the Apple Account and to Advanced. New versions come from the Update
+/// Center, never from this page.
 struct SigningUpdatesPage: View {
-    @Environment(AppModel.self) private var model
-
     var body: some View {
         List { SigningSection() }
-            .navigationTitle(AppLocalization.text("Signing & Updates"))
+            .navigationTitle(AppLocalization.text("Signing & Installation"))
             .navigationBarTitleDisplayMode(.inline)
-            // The page says what the newest Poki is, so it looks it up when it opens. It only looks:
-            // downloading starts from the button, or from the signer's own rounds.
-            .task {
-                let signer = model.signer
-                if signer.latest != nil, let last = signer.lastCheck, Date().timeIntervalSince(last) < 60 { return }
-                await signer.lookUp()
-            }
     }
 }
 
@@ -219,7 +201,7 @@ struct AppleAccountRow: View {
     }
 }
 
-/// The rows of Signing & Updates. Setup's checklist shows them too.
+/// The rows of Signing & Installation. Setup's checklist shows them too.
 struct SigningSection: View {
     @Environment(AppModel.self) private var model
     private var signer: SelfSigner { model.signer }
@@ -227,40 +209,21 @@ struct SigningSection: View {
     var body: some View {
         Section {
             SettingsRow(title: "Version", symbol: "info", value: "\(signer.installedVersion) (\(signer.installedBuild))")
-            if let latest = signer.latest {
-                let newer = signer.isNewer(latest)
-                SettingsRow(title: "Latest Version", symbol: "sparkles",
-                            value: newer ? "\(latest.version) (\(latest.build))" : AppLocalization.text(LocalizedStringResource("Up to Date")), warns: newer)
-            } else if signer.lookingUp {
-                SettingsRow(title: "Latest Version", symbol: "sparkles", value: AppLocalization.text(LocalizedStringResource("Checking…")))
-            } else if signer.updateCheckError != nil {
-                SettingsRow(title: "Latest Version", symbol: "sparkles", value: AppLocalization.text(LocalizedStringResource("Unable to Check")))
-            }
             SignedUntilRow(expiry: signer.expiry, countdownColor: countdownColor)
-            if !signer.updateNotReady, let next = signer.next {
-                SettingsRow(title: next.kind == "update" ? "Update Ready" : "Renewal Ready", symbol: "checkmark.seal",
-                            value: next.kind == "update" ? "\(next.version) (\(next.build))"
-                                : AppLocalization.text(LocalizedStringResource("Until \(next.expires.formatted(.dateTime.month(.abbreviated).day().year().locale(AppLocalization.locale)))")))
+            if let next = signer.next {
+                SettingsRow(title: "Renewal Ready", symbol: "checkmark.seal",
+                            value: AppLocalization.text(LocalizedStringResource("Until \(next.expires.formatted(.dateTime.month(.abbreviated).day().year().locale(AppLocalization.locale)))")))
             }
         }
 
-        // The actions under what they act on. A newer build not yet downloaded comes first: one tap
-        // downloads and installs it (or, without an Apple Account, opens the sign-in).
+        // Renewal actions only: install a prepared renewal, or prepare one now. New versions come
+        // from the Update Center.
         Section {
-            switch signer.updateStep {
-            case .download:
-                SignerAction(signer: signer, title: "Download and Install Update", systemImage: "arrow.down") { await signer.downloadAndInstallUpdate() }
-            case .signIn:
-                NavigationLink { AppleAccountPage() } label: {
-                    SettingsLabel("Sign In to Download the Update", systemImage: "person.badge.plus")
-                }
-            case .install, nil:
-                if let next = signer.next {
-                    // Idle is partly time (a minute since the last agent step), which nothing observes, so
-                    // the row looks again every few seconds instead of staying as it was first drawn.
-                    TimelineView(.periodic(from: .now, by: 5)) { _ in
-                        SignerAction(signer: signer, title: next.kind == "update" ? "Install Update" : "Install Renewal", systemImage: "arrow.down.app") { await signer.install() }
-                    }
+            if signer.next != nil {
+                // Idle is partly time (a minute since the last agent step), which nothing observes, so
+                // the row looks again every few seconds instead of staying as it was first drawn.
+                TimelineView(.periodic(from: .now, by: 5)) { _ in
+                    SignerAction(signer: signer, title: "Install Renewal", systemImage: "arrow.down.app") { await signer.install() }
                 }
             }
             if signer.needsCode {
@@ -281,24 +244,17 @@ struct SigningSection: View {
         }
 
         Section {
-            // While the update asks for the sign-in, its row above opens this same page: a second
-            // "Not Signed In" here said it twice (Nov 20 2026).
-            if signer.updateStep != .signIn {
-                NavigationLink { AppleAccountPage() } label: {
-                    AppleAccountRow(appleID: signer.signedIn ? signer.status?.apple_id : nil, signedIn: signer.signedIn)
-                }
+            NavigationLink { AppleAccountPage() } label: {
+                AppleAccountRow(appleID: signer.signedIn ? signer.status?.apple_id : nil, signedIn: signer.signedIn)
             }
             NavigationLink { SigningOptionsPage() } label: {
                 SettingsRow(title: "Advanced", symbol: "slider.horizontal.3")
             }
         } footer: {
-            // While the update itself asks for the sign-in, the footer above already says why.
-            if signer.updateStep != .signIn {
-                Group {
-                    Text("Optional. To renew Poki without a Mac, sign in to your Apple Account here.")
-                }
-                .settingsFooter()
+            Group {
+                Text("Optional. To renew Poki without a Mac, sign in to your Apple Account here.")
             }
+            .settingsFooter()
         }
         SignerActivityRows(signer: signer)
     }
@@ -310,14 +266,13 @@ struct SigningSection: View {
     }
 
     private var footer: String {
-        if let blocker = signer.updateBlocker { return blocker }
         if !signer.signedIn { return AppLocalization.text(LocalizedStringResource("Poki Setup on your Mac renews Poki when this iPhone is connected.")) }
         if signer.next != nil {
             return model.signingIdle
                 ? AppLocalization.text(LocalizedStringResource("Installing closes Poki for a moment. Your chats and setup stay."))
                 : (model.signingBusyReason ?? "") + " " + AppLocalization.text(LocalizedStringResource("Install is available when Poki isn’t running a task."))
         }
-        return AppLocalization.text(LocalizedStringResource("Poki automatically prepares a renewal \(Int(SelfSigner.refreshWithDaysLeft)) days before signing expires, or prepares an update when one is available. Nothing is installed until you tap Install."))
+        return AppLocalization.text(LocalizedStringResource("Poki automatically prepares a renewal \(Int(SelfSigner.refreshWithDaysLeft)) days before signing expires. Nothing is installed until you tap Install."))
     }
 }
 
@@ -356,7 +311,8 @@ private struct SignedUntilRow: View {
     }
 }
 
-/// What the Signing & Updates page offers when there is a newer Poki.
+/// Retained for source compatibility with existing tests; the Signing page no longer offers app
+/// updates, and built-in update checks are disabled.
 enum UpdateStep: Equatable {
     /// One tap downloads it, signs it and installs it.
     case download
@@ -400,9 +356,8 @@ struct ExpiryWarning {
     }
 }
 
-/// Signing & Updates › Advanced: the release channel Poki follows, and the server that helps Poki
-/// sign in to the Apple Account (the core's anisette server). Poki's own server is used until the
-/// person names another.
+/// Signing & Installation › Advanced: the server that helps Poki sign in to the Apple Account
+/// (the core's anisette server). Poki's own server is used until the person names another.
 struct SigningOptionsPage: View {
     @Environment(AppModel.self) private var model
     @State private var address = ""
@@ -416,25 +371,6 @@ struct SigningOptionsPage: View {
 
     var body: some View {
         List {
-            if let status = signer.status, !status.channels.isEmpty {
-                Section {
-                    ForEach(status.channels) { channel in
-                        ChoiceRow(title: Text(verbatim: channel.title), selected: channel.id == status.channel) {
-                            if channel.id != status.channel { Task { await signer.setChannel(channel.id) } }
-                        }
-                    }
-                } header: {
-                    Group {
-                        SettingsHeader("Release Channel")
-                    }
-                    .settingsHeader()
-                } footer: {
-                    Group {
-                        Text("Poki receives updates from the selected release channel.")
-                    }
-                    .settingsFooter()
-                }
-            }
             Section {
                 ChoiceRow(title: Text("Default"), selected: saved == nil) {
                     entering = false

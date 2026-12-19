@@ -24,8 +24,12 @@ import Observation
         self.defaults = defaults
         self.appGroupDefaults = appGroupDefaults
         self.cache = LocalizationCache(supported: Self.languages)
-        let saved = defaults.string(forKey: Self.key) ?? Self.system
-        preference = Self.languages.contains(saved) ? saved : Self.system
+        // Chinese users are the default audience: with no saved preference, start in Simplified
+        // Chinese. An explicit choice of system/English/other languages still wins (the Settings
+        // Language page writes it to `uiLanguage`).
+        let fallback = Self.languages.contains("zh-Hans") ? "zh-Hans" : Self.system
+        let saved = defaults.string(forKey: Self.key) ?? fallback
+        preference = (saved == Self.system || Self.languages.contains(saved)) ? saved : fallback
     }
 
     /// Adding a bundled localization makes it available here without another language-specific case.

@@ -1,4 +1,5 @@
 import Foundation
+import PiSwiftAI
 import PokiCore
 
 /// Which model writes Senses insights: interests from the summaries, the pills' actions, and answers
@@ -6,10 +7,12 @@ import PokiCore
 /// creation/senses insight agent can be chosen by the user to be either their first choice online
 /// model or local model").
 ///
-/// On This iPhone is Apple's on-device model, and the default. Chat Model is the model the owner
-/// picked for Poki's chat, with their own key: what it reads (summaries, screen titles) then goes to
-/// that provider. Counting habits needs no model at all, and the check before anything goes to Poki's
-/// chat (SensesContext) always runs on this iPhone, whichever is chosen.
+/// On This iPhone is Apple's on-device model, and the default. Online insights use the OpenCode Go
+/// model the owner picks for Senses, stored under Senses' own keys with that provider's key: what it
+/// reads (summaries, screen titles) then goes to that provider. It never follows the Chat model:
+/// with no Go pick of its own, Senses uses the model on this iPhone. Counting habits needs no model
+/// at all, and the check before anything goes to Poki's chat (SensesContext) always runs on this
+/// iPhone, whichever is chosen.
 enum SensesInsightModel: String, CaseIterable, Identifiable {
     case onDevice, chat
     var id: String { rawValue }
@@ -19,59 +22,74 @@ enum SensesInsightModel: String, CaseIterable, Identifiable {
 enum SensesModel {
     static var choice: SensesInsightModel { SensesUse.shared.insightModel }
 
-    /// Whether the chosen model can answer now.
-    static var available: Bool {
-        switch choice {
-        case .onDevice: BacktapeWriter.available
-        case .chat: ModelKeys.hasUsableKey && ModelKeys.selectedProvider.piModel(ModelKeys.selectedModel) != nil
-        }
+    /// The insight path saved for `storage`: online (Senses' own Go model) or the local model.
+    static func choice(in storage: PokiStorage) -> SensesInsightModel {
+        storage.defaults.string(forKey: "senses.insightModel").flatMap(SensesInsightModel.init(rawValue:)) ?? .onDevice
     }
 
-    /// Senses' online insights are chosen to run on the Chat model and the Chat model is an OpenCode
-    /// Go model. The Models page's Senses picker then shows that Go model as the one in use.
+    /// The OpenCode Go model picked for Senses on its own, apart from the Chat model.
+    static func goPick(in storage: PokiStorage = .live) -> (provider: UUID, model: String)? {
+        ModelUseGoStore.pick(.senses, in: storage)
+    }
+
+    /// Whether Senses' online insights run on their own Go pick.
     static func isUsingGoModel(in storage: PokiStorage = .live) -> Bool {
-        guard choice == .chat else { return false }
-        let provider = ModelKeys.selectedProvider(in: storage)
-        guard provider == .custom, let parsed = CustomProviders.parse(ModelKeys.selectedModel(in: storage)),
-              let custom = CustomProviders.provider(parsed.provider, storage: storage), OpenCodeGo.isGo(custom) else { return false }
-        return OpenCodeGoModels.isChatModel(parsed.model, providerID: custom.id, storage: storage)
+        choice(in: storage) == .chat && goPick(in: storage) != nil
     }
 
-    /// Picks an OpenCode Go model for Senses. Senses' online insights run on the Chat model, so this
-    /// makes the Go model the chat's model too and turns the Chat Model insight path on. Returns false
-    /// when the provider or model is not an OpenCode Go chat model.
+    static var available: Bool { available(in: .live) }
+
+    /// Whether the chosen model can answer now. With no Go pick of its own, Senses stays on the
+    /// local model and never follows the Chat model.
+    static func available(in storage: PokiStorage = .live) -> Bool {
+        if choice(in: storage) == .chat, let go = goPick(in: storage) {
+            return goModel(go, in: storage) != nil
+        }
+        return BacktapeWriter.available
+    }
+
+    /// Picks an OpenCode Go model for Senses alone; Chat keeps its model. Returns false when the
+    /// provider or model is not an OpenCode Go chat model.
     @discardableResult
-    @MainActor static func useGoModel(providerID: UUID, model: String, in storage: PokiStorage = .live) -> Bool {
+    static func useGoModel(providerID: UUID, model: String, in storage: PokiStorage = .live) -> Bool {
         guard let custom = CustomProviders.provider(providerID, storage: storage), OpenCodeGo.isGo(custom),
               OpenCodeGoModels.isChatModel(model, providerID: providerID, storage: storage) else { return false }
-        ModelKeys.choose(.custom, model: CustomProviders.choiceID(providerID, model), in: storage)
-        SensesUse.shared.insightModel = .chat
+        ModelUseGoStore.set(.senses, provider: providerID, model: model, in: storage)
+        storage.defaults.set(SensesInsightModel.chat.rawValue, forKey: "senses.insightModel")
+        if storage.defaults === UserDefaults.standard { SensesUse.shared.insightModel = .chat }
         ModelKeys.saved += 1
         return true
     }
 
-    /// One answer from the chosen model, or nil.
-    static func ask(_ text: String, instructions: String, using insightModel: SensesInsightModel? = nil) async -> String? {
-        switch insightModel ?? choice {
-        case .onDevice:
-            return await BacktapeWriter.ask(text, instructions: instructions)
-        case .chat:
-            let provider = ModelKeys.selectedProvider
-            guard ModelKeys.hasUsableKey, let model = provider.piModel(ModelKeys.selectedModel) else {
-                AppLog.shared.add("history", "senses insight: the chat model is not usable")
+    /// The pi model of Senses' own Go pick, with the Go provider's key in the keychain.
+    private static func goModel(_ go: (provider: UUID, model: String), in storage: PokiStorage) -> Model? {
+        guard let custom = CustomProviders.provider(go.provider, storage: storage), OpenCodeGo.isGo(custom),
+              let key = CustomProviders.key(go.provider, storage: storage), !key.isEmpty else { return nil }
+        return OpenCodeGoRouting.piModel(modelID: go.model, provider: custom, storage: storage)
+    }
+
+    /// One answer from the chosen model, or nil. A Go model picked for Senses answers through the
+    /// chat pipeline; with no pick of its own (or the local model chosen) the model on this iPhone
+    /// answers, never the Chat model.
+    static func ask(_ text: String, instructions: String, using insightModel: SensesInsightModel? = nil, in storage: PokiStorage = .live) async -> String? {
+        let mode = insightModel ?? choice(in: storage)
+        if mode == .chat, let go = goPick(in: storage) {
+            guard let model = goModel(go, in: storage) else {
+                AppLog.shared.add("history", "senses insight: the Senses Go model is not usable")
                 return nil
             }
-            let loop = PiLoop(provider: provider, model: model, tools: []) { _ in .init(text: "No tools.", jpeg: nil, isError: true) }
+            let loop = PiLoop(provider: .custom, model: model, tools: []) { _ in .init(text: "No tools.", jpeg: nil, isError: true) }
             let reply = Reply()
             let outcome = await loop.run(text, instructions: instructions, maxTurns: 1) { said in
                 if reply.text == nil { reply.text = said }
             }
             guard outcome == .done, let said = reply.text else {
-                AppLog.shared.add("history", "senses insight: the chat model did not answer")
+                AppLog.shared.add("history", "senses insight: the Senses Go model did not answer")
                 return nil
             }
             return said
         }
+        return await BacktapeWriter.ask(text, instructions: instructions)
     }
 
     @MainActor private final class Reply { var text: String? }

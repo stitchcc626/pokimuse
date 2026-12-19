@@ -193,7 +193,7 @@ struct PokiDetailsView: View {
                     }
                     .accessibilityIdentifier("details.searchConversations")
                     NavigationLink(value: DetailsRoute.updates) {
-                        SettingsRow(title: "Signing & Updates", symbol: "signature", value: updatesValue, warns: updateWaits)
+                        SettingsRow(title: "Signing & Installation", symbol: "signature", value: updatesValue, warns: updateWaits)
                     }
                     .accessibilityIdentifier("moreSettings.updates")
                     SettingsNotificationsRow()
@@ -404,12 +404,12 @@ struct PokiDetailsView: View {
         return AppLocalization.text(model.autoUnlock.enabled ? LocalizedStringResource("On") : LocalizedStringResource("Off"))
     }
 
-    private var updateWaits: Bool { !isSample && (model.signer.sessionExpired || model.signer.updateNotReady || model.signer.next?.kind == "update") }
-    /// The version is the page's last line, so the row only speaks up when an update waits, or when
-    /// Apple's sign-in ran out and nothing renews until the owner signs in again.
+    private var updateWaits: Bool { !isSample && model.signer.sessionExpired }
+    /// The row only speaks up when Apple's sign-in ran out and nothing renews until the owner signs
+    /// in again. Updates come from the Update Center, never from the signing page.
     private var updatesValue: String? {
         if !isSample, model.signer.sessionExpired { return AppLocalization.text(LocalizedStringResource("Sign In Again")) }
-        return updateWaits ? AppLocalization.text(LocalizedStringResource("Update Available")) : nil
+        return nil
     }
 
     @AppStorage(Appearance.key) private var appearanceChoice = Appearance.automatic.rawValue

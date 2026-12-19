@@ -1,0 +1,47 @@
+diff --git a/asbestos/guest-arm64/gadgets-aarch64/bits.S b/asbestos/guest-arm64/gadgets-aarch64/bits.S
+index fdc8f22..b100d88 100644
+--- a/asbestos/guest-arm64/gadgets-aarch64/bits.S
++++ b/asbestos/guest-arm64/gadgets-aarch64/bits.S
+@@ -102,24 +102,6 @@
+     sxth w0, w0
+     mov _tmp, x0
+     gret
+-
+-// SXTW Xd, Wn - Sign extend word
+-.gadget sxtw
+-    sxtw _tmp, w0
+-    gret
+-
+-// UXTB Xd, Wn - Zero extend byte
+-.gadget uxtb
+-    uxtb w0, w0
+-    mov _tmp, x0
+-    gret
+-
+-// UXTH Xd, Wn - Zero extend halfword
+-.gadget uxth
+-    uxth w0, w0
+-    mov _tmp, x0
+-    gret
+-
+ /*
+  * Bit counting operations
+  */
+@@ -158,12 +140,6 @@
+ .gadget rev64
+     rev _tmp, _tmp
+     gret
+-
+-.gadget rev32
+-    rev w0, w0
+-    mov _tmp, x0
+-    gret
+-
+ // REV16 Xd, Xn - Reverse bytes in halfwords
+ .gadget rev16_64
+     rev16 _tmp, _tmp
+@@ -178,3 +154,4 @@
+ .gadget rev32_64
+     rev32 _tmp, _tmp
+     gret
++
