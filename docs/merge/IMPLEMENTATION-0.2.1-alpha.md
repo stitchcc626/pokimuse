@@ -1,4 +1,4 @@
-﻿# pokimuse 0.2.1-alpha 实现、根因与验证记录
+# pokimuse 0.2.1-alpha 实现、根因与验证记录
 
 - 基线：`47520ad`（0.2.0-alpha 第二轮修复）；分支 `pokimuse`。
 - 版本：`0.2.1-alpha`（build 2）；WSL Ubuntu 22.04 / simbox / x86sim，Release arm64 无签名。
@@ -51,7 +51,9 @@
 
 **证据**
 - 发布前：`ATTEMPTS=gitee:返回空列表 | github:返回空列表`、`RELATION=noRelease`。
-- 发布后：PENDING_LIVE_UPDATE_DETAIL。
+- 发布：GitHub Release id 489349224（`v0.2.1-alpha`，prerelease=true，资产 `PokiMuse-0.2.1-alpha.ipa` 81,482,312 B、`BUILD-INFO.json` 528 B）；Gitee Release id 1481425（`v0.2.1-alpha`，prerelease=true，同名资产 URL `https://gitee.com/stitchxin/pokimuse/releases/download/v0.2.1-alpha/...`）；两端 IPA HEAD 200。
+- `verify-updates-live.swift`（最终源码 WSL 编译）：`SOURCE=gitee COUNT=1`、`ATTEMPT gitee: 成功（1 个版本）`、`LATEST_TAG=v0.2.1-alpha`、`VERSION=0.2.1-alpha`、`PRERELEASE=true`、`IPA_URL_ALLOWED=true`、`BUILD_INFO VERSION=0.2.1-alpha BUILD=2 SIZE=81482312 SHA256=4a383675…62d94c`；`INSTALLED=0.2.0 (1) RELATION=updateAvailable SUMMARY=发现新版本 HAS_UPDATE=true`；`AFTER_INSTALL=0.2.1-alpha (2) RELATION=upToDate SUMMARY=已是最新版本`；`UPDATE_LIVE_OK`（exit 0）。
+- `verify-updates-model-live.swift`（应用真实 `PokimuseUpdatesModel`，最终源码 WSL 编译）：`SOURCE=gitee HAS_LOADED=true LOADING=false`、`LATEST=v0.2.1-alpha`、`IPA_ASSET=PokiMuse-0.2.1-alpha.ipa`、`BUILD_INFO_ASSETS=["BUILD-INFO.json"]`、`BUILD_INFOS=["0.2.1-alpha build 2"] ERRORS=0`；`INSTALLED=0.2.0(1) RELATION=updateAvailable SUMMARY=发现新版本 HAS_UPDATE=true`、`LOAD_ERROR=nil LAST_CHECKED=2026-12-19T18:47:03Z`、`MODEL_UPDATE_OK`；`INSTALLED=0.2.1-alpha(2) RELATION=upToDate SUMMARY=已是最新版本 HAS_UPDATE=false`、`MODEL_STATE_OK`（均 exit 0）。
 - 离线测试 `PokimuseUpdatesTests` 新增：0.2.0(1) vs 0.2.1-alpha → updateAvailable；同版本 build 1→2；upToDate/installedNewer；refresh 自动加载 BUILD-INFO 与缓存复用；BUILD-INFO 失败不阻断；无 Release 状态。
 
 ### 3. 决策/快速打开失败反复提示（G3）
@@ -93,18 +95,21 @@
 ## 构建与产物
 
 - 最终命令：`POKIMUSE_VERSION=0.2.1-alpha POKIMUSE_CHANNEL=alpha POKIMUSE_BUILD_NUMBER=2 bash tools/pokimuse-build/build-ipa.sh`
-- - `xcodebuild`：`BUILD SUCCEEDED=1`、`LM_SKIP_METADATA_EXTRACTION`=0、`grep error:`=0；构建日志 921 行；App Intents 12 actions / 2 App Shortcuts，Widget 9 actions。
-- - `verify-ipa.sh`：`IPA_VERIFY_OK`、CFBundleIdentifier=io.github.stitchcc626.pokimuse、CFBundleShortVersionString=0.2.1-alpha、CFBundleVersion=2、arm64、signature=none；IPA 81,482,312 B，SHA-256 `4a3836756585019b1e87437ac57027f8f5b89ada383573afbad3b6560f62d94c`。
+- `xcodebuild`：`BUILD SUCCEEDED=1`、`LM_SKIP_METADATA_EXTRACTION`=0、`grep error:`=0；构建日志 921 行；App Intents 12 actions / 2 App Shortcuts，Widget 9 actions。
+- `verify-ipa.sh`：`IPA_VERIFY_OK`、CFBundleIdentifier=io.github.stitchcc626.pokimuse、CFBundleShortVersionString=0.2.1-alpha、CFBundleVersion=2、arm64、signature=none；IPA 81,482,312 B，SHA-256 `4a3836756585019b1e87437ac57027f8f5b89ada383573afbad3b6560f62d94c`。
 
 ## 独立审计
 
 - 报告：`docs/merge/AUDIT-UI-FIX-2026-12-20-r2.md`
 - 首轮：无 P0，2 个 P1（observedBundleID 新鲜度、ChatModel 回退缺测试）已按建议修复；P2 中 UA、project-base 版本、museToolTitle token 清理已修复。
-- 复核结论：PENDING_AUDIT_VERDICT
+- 复核结论：**通过（P0=0、P1=0）**：P1-1（observedBundleID 新鲜度）与 P1-2（ChatModel 回退/成功回归测试）静态复核关闭；P1-3（build=2 与脚本默认 2）已由最终 IPA/Info.plist/BUILD-INFO 与本地脚本关闭；报告已更新 7.3 最终证据。保留 P2、无 Simulator/真机、`PokiTests` 未运行限制。
 
 ## 推送与 Release
 
-- PENDING_PUSH_DETAIL
+- 提交：`73ddd091042642a5c8f53015785d86151ee35ece`（`fix(pokimuse): ship 0.2.1-alpha with Muse status, update delivery, and quick-open fallback`）。
+- 分支与标签：GitHub `stitchcc626/pokimuse` 与 Gitee `stitchxin/pokimuse` 的 `refs/heads/pokimuse`、`refs/tags/v0.2.1-alpha` 均为 `73ddd09`；无 force push。
+- Release：GitHub id 489349224 / Gitee id 1481425，均为 `v0.2.1-alpha` prerelease，资产 `PokiMuse-0.2.1-alpha.ipa`（81,482,312 B，SHA-256 `4a3836756585019b1e87437ac57027f8f5b89ada383573afbad3b6560f62d94c`）与 `BUILD-INFO.json`（528 B，build=2）。
+- 仓库 dist：`dist/PokiMuse-0.2.1-alpha.ipa`、`dist/BUILD-INFO-0.2.1-alpha.json`；Q1“默认推送仓库”保持 active。
 
 ## 未执行 / 限制
 
