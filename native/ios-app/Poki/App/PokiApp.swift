@@ -311,21 +311,15 @@ struct RootView: View {
                                             split: showsSidebar)
     }
 
-    /// The selected non-chat tab. Senses is the existing HistoryPage; Mode is the mode center;
-    /// Sandbox is the native iSH Linux sandbox. Settings never selects a page: its tab opens
-    /// the existing profile cover through `openPokiSettings`.
+    /// The selected non-chat tab. Senses is the existing HistoryPage. Settings never selects
+    /// a page: its tab opens the existing profile cover through `openPokiSettings`. Mode
+    /// selection sits beside the composer and the Muse sandbox opens from the Muse mode.
     @ViewBuilder private var secondaryTab: some View {
         switch tab {
         case .chat, .settings:
             EmptyView()
         case .senses:
             NavigationStack { HistoryPage() }
-        case .modes:
-            NavigationStack {
-                PokimuseModeCenterView(openMuseSandbox: { tab = .sandbox })
-            }
-        case .sandbox:
-            NavigationStack { MuseLinuxSandboxView() }
         }
     }
 

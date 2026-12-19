@@ -13,8 +13,8 @@
 - `Poki/Linux/LinuxSandbox.swift`：actor 生命周期（prepare、命令并发上限 3、取消、输出 64KB 截断）。
 - `Poki/Linux/LinuxShellExecutor.swift`：通过 `/bin/sh` 执行脚本，stdout/stderr 合并、超时杀进程组、退出码。
 - `Poki/Linux/PokiFsRouter.swift`：`/var/poki/{workspace,attachments,offloads,browser}` 会话目录映射。
-- `Poki/Modes/MuseLinuxSandboxView.swift`：可嵌入终端（状态条、命令输入、清空、重置 rootfs 提示）；`MuseModeView` 复用它并保留返回 Poki 按钮。
-- `PokimuseTabBar` 的「沙箱」Tab 直接显示 `MuseLinuxSandboxView`，不会加载 MuseWebView/relay。
+- `Poki/Modes/MuseLinuxSandboxView.swift`：可嵌入终端（状态条、命令输入、清空、重置 rootfs 提示）；进入不再自动聚焦输入框，状态栏与键盘工具栏提供「完成」收起键盘，支持下滑与点击终端收起，离开时取消聚焦；`MuseModeView` 复用它并保留顶部返回 Poki 按钮。
+- `PokimuseTabBar` 不再包含沙箱 Tab；选择 Muse 模式后全屏打开 `MuseModeView`（顶部保留返回 Poki 按钮），不会加载 MuseWebView/relay。
 
 ## 构建配置（native/ios-app/project-base.yml）
 
@@ -25,7 +25,7 @@
 
 ## 已确认证据
 
-- 最终 IPA `PokiMuse-0.2.0-alpha.ipa`（81,391,522 B）内含 `Payload/Poki.app/alpine-rootfs.zip`（3,984,112 B）、`libvdso.so.elf`、`RootfsPatch.bundle/manifest.plist`。
+- 最终 IPA `PokiMuse-0.2.0-alpha.ipa`（81,411,863 B，2026-12-19 UI 修复重建）内含 `Payload/Poki.app/alpine-rootfs.zip`（3,984,112 B）、`libvdso.so.elf`、`RootfsPatch.bundle/manifest.plist`。
 - 应用二进制包含 `ISHKernel`/`[PokiLinux]` 符号与日志字符串，链接成功。
 - WSL `xcodebuild` 最终 `BUILD SUCCEEDED`、`LM_SKIP=0`、`IPA_VERIFY_OK`。
 

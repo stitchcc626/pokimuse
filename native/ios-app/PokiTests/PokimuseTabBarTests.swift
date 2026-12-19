@@ -1,13 +1,13 @@
 // PokimuseTabBarTests.swift — pokimuse
-// Unit tests for the bottom tab bar model: five first-level entries, distinct glyphs,
+// Unit tests for the bottom tab bar model: three first-level entries, distinct glyphs,
 // Settings as an action, unique accessibility identifiers, and the full-screen hide rules.
 import XCTest
 @testable import Poki
 
 final class PokimuseTabBarTests: XCTestCase {
-    func testFiveFirstLevelEntriesInOrder() {
-        XCTAssertEqual(PokimuseTab.allCases, [.chat, .senses, .modes, .sandbox, .settings])
-        XCTAssertEqual(PokimuseTab.allCases.count, 5)
+    func testThreeFirstLevelEntriesInOrder() {
+        XCTAssertEqual(PokimuseTab.allCases, [.chat, .senses, .settings])
+        XCTAssertEqual(PokimuseTab.allCases.count, 3)
     }
 
     func testEveryTabHasATitleAndDistinctOutlinedAndFilledGlyphs() {

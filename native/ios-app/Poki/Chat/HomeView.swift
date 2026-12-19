@@ -292,6 +292,8 @@ struct ChatTopBar: View {
     var openModel: () -> Void = {}
     var openCustomization: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.modeController) private var modes
+    @Environment(\.openPokiSettings) private var openSettings
     /// Taps on New Conversation on the home page, for a light tap in the hand.
     @State private var homeTaps = 0
 
@@ -309,20 +311,67 @@ struct ChatTopBar: View {
                         }
                 }
                 Spacer(minLength: 8)
-                Button {
-                    if home { homeTaps += 1 }
-                    newConversation()
+                Menu {
+                    Button {
+                        if home { homeTaps += 1 }
+                        newConversation()
+                    } label: {
+                        Label("New Conversation", systemImage: "square.and.pencil")
+                    }
+                    .disabled(busy)
+                    .accessibilityIdentifier("home.newChat")
+
+                    Menu {
+                        ForEach(PokiMode.allCases) { mode in
+                            Button {
+                                modes.select(mode)
+                            } label: {
+                                Label {
+                                    Text(verbatim: mode.title)
+                                } icon: {
+                                    Image(systemName: modes.preference == mode ? "checkmark" : mode.symbol)
+                                }
+                            }
+                            .accessibilityIdentifier("home.mode.\(mode.rawValue)")
+                        }
+                    } label: {
+                        Label {
+                            Text(verbatim: ModeCopy.text(en: "Mode", zhHans: "模式", zhHant: "模式"))
+                        } icon: {
+                            Image(systemName: modes.preference.symbol)
+                        }
+                    }
+                    .accessibilityIdentifier("home.modeMenu")
+
+                    if let openThreads {
+                        Button {
+                            openThreads()
+                        } label: {
+                            Label("Conversations", systemImage: "line.3.horizontal")
+                        }
+                        .accessibilityIdentifier("home.conversations")
+                    }
+
+                    Button {
+                        openSettings?()
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+                    .accessibilityIdentifier("home.settings")
                 } label: {
-                    glyph("square.and.pencil", dim: busy)
+                    glyph("ellipsis")
                 }
                 .buttonStyle(.plain)
-                .glassSurface(in: Circle(), interactive: !busy)
-                .allowsHitTesting(!busy)
+                .glassSurface(in: Circle(), interactive: true)
                 .sensoryFeedback(.impact(weight: .light), trigger: homeTaps)
-                .accessibilityLabel(Text("New Conversation"))
-                .accessibilityIdentifier("home.newChat")
+                .accessibilityLabel(Text(verbatim: ModeCopy.text(en: "Quick Actions", zhHans: "快捷操作", zhHant: "快捷操作")))
+                .accessibilityIdentifier("home.quickActions")
                 .accessibilityShowsLargeContentViewer {
-                    Label("New Conversation", systemImage: "square.and.pencil")
+                    Label {
+                        Text(verbatim: ModeCopy.text(en: "Quick Actions", zhHans: "快捷操作", zhHant: "快捷操作"))
+                    } icon: {
+                        Image(systemName: "ellipsis")
+                    }
                 }
             }
             .padding(.top, (sizes.avatar - sizes.button) / 2)

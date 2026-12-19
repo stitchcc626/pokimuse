@@ -48,6 +48,8 @@ struct MuseLinuxSandboxView: View {
                     .padding(14)
                 }
                 .background(Color(.secondarySystemBackground))
+                .scrollDismissesKeyboard(.interactively)
+                .simultaneousGesture(TapGesture().onEnded { fieldFocused = false })
                 .onChange(of: transcript.count) { _, _ in
                     if let last = transcript.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                 }
@@ -75,6 +77,13 @@ struct MuseLinuxSandboxView: View {
         .navigationTitle(Text(verbatim: "Muse Linux 沙箱"))
         .navigationBarTitleDisplayMode(.inline)
         .task { await boot() }
+        .onDisappear { fieldFocused = false }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { fieldFocused = false }
+            }
+        }
         .confirmationDialog("重置 Linux 环境？", isPresented: $showingReset, titleVisibility: .visible) {
             Button("重置并清除用户数据", role: .destructive) { resetRootfs() }
             Button("取消", role: .cancel) {}
@@ -95,6 +104,19 @@ struct MuseLinuxSandboxView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
+            if fieldFocused {
+                Button { fieldFocused = false } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                        Text("Done")
+                    }
+                    .font(.allo(.footnote, .semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Tint.blueText)
+                .accessibilityLabel(Text(verbatim: ModeCopy.text(en: "Dismiss Keyboard", zhHans: "收起键盘", zhHant: "收起鍵盤")))
+                .accessibilityIdentifier("muse.linux.keyboardDone")
+            }
             Button { transcript.removeAll() } label: {
                 Image(systemName: "trash")
             }
@@ -125,7 +147,6 @@ struct MuseLinuxSandboxView: View {
             append("Linux 沙箱启动失败（exit \(result.exitCode)）")
         }
         running = false
-        fieldFocused = true
     }
 
     private func run() {

@@ -1746,8 +1746,10 @@ struct ComposerInputView: View {
                             }
                             .allowsHitTesting(!isSettingsPreview)
                             .accessibilitySortPriority(1)
-                        HStack(spacing: 4) {
+                        HStack(spacing: 2) {
                             if dictation.on { dictating } else if dictationButton, !running { microphone }
+                            ModeQuickSwitch(buttonDiameter: buttonDiameter, hitHeight: buttonHitSide)
+                                .frame(width: 32, height: buttonHitSide)
                             mainButton
                         }
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

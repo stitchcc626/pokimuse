@@ -6,26 +6,21 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// The five first-level destinations. Chat keeps the existing navigation; Senses hosts
-/// `HistoryPage`; Mode hosts `PokimuseModeCenterView`; Sandbox hosts `MuseLinuxSandboxView`;
-/// Settings opens `PokiDetailsView` through `openPokiSettings`.
+/// The three first-level destinations. Chat keeps the existing navigation; Senses hosts
+/// `HistoryPage`; Settings opens `PokiDetailsView` through `openPokiSettings`. Mode selection
+/// lives beside the message field and the Muse sandbox opens from that mode instead of a tab.
 enum PokimuseTab: String, CaseIterable, Identifiable {
     case chat
     case senses
-    case modes
-    case sandbox
     case settings
 
     var id: String { rawValue }
 
-    /// Localized label. Chat, Senses and Settings reuse the existing catalog keys;
-    /// Mode and Sandbox need new entries in Shared/Localizable.xcstrings.
+    /// Localized label. Chat, Senses and Settings reuse the existing catalog keys.
     var title: String {
         switch self {
         case .chat: AppLocalization.text("Chat")
         case .senses: AppLocalization.text("Senses")
-        case .modes: AppLocalization.text("Mode")
-        case .sandbox: AppLocalization.text("Sandbox")
         case .settings: AppLocalization.text("Settings")
         }
     }
@@ -35,8 +30,6 @@ enum PokimuseTab: String, CaseIterable, Identifiable {
         switch self {
         case .chat: "bubble.left"
         case .senses: "eye"
-        case .modes: "square.grid.2x2"
-        case .sandbox: "shippingbox"
         case .settings: "gearshape"
         }
     }
@@ -46,8 +39,6 @@ enum PokimuseTab: String, CaseIterable, Identifiable {
         switch self {
         case .chat: "bubble.left.fill"
         case .senses: "eye.fill"
-        case .modes: "square.grid.2x2.fill"
-        case .sandbox: "shippingbox.fill"
         case .settings: "gearshape.fill"
         }
     }
@@ -130,21 +121,23 @@ struct PokimuseTabBar: View {
     }
 }
 
-/// Places the bar in the bottom safe area of the tabbed content. While the software keyboard
-/// is up the bar steps away, so the chat composer and other fields keep the bottom edge.
+/// Places the bar below the page content so its height is reserved in the layout: the chat
+/// composer and other bottom controls always end above the pill instead of sitting under it.
+/// While the software keyboard is up the bar steps away, so the fields keep the bottom edge.
 struct PokimuseTabBarInset: ViewModifier {
     @Binding var selection: PokimuseTab
     var visible: Bool
     @State private var keyboardVisible = false
 
     func body(content: Content) -> some View {
-        content
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if visible && !keyboardVisible {
-                    PokimuseTabBar(selection: $selection)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+        VStack(spacing: 0) {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if visible && !keyboardVisible {
+                PokimuseTabBar(selection: $selection)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+        }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 withAnimation(.easeOut(duration: 0.18)) { keyboardVisible = true }
             }
