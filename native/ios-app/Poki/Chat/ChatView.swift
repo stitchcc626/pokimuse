@@ -65,6 +65,8 @@ struct ChatView: View {
     /// Plus's sheet is up: apps, photos, files and connectors.
     @State private var adding = false
     @State private var scrollReplyQuestion: UUID?
+    /// The transcript is scrolling: the floating top bar steps out until the scroll settles.
+    @State private var isScrolling = false
     @State private var standaloneDraft = ""
     private var draft: Binding<String> { sharedDraft ?? $standaloneDraft }
     /// Taps on New Conversation on the home page, for the message field (`ComposerInputView.restarts`).
@@ -128,6 +130,14 @@ struct ChatView: View {
     /// `-pokiChat backdrop`: the home page's ground alone, to lay beside the design's rendering of it.
     private var bare: Bool { sampleScene == "backdrop" }
 
+    /// Top padding inside the transcript. On iOS 26 the floating top bar (56 pt avatar + 24 pt name
+    /// pill + spacing) sits over the scrolling content, so the first line starts below it instead of
+    /// being covered; earlier systems already inset the bar in the safe area.
+    private var transcriptTopInset: CGFloat {
+        if #available(iOS 26.0, *) { return 96 }
+        return 12
+    }
+
     /// What the core last saw of the screen, for the live task's card. A sample scene and the demo
     /// have no phone behind them: they show a drawn stand-in.
     private var shot: Image? {
@@ -161,7 +171,9 @@ struct ChatView: View {
                                plan: chat.planSteps, app: sampleScene == nil ? chat.taskApp : ChatModel.Sample.app(sampleScene),
                                shot: shot, rise: reduceMotion || !(sampleScene == nil || sampleScene == "demo") ? nil : rise,
                                waitingQuestion: chat.waitingQuestion?.id, answer: { chat.answer($0, picked: true) }, otherAnswer: { writing = true },
-                               cardActions: cardActions) {
+                               cardActions: cardActions,
+                               topContentInset: transcriptTopInset,
+                               onScrollingChange: { isScrolling = $0 }) {
                     if let hint = currentSetupHint {
                         SetupHintLine(hint: hint, openSetupStep: openSetupStep, openSetup: openSetup, openModel: openModel)
                     }
@@ -191,6 +203,10 @@ struct ChatView: View {
                            newConversation: { if home { restarts += 1 } else { chat.newConversation() } },
                            openDetails: tapPoki, openModel: openModel, openCustomization: openCustomization)
                     .logStartupAppearance(.topBar)
+                    .opacity(isScrolling ? 0 : 1)
+                    .allowsHitTesting(!isScrolling)
+                    .accessibilityHidden(isScrolling)
+                    .animation(.easeOut(duration: 0.18), value: isScrolling)
             }
         }
         .bottomBar(softEdge: true) {
@@ -225,7 +241,7 @@ struct ChatView: View {
                         .accessibilityIdentifier("chat.counted-scroll.reply")
                     }
                 }
-                MuseSandboxStatusBar(activityTitle: chat.museToolTitle)
+                MuseSandboxStatusBar(activityTitle: chat.museToolTitle, sessionID: chat.sessionID)
                     .frame(maxWidth: 720)
                     .padding(.horizontal, 18)
                 ComposerInputView(input: draft, focused: $writing, adding: $adding,
@@ -818,6 +834,11 @@ struct ChatTranscript<Footer: View>: View {
     var otherAnswer: () -> Void = {}
     /// What a result card can do here; nil where the conversation is only shown.
     var cardActions: ResultCardActions? = nil
+    /// Extra top padding inside the scroll content so the first line clears the floating top bar.
+    var topContentInset: CGFloat = 12
+    /// Called when the transcript starts or stops scrolling (true while scrolling), so floating
+    /// top controls can step out of the way and fade back once settled.
+    var onScrollingChange: (Bool) -> Void = { _ in }
     @ViewBuilder var footer: () -> Footer
 
     /// Your first message is all there is: its bubble rises from the message field, and Poki's dots
@@ -877,7 +898,7 @@ struct ChatTranscript<Footer: View>: View {
                     .frame(maxWidth: .infinity)
             }
             .scrollTargetLayout()
-            .padding(.top, 12).padding(.bottom, 10)
+            .padding(.top, topContentInset).padding(.bottom, 10)
             .frame(maxWidth: .infinity)
             .animation(PlanMotion.enter, value: layout.animationKey)
             .animation(.easeOut(duration: 0.2), value: typing)
@@ -912,6 +933,7 @@ struct ChatTranscript<Footer: View>: View {
         // Your finger stops the chat on its way down to the newest: from there on you are reading.
         .onScrollPhaseChange { _, phase, context in
             guard tracksScroll else { return }
+            onScrollingChange(phase != .idle)
             if phase == .interacting, seekingSearchEntry, let jump {
                 // Once the reader takes over, never fight their gesture.
                 finishedSearchJump = jump.requestID
@@ -961,6 +983,7 @@ struct ChatTranscript<Footer: View>: View {
         }
         .animation(.snappy(duration: 0.25), value: follow)
         .scrollDismissesKeyboard(.interactively)
+        .onDisappear { onScrollingChange(false) }
     }
 
     private func scrollToBottom(in frame: ChatFollow.Frame) {

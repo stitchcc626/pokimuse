@@ -1,0 +1,20 @@
+{
+  "name": "PokiMuse",
+  "version": "0.3.0-alpha",
+  "build": "6",
+  "bundle_id": "io.github.stitchcc626.pokimuse",
+  "display_name": "PokiMuse",
+  "minimum_os": "18.0",
+  "arch": "arm64",
+  "signed": false,
+  "ipa": "PokiMuse-0.3.0-alpha.ipa",
+  "size_bytes": 81924009,
+  "sha256": "b217bc60d0ee5b5b727d42d4312f26e5c877f943d55a0ef6b45f3b5e7a51a2a7",
+  "launcher": "real",
+  "codex_voice": "fallback",
+  "app_shortcuts": [
+    "TalkHereIntent",
+    "SendTaskToPokiIntent"
+  ],
+  "built_at": "2026-12-20T08:48:13.030334+08:00"
+}

@@ -1,8 +1,10 @@
 // MuseSandboxTimelineView.swift — pokimuse
-// Vertical rounded-capsule timeline of thinking and command cards for Muse sandbox runs. Each card
-// is one line high while collapsed; tapping it expands the full thinking text or the complete
-// command/arguments/output. Running command cards tick every second and freeze on their final
-// duration once finished.
+// Flat vertical rounded-capsule timeline of thinking and command cards for Muse sandbox runs.
+// Each card is one line high while collapsed; tapping it expands the full thinking text or the
+// complete command/arguments/output. Running command cards tick every second and freeze on their
+// final duration once finished. The chat surface and the full terminal render the grouped
+// execution-chain list (MuseSandboxExecutionChainView) instead; this flat view stays available
+// for compact/full detail rendering and keeps the shared presenter helpers.
 import SwiftUI
 
 /// Pure, view-independent copy/identifiers/expansion helpers for the timeline; unit tested without
@@ -47,7 +49,7 @@ enum MuseSandboxTimelinePresenter {
             let args = item.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
             if !args.isEmpty, item.toolName != "shell_execute" { parts.append(args) }
             if !item.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append(item.output) }
-            return parts.isEmpty ? (command.isEmpty ? "（无输出）" : item.command) : parts.joined(separator: "\n\n")
+            return parts.isEmpty ? (command.isEmpty ? ModeCopy.text(en: "No output", zhHans: "无输出", zhHant: "無輸出") : item.command) : parts.joined(separator: "\n\n")
         }
     }
 
@@ -71,9 +73,18 @@ enum MuseSandboxTimelinePresenter {
     }
 
     /// The compact panel under the chat is shown whenever there is any timeline history (even
-    /// after the task finished) or a live activity.
+    /// after the task finished) or a live activity. The detailed view keeps that history visible
+    /// as group rows; the compact view only shows the panel while a run is active, so an idle
+    /// compact chat stays a single thin status strip.
+    static func showsInlinePanel(timeline: [MuseSandboxTimelineItem], isRunning: Bool, density: ChatViewDensity) -> Bool {
+        guard !timeline.isEmpty || isRunning else { return false }
+        if density == .compact && !isRunning { return false }
+        return true
+    }
+
+    /// Backwards-compatible default (detailed view).
     static func showsInlinePanel(timeline: [MuseSandboxTimelineItem], isRunning: Bool) -> Bool {
-        !timeline.isEmpty || isRunning
+        showsInlinePanel(timeline: timeline, isRunning: isRunning, density: ChatViewDensity.defaultValue)
     }
 
     /// Newest `limit` items for the compact inline panel; the full sandbox view shows everything.
@@ -233,7 +244,7 @@ struct MuseSandboxTimelineView: View {
         let detail = MuseSandboxTimelinePresenter.expandedDetail(item)
         Divider().opacity(0.4)
         ScrollView(.vertical) {
-            Text(verbatim: detail.isEmpty ? "（无输出）" : detail)
+            Text(verbatim: detail.isEmpty ? ModeCopy.text(en: "No output", zhHans: "无输出", zhHant: "無輸出") : detail)
                 .font(.system(style == .compact ? .caption2 : .caption, design: .monospaced))
                 .foregroundStyle(Color(.label))
                 .textSelection(.enabled)

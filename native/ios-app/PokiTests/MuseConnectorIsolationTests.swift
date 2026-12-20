@@ -9,7 +9,9 @@ import XCTest
 /// Poki Automation keeps connectors as before.
 @MainActor
 final class MuseConnectorIsolationTests: XCTestCase {
-    private static let sandboxNames: Set<String> = ["shell_execute", "file_read", "file_write", "file_edit"]
+    private static let sandboxNames: Set<String> = ["shell_execute", "file_read", "file_write", "file_edit",
+                                                     "skill_install", "skill_list", "skill_remove",
+                                                     "plugin_install", "plugin_list", "plugin_enable"]
 
     private func fakeConnectorTool(_ name: String = "notion__search") -> AgentTool {
         AgentTool(label: "Search", name: name, description: "[Notion connector] Search",
@@ -48,7 +50,7 @@ final class MuseConnectorIsolationTests: XCTestCase {
                                       resultCardMode: .all,
                                       museOnly: true).map(\.name)
         let finalNames = specs + resolved.tools.map(\.name)
-        XCTAssertEqual(finalNames.count, 4, "Final Muse tool list is strictly the four sandbox tools")
+        XCTAssertEqual(finalNames.count, MuseSandboxTools.specs.count, "Final Muse tool list is strictly the sandbox tools")
         XCTAssertEqual(Set(finalNames), Self.sandboxNames)
         XCTAssertFalse(finalNames.contains("notion__search"))
         XCTAssertFalse(finalNames.contains("do"))

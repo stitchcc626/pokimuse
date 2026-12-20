@@ -55,15 +55,20 @@ struct MuseLinuxSandboxView: View {
 
     // MARK: - Timeline (primary process view)
 
+    /// Grouped execution chain with full detail: one collapsed row per model run, expandable to
+    /// single-line detail rows whose tap reveals the complete monospaced, selectable content.
+    /// Uses the same component (and per-session expansion memory) as the chat inline panel.
     private var timelineView: some View {
-        MuseSandboxTimelineView(
+        MuseSandboxExecutionChainView(
             items: runtime.timeline,
+            sessionID: sessionID,
             style: .full,
             maxHeight: nil,
             autoScroll: true,
             emptyText: runtime.lines.isEmpty && runtime.activity == nil && !manualRunning
                 ? "沙箱命令输出会实时显示在这里…"
-                : "思考与命令过程会显示在这里…"
+                : "思考与命令过程会显示在这里…",
+            showsBulkActions: true
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

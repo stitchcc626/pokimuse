@@ -5,7 +5,9 @@ import XCTest
 
 @MainActor
 final class MuseSandboxToolsTests: XCTestCase {
-    private static let museNames: Set<String> = ["shell_execute", "file_read", "file_write", "file_edit"]
+    private static let museNames: Set<String> = ["shell_execute", "file_read", "file_write", "file_edit",
+                                                   "skill_install", "skill_list", "skill_remove",
+                                                   "plugin_install", "plugin_list", "plugin_enable"]
 
     private func toolNames(includeMuseSandbox: Bool) -> [String] {
         Harness.toolSpecs(inSplitView: false,
@@ -28,7 +30,7 @@ final class MuseSandboxToolsTests: XCTestCase {
 
         XCTAssertEqual(defaultNames, explicitOff)
         XCTAssertTrue(defaultNames.allSatisfy { !Self.museNames.contains($0) }, "Default chat tools must not include Muse sandbox tools")
-        XCTAssertTrue(Self.museNames.isSubset(of: Set(enabled)), "Muse mode must declare all four sandbox tools")
+        XCTAssertTrue(Self.museNames.isSubset(of: Set(enabled)), "Muse mode must declare all of its sandbox tools")
         XCTAssertEqual(Array(enabled.prefix(defaultNames.count)), defaultNames, "Enabling Muse sandbox appends tools without reordering existing ones")
         XCTAssertEqual(enabled.count, defaultNames.count + MuseSandboxTools.specs.count)
     }
@@ -53,6 +55,18 @@ final class MuseSandboxToolsTests: XCTestCase {
         XCTAssertEqual(properties("file_write"), ["tool_title", "path", "content", "append", "create_dirs"])
         XCTAssertEqual(required("file_edit"), ["tool_title", "path", "old_string", "new_string"])
         XCTAssertEqual(properties("file_edit"), ["tool_title", "path", "old_string", "new_string", "replace_all"])
+        XCTAssertEqual(required("skill_install"), ["tool_title"])
+        XCTAssertEqual(properties("skill_install"), ["tool_title", "path", "name", "description", "instructions"])
+        XCTAssertEqual(required("skill_list"), ["tool_title"])
+        XCTAssertEqual(properties("skill_list"), ["tool_title", "name"])
+        XCTAssertEqual(required("skill_remove"), ["tool_title", "name"])
+        XCTAssertEqual(properties("skill_remove"), ["tool_title", "name"])
+        XCTAssertEqual(required("plugin_install"), ["tool_title", "path"])
+        XCTAssertEqual(properties("plugin_install"), ["tool_title", "path", "enable"])
+        XCTAssertEqual(required("plugin_list"), ["tool_title"])
+        XCTAssertEqual(properties("plugin_list"), ["tool_title"])
+        XCTAssertEqual(required("plugin_enable"), ["tool_title", "id"])
+        XCTAssertEqual(properties("plugin_enable"), ["tool_title", "id", "enabled"])
 
         let direction = try XCTUnwrap((specs["file_read"]?.schema["properties"] as? [String: Any])?["direction"] as? [String: Any])
         XCTAssertEqual(direction["enum"] as? [String], ["head", "tail"])
@@ -90,7 +104,7 @@ final class MuseSandboxToolsTests: XCTestCase {
                                      includeAskUser: true,
                                      resultCardMode: .all,
                                      museOnly: true).map(\.name)
-        XCTAssertEqual(Set(names), Self.museNames, "Muse mode declares only its four sandbox tools")
+        XCTAssertEqual(Set(names), Self.museNames, "Muse mode declares only its own sandbox tools")
         XCTAssertEqual(names.count, MuseSandboxTools.specs.count)
         for name in ["do", "look", "open_app", "finish_task", "report_plan", "status", "find_app",
                      "screenshot", "hide_live_activity", "ask_user", "web_open", "personal_context",
@@ -169,18 +183,55 @@ final class MuseSandboxToolsTests: XCTestCase {
         XCTAssertEqual(MuseSandboxTools.workspaceSession, "muse-mode")
     }
 
-    func testFileToolsRejectPathsOutsideWorkspaceBeforeTouchingDisk() async {
+    func testFileToolsRejectTraversalBeforeTouchingDisk() async {
         let cases: [(String, [String: Any])] = [
-            ("file_read", ["path": "/etc/hosts"]),
-            ("file_write", ["path": "/etc/hosts", "content": "x"]),
-            ("file_edit", ["path": "/etc/passwd", "old_string": "a", "new_string": "b"]),
-            ("file_read", ["path": "/var/poki/workspace/../attachments/secret"]),
+            ("file_read", ["path": "relative.txt"]),
+            ("file_write", ["path": "/var/poki/workspace/../attachments/secret", "content": "x"]),
+            ("file_edit", ["path": "/etc/../passwd", "old_string": "a", "new_string": "b"]),
+            ("file_read", ["path": "/var/poki/workspace/a.txt\u{0}"]),
         ]
         for item in cases {
             let answer = await MuseSandboxTools.perform(name: item.0, arguments: item.1, session: "muse-sandbox-tests")
             guard let answer else { XCTFail("\(item.0) returned nil"); continue }
             XCTAssertTrue(answer.isError, "\(item.0) should reject \(item.1)")
-            XCTAssertTrue(answer.text.contains("/var/poki/workspace") || answer.text.contains(".."), answer.text)
+            XCTAssertTrue(answer.text.contains("..") || answer.text.contains("absolute") || answer.text.contains("NUL"), answer.text)
+        }
+    }
+
+    func testFileRoutesClassifyHostBucketsAndGuestPaths() {
+        for path in ["/var/poki/workspace/a.txt", "/var/poki/app/Documents/a.txt", "/var/poki/files/a.txt", "/var/poki/shared/a.txt"] {
+            XCTAssertEqual(MuseSandboxTools.fileRoute(for: path), .host, "\(path) is a host-mapped bucket")
+        }
+        for path in ["/etc/hosts", "/root/.profile", "/usr/local/bin/tool", "/var/poki/other/x"] {
+            XCTAssertEqual(MuseSandboxTools.fileRoute(for: path), .guest, "\(path) is served through the guest shell")
+        }
+        XCTAssertEqual(MuseSandboxTools.fileRoute(for: "/var/poki/workspace/../attachments/secret"), .rejected("Error: 'path' must not contain '..' components."))
+        if case .rejected(let message) = MuseSandboxTools.fileRoute(for: "/var/poki/app/../files/secret") {
+            XCTAssertTrue(message.contains(".."), message)
+        } else {
+            XCTFail("parent traversal must be rejected")
+        }
+    }
+
+    func testInstallToolsValidateArgumentsBeforeTouchingDisk() async {
+        let cases: [(name: String, arguments: [String: Any], expected: String)] = [
+            ("skill_install", [:], "'name' is required"),
+            ("skill_install", ["path": "/etc/passwd"], "inside /var/poki/workspace"),
+            ("skill_install", ["path": "/var/poki/workspace/../x/SKILL.md"], ".."),
+            ("skill_install", ["name": "demo", "description": "d"], "'instructions' is required"),
+            ("skill_remove", [:], "'name' is required"),
+            ("skill_remove", ["name": "   "], "non-empty"),
+            ("plugin_install", [:], "'path' is required"),
+            ("plugin_install", ["path": "/etc/passwd"], "inside /var/poki/workspace"),
+            ("plugin_install", ["path": "/var/poki/workspace/p.json", "enable": "yes"], "boolean"),
+            ("plugin_enable", [:], "'id' is required"),
+            ("plugin_enable", ["id": "demo", "enabled": 1], "boolean"),
+        ]
+        for item in cases {
+            let answer = await MuseSandboxTools.perform(name: item.name, arguments: item.arguments, session: "muse-sandbox-tests")
+            guard let answer else { XCTFail("\(item.name) returned nil"); continue }
+            XCTAssertTrue(answer.isError, "\(item.name) should fail validation: \(answer.text)")
+            XCTAssertTrue(answer.text.contains(item.expected), "\(item.name): expected '\(item.expected)' in \(answer.text)")
         }
     }
 

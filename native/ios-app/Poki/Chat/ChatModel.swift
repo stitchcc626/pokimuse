@@ -40,9 +40,10 @@ enum ChatTurnCarryover {
     }
 }
 
-/// Connector tools and their instruction block for one chat turn. Muse Sandbox is strictly the
-/// four sandbox tools, so connectors are never mentioned, prepared, declared or described: their
-/// AgentTools call MCP directly and would bypass performCall's Muse gate.
+/// Connector tools and their instruction block for one chat turn. Muse Sandbox is strictly its
+/// own sandbox tools (MuseSandboxTools.activeToolNames), so connectors are never mentioned,
+/// prepared, declared or described: their AgentTools call MCP directly and would bypass
+/// performCall's Muse gate.
 @MainActor
 struct ChatTurnConnectors {
     var tools: [AgentTool] = []
@@ -2051,9 +2052,22 @@ final class ChatModel {
                     museToolTitleToken = nil
                 }
             }
+            let tracksWorkspaceFiles = call.name == "file_write" || call.name == "file_edit" || call.name == "shell_execute"
+            // Snapshot off the main actor: scanning the shared workspace can touch many files.
+            let workspaceBefore: [String: SessionFileRegistry.WorkspaceFileStamp]? = tracksWorkspaceFiles
+                ? await Task.detached(priority: .utility) { SessionFileRegistry.shared.museWorkspaceSnapshot() }.value
+                : nil
             if let answer = await MuseSandboxTools.perform(name: call.name, arguments: args, session: MuseSandboxTools.workspaceSession, activityToken: token) {
                 runtime.finishActivity(token: token, failed: answer.isError)
                 Task { await MuseSandboxRuntime.shared.refreshReadiness() }
+                // Attribute only the files this call created or changed to this conversation, so a
+                // shared workspace file never appears under every conversation that runs a tool.
+                if let workspaceBefore {
+                    let conversationID = session
+                    Task.detached(priority: .utility) {
+                        SessionFileRegistry.shared.recordMuseWorkspaceChanges(sessionID: conversationID, since: workspaceBefore)
+                    }
+                }
                 return answer
             }
         }

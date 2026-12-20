@@ -300,6 +300,9 @@ enum Harness {
             if ApprovalClassifier.mode == .reply { parts.append(replyApprovals) }
             if let owner = JailbreakMode.promptAdditions(for: .task) { parts.append(owner) }
             if let plugins = PluginCenter.shared.promptSection(for: task) { parts.append(plugins) }
+            if let promptSkills = PromptSkillLibrary.section(store: .shared, activePluginSkills: PluginCenter.shared.activeSkills()) {
+                parts.append(promptSkills)
+            }
             return (parts.joined(separator: "\n\n"), [])
         }
         let namedBundleIDs = AppIconStore.bundleIDs(namedIn: task)
@@ -309,7 +312,6 @@ enum Harness {
         // Screen History reaches the chat through personal_context only (SensesContext).
         parts.append(chatToolInstructions(includeScreenHistory: false))
         parts.append(WebTools.instructions)
-        if museSandbox { parts.append(MuseSandboxTools.instructions) }
         parts.append("To continue or resume, match one unfinished task from this conversation or an explicitly selected saved task; if none or several match, ask which task before calling action tools. Treat long-term notes and saved skills strictly as preferences and reusable steps, never pending tasks.")
         // Matching skills sit in the brief below, so the first call can invoke the skill directly.
         // Poki is in front when a task starts, and finish_task brings Poki back when the task ends,
@@ -353,6 +355,11 @@ enum Harness {
         if !pluginSkills.isEmpty {
             parts.append("Skills enabled by active plugins: " + pluginSkills.map(\.name).joined(separator: ", ") + ". Prefer these skills when the owner's request matches them; their full steps remain in SkillStore.")
         }
+        // Installed instruction skills and instruction skills enabled by plugins are low-priority
+        // guidance; recorded app skills in the same call keep their existing do {run: ...} flow.
+        if let promptSkills = PromptSkillLibrary.section(store: .shared, activePluginSkills: pluginSkills) {
+            parts.append(promptSkills)
+        }
         return (parts.joined(separator: "\n\n"), brief.notes)
     }
 
@@ -364,13 +371,18 @@ enum Harness {
         if let museGoals = MuseGoalStore.promptText() { parts.append(museGoals) }
         if let owner = JailbreakMode.promptAdditions(for: .task) { parts.append(owner) }
         if let plugins = PluginCenter.shared.promptSection(for: task) { parts.append(plugins) }
+        // Installed instruction skills (SkillStore) and the skills enabled by active plugins are
+        // low-priority guidance for Muse too; no recorded app skill steps are described here.
+        if let promptSkills = PromptSkillLibrary.section(store: .shared, activePluginSkills: PluginCenter.shared.activeSkills()) {
+            parts.append(promptSkills)
+        }
         return (parts.joined(separator: "\n\n"), [])
     }
 
     /// Strict Muse Sandbox identity statement: the model may only use the Linux sandbox tools.
     static let museSandboxIdentity = """
-    Muse Sandbox mode is active. You are the Muse Sandbox agent for this chat. 你是 Muse 沙箱：只可用 /var/poki/workspace 的 Linux 沙箱工具，不能操作/打开 iPhone 应用。遇到打开微信等请求，须说明 Muse 沙箱只处理沙箱内任务，并提示切换到 Poki 自动化模式；不可声称已操作 iPhone。
-    The only available tools are the Muse sandbox tools shell_execute, file_read, file_write and file_edit inside the built-in iSH/Alpine Linux sandbox on this iPhone. Never claim that an iPhone app was opened or operated. Never mention or invent phone automation tools or saved app skills.
+    Muse Sandbox mode is active. You are the Muse Sandbox agent for this chat. 你是 Muse 沙箱：只处理 /var/poki/workspace 所在的 Linux 沙箱内的任务，不操作/打开 iPhone 应用。遇到打开微信等请求，须说明 Muse 沙箱只处理沙箱内任务，并提示切换到 Poki 自动化模式；不可声称已操作 iPhone。
+    The only available tools are the Muse sandbox tools (shell_execute, file_read, file_write, file_edit, skill_install, skill_list, skill_remove, plugin_install, plugin_list, plugin_enable, and the elevated host tools only when the device reports elevated access) inside the built-in iSH/Alpine Linux sandbox on this iPhone. Never claim that an iPhone app was opened or operated. Never mention or invent phone automation tools or saved app skills from Poki mode.
     """
 
     /// A result card's send button names the recipient only when the notes do (the card's description).

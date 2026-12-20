@@ -2,16 +2,38 @@ import SwiftUI
 
 /// Slim context-usage strip shown in the conversation page under the top bar area. It names whether
 /// the figures come from server usage or a local estimate and opens the full context sheet on tap.
+/// Pure visibility rule for the context usage strip, kept testable apart from SwiftUI.
+/// 详细视图 always shows the full card; 精简视图 shows a thin bar and expands on its own at 60%.
+enum ContextUsageVisibility {
+    static let autoExpandFraction: Double = 0.60
+
+    static func showsExpanded(fraction: Double, density: ChatViewDensity, manuallyExpanded: Bool) -> Bool {
+        !density.isCompact || fraction >= autoExpandFraction || manuallyExpanded
+    }
+}
+
 struct ContextUsageStrip: View {
     let usage: SessionUsage
     let usedTokens: Int
     let budget: ContextBudget
     let onTap: () -> Void
 
+    @AppStorage(ChatViewDensity.storageKey) private var densityRaw = ChatViewDensity.defaultValue.rawValue
+    @State private var manuallyExpanded = false
+
+    /// Compact view shows only a thin bar; at or above this fraction it expands on its own.
+    static let autoExpandFraction: Double = ContextUsageVisibility.autoExpandFraction
+
     private var fraction: Double { min(max(budget.fraction(used: usedTokens), 0), 1) }
     private var pressure: ContextPressure { budget.pressure(used: usedTokens) }
     private var contextSourceLabel: String { usage.contextSourceLabel }
     private var sourceLabel: String { usage.isEmpty ? contextSourceLabel : usage.sourceSummary }
+    private var density: ChatViewDensity { ChatViewDensity(rawValue: densityRaw) ?? .defaultValue }
+    private var isCompact: Bool { density.isCompact }
+    private var autoExpanded: Bool { fraction >= Self.autoExpandFraction }
+    private var showsExpanded: Bool {
+        ContextUsageVisibility.showsExpanded(fraction: fraction, density: density, manuallyExpanded: manuallyExpanded)
+    }
 
     private var tint: Color {
         switch pressure {
@@ -22,13 +44,54 @@ struct ContextUsageStrip: View {
         }
     }
 
+    private var percentText: String { "\(Int((fraction * 100).rounded()))%" }
+
     var body: some View {
+        if showsExpanded {
+            expanded
+        } else {
+            collapsed
+        }
+    }
+
+    /// One thin bar with a small gauge glyph; tapping expands the card.
+    private var collapsed: some View {
+        Button {
+            withAnimation(.snappy(duration: 0.2)) { manuallyExpanded = true }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "gauge.with.dots.needle.33percent")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(tint)
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
+                    .tint(tint)
+                    .frame(height: 2)
+                Text(percentText)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.ultraThinMaterial, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("context.usageStrip.compact")
+        .accessibilityLabel(Text(verbatim: ModeCopy.text(
+            en: "Context usage \(Int((fraction * 100).rounded())) percent, \(sourceLabel)",
+            zhHans: "上下文用量 \(Int((fraction * 100).rounded()))%，\(sourceLabel)",
+            zhHant: "上下文用量 \(Int((fraction * 100).rounded()))%，\(sourceLabel)"
+        )))
+    }
+
+    private var expanded: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text("Context")
                         .font(.caption2.weight(.semibold))
-                    Text("\(Int((fraction * 100).rounded()))%")
+                    Text(percentText)
                         .font(.caption2.monospacedDigit())
                     Text("· \(contextSourceLabel)")
                         .font(.caption2)
@@ -49,6 +112,16 @@ struct ContextUsageStrip: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .lineLimit(1)
                 }
+                if isCompact, autoExpanded {
+                    Text(verbatim: ModeCopy.text(
+                        en: "Context above \(Int(Self.autoExpandFraction * 100))% · compact the conversation to make room.",
+                        zhHans: "上下文已超过 \(Int(Self.autoExpandFraction * 100))%，建议压缩长对话以留出空间。",
+                        zhHant: "上下文已超過 \(Int(Self.autoExpandFraction * 100))%，建議壓縮長對話以留出空間。"))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(tint)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .lineLimit(1)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -57,7 +130,11 @@ struct ContextUsageStrip: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("context.usageStrip")
-        .accessibilityLabel("Context usage \(Int((fraction * 100).rounded())) percent, \(sourceLabel)")
+        .accessibilityLabel(Text(verbatim: ModeCopy.text(
+            en: "Context usage \(Int((fraction * 100).rounded())) percent, \(sourceLabel)",
+            zhHans: "上下文用量 \(Int((fraction * 100).rounded()))%，\(sourceLabel)",
+            zhHant: "上下文用量 \(Int((fraction * 100).rounded()))%，\(sourceLabel)"
+        )))
     }
 }
 

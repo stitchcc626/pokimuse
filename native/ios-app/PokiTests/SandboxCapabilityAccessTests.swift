@@ -118,10 +118,8 @@ final class SandboxCapabilityAccessTests: XCTestCase {
             XCTAssertTrue(allowed.contains(root))
         }
         let rejected = [
-            "/etc/hosts",
             "/var/poki/app/../files/secret",
             "/var/poki/files/../../etc/passwd",
-            "/var/poki/shared-other/file.txt",
             "/var/poki/workspace/../attachments/secret"
         ]
         for path in rejected {
@@ -132,6 +130,12 @@ final class SandboxCapabilityAccessTests: XCTestCase {
             )
             XCTAssertEqual(answer?.isError, true, "\(path) must be rejected before touching disk")
         }
+        // Guest paths outside the host-mapped buckets are served by the guest shell, not by a
+        // host mapping: the host roots above never widen to cover them.
+        for path in ["/etc/hosts", "/var/poki/shared-other/file.txt"] {
+            XCTAssertEqual(MuseSandboxTools.fileRoute(for: path), .guest, "\(path) stays a guest path")
+        }
+        XCTAssertEqual(MuseSandboxTools.fileRoute(for: "/var/poki/workspace/a.txt"), .host)
     }
 
     // MARK: - No artificial limits / provisioning

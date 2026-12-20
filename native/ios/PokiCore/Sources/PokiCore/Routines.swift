@@ -269,6 +269,15 @@ public struct Skill: Codable, Equatable, Sendable {
     public var updated: Date
     /// Locked by the owner: no agent saves over it, edits, renames or forgets it.
     public var locked: Bool? = nil
+    /// "prompt" for an instruction skill whose guidance is in `body`; nil for a recorded app skill.
+    public var kind: String? = nil
+    /// The Markdown instructions of a prompt skill; nil for a recorded app skill.
+    public var body: String? = nil
+    /// Where a prompt skill was installed from (a sandbox path, "inline", a plugin), when known.
+    public var origin: String? = nil
+
+    /// True for an instruction skill installed from SKILL.md, JSON or the install tools.
+    public var isInstructionSkill: Bool { kind == "prompt" && body != nil }
 
     public init(
         name: String,
@@ -317,6 +326,8 @@ public struct Skill: Codable, Equatable, Sendable {
     }
 
     var briefLine: String {
+        // Instruction skills carry guidance, not recorded steps: list them by name and description.
+        if isInstructionSkill { return description.isEmpty ? name : "\(name): \(description)" }
         let detail = description.isEmpty ? "" : ": \(description)"
         let inApp = app.map { description.isEmpty ? ": in \($0)" : " (in \($0))" } ?? ""
         let withParams = params.isEmpty ? "" : ", with: " + params.keys.sorted().map { "\($0) (recorded \"\(params[$0]!.prefix(30))\")" }.joined(separator: ", ")
@@ -1043,7 +1054,7 @@ public final class SkillStore: @unchecked Sendable {
     }
 
     private func rankedSkills(in skills: [Skill], terms: Set<String>, apps: Set<String>) -> [(skill: Skill, score: Int)] {
-        skills.filter { !$0.stale }.compactMap { skill -> (skill: Skill, score: Int)? in
+        skills.filter { !$0.stale && !$0.isInstructionSkill }.compactMap { skill -> (skill: Skill, score: Int)? in
             let skillTokens = Self.tokens(skill.name + " " + skill.description)
             let termScore = skillTokens.intersection(terms).count * 3
             let appScore = (skill.app.map { apps.contains($0.lowercased()) } ?? false) ? 4 : 0

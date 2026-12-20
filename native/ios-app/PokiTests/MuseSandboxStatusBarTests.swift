@@ -179,4 +179,32 @@ final class MuseSandboxStatusBarTests: XCTestCase {
         XCTAssertEqual(summary.headline, "残留标题")
         XCTAssertNil(summary.startedAt)
     }
+
+    // MARK: On-demand idle strip
+
+    func testIdleStripStartsCollapsedExpandsOnFirstTapAndOpensTerminalOnSecondTap() {
+        let runtime = MuseSandboxRuntime(readiness: .ready)
+        // Idle + collapsed: one thin line, no readiness detail, no trailing terminal capsule.
+        XCTAssertFalse(MuseSandboxStatusPresenter.showsFullStrip(isRunning: false, idleExpanded: false))
+        XCTAssertFalse(MuseSandboxStatusPresenter.showsTerminalButton(isRunning: false, idleExpanded: false))
+        XCTAssertFalse(MuseSandboxStatusPresenter.idleTapOpensTerminal(isRunning: false, idleExpanded: false),
+                       "First tap expands the card instead of opening the terminal")
+        // Idle + expanded: full card with readiness/workspace detail and a terminal button;
+        // tapping the main status area again opens the live terminal.
+        XCTAssertTrue(MuseSandboxStatusPresenter.showsFullStrip(isRunning: false, idleExpanded: true))
+        XCTAssertTrue(MuseSandboxStatusPresenter.showsTerminalButton(isRunning: false, idleExpanded: true))
+        XCTAssertTrue(MuseSandboxStatusPresenter.idleTapOpensTerminal(isRunning: false, idleExpanded: true))
+        // Running: always the full card with the terminal button and terminal-opening tap.
+        XCTAssertTrue(MuseSandboxStatusPresenter.showsFullStrip(isRunning: true, idleExpanded: false))
+        XCTAssertTrue(MuseSandboxStatusPresenter.showsTerminalButton(isRunning: true, idleExpanded: false))
+        XCTAssertTrue(MuseSandboxStatusPresenter.idleTapOpensTerminal(isRunning: true, idleExpanded: false))
+        XCTAssertEqual(MuseSandboxStatusPresenter.idleShortHeadline(),
+                       copy("Muse Sandbox", "Muse 沙箱", "Muse 沙箱"))
+        XCTAssertEqual(MuseSandboxStatusPresenter.collapseTitle(),
+                       copy("Collapse", "收起", "收起"))
+        // The collapsed strip still announces the full idle readiness to VoiceOver.
+        let summary = MuseSandboxStatusPresenter.summary(runtime: runtime, fallbackTitle: nil)
+        XCTAssertTrue(summary.accessibilityValue.contains("/var/poki/workspace"))
+        XCTAssertFalse(summary.isRunning)
+    }
 }

@@ -12,8 +12,15 @@ def write(p, obj):
     p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 def meta(): return {'info': {'version': 1, 'author': 'pokimuse'}}
 write(CAT / 'Contents.json', meta())
-write(CAT / 'AppIcon.appiconset' / 'Contents.json', {'images': [{'filename': 'icon-1024.png', 'idiom': 'universal', 'platform': 'ios', 'size': '1024x1024'}, {'appearances': [{'appearance': 'luminosity', 'value': 'dark'}], 'filename': 'icon-1024.png', 'idiom': 'universal', 'platform': 'ios', 'size': '1024x1024'}], **meta()})
-shutil.copy2(ICON_SRC, CAT / 'AppIcon.appiconset' / 'icon-1024.png')
+APPICON = HERE / 'appicon'
+if not (APPICON / 'Contents.json').exists(): raise SystemExit('missing committed icon set: ' + str(APPICON))
+icon_dir = CAT / 'AppIcon.appiconset'
+icon_dir.mkdir(parents=True, exist_ok=True)
+for stale in icon_dir.glob('*.png'):
+    stale.unlink()
+for png in sorted(APPICON.glob('*.png')):
+    shutil.copy2(png, icon_dir / png.name)
+shutil.copy2(APPICON / 'Contents.json', icon_dir / 'Contents.json')
 write(CAT / 'AccentColor.colorset' / 'Contents.json', {'colors': [{'idiom': 'universal', 'color': {'color-space': 'srgb', 'components': {'red': '0x25', 'green': '0x9A', 'blue': '0xF0', 'alpha': '1.000'}}}], **meta()})
 for name in ('PokiIcon.imageset', 'Bear.imageset'):
     write(CAT / name / 'Contents.json', {'images': [{'filename': 'icon.png', 'idiom': 'universal', 'scale': '3x'}], **meta()})

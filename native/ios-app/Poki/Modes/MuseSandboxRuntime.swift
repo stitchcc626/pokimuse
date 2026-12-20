@@ -49,6 +49,9 @@ struct MuseSandboxTerminalLine: Identifiable, Equatable, Sendable {
 
 /// One card in the Muse process timeline: either a thinking segment (aggregated reasoning deltas)
 /// or a sandbox command/tool call with its full command, arguments, streamed output and duration.
+/// `turnToken` is the shared token of the model run ("turn") the card belongs to: every thinking
+/// and command card of one round carries the same value, so the UI folds them into one
+/// execution-chain group while still keeping each card's own `token` for stale-callback isolation.
 struct MuseSandboxTimelineItem: Identifiable, Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case thinking
@@ -57,6 +60,7 @@ struct MuseSandboxTimelineItem: Identifiable, Equatable, Sendable {
 
     let id: UUID
     let token: UUID
+    let turnToken: UUID
     let kind: Kind
     var title: String
     var toolName: String
@@ -68,11 +72,12 @@ struct MuseSandboxTimelineItem: Identifiable, Equatable, Sendable {
     let startedAt: Date
     var endedAt: Date?
 
-    init(id: UUID = UUID(), token: UUID, kind: Kind, title: String, toolName: String = "",
+    init(id: UUID = UUID(), token: UUID, turnToken: UUID? = nil, kind: Kind, title: String, toolName: String = "",
          command: String = "", arguments: String = "", output: String = "", thinkingText: String = "",
          failed: Bool = false, startedAt: Date = Date(), endedAt: Date? = nil) {
         self.id = id
         self.token = token
+        self.turnToken = turnToken ?? token
         self.kind = kind
         self.title = title
         self.toolName = toolName
@@ -145,6 +150,10 @@ final class MuseSandboxRuntime {
     private var readinessGeneration = 0
     /// Token of the thinking run allowed to append thinking text; stale runs are ignored.
     private var thinkingRunToken: UUID?
+    /// Shared token of the current model run ("turn"). Thinking cards and command cards created
+    /// while it is set carry it so one round folds into one execution-chain group; a new
+    /// `startThinking` starts a new turn, and stop/clear ends it.
+    private(set) var currentTurnToken: UUID?
 
     init(readiness: MuseSandboxReadiness? = nil) {
         if let readiness {
@@ -170,6 +179,7 @@ final class MuseSandboxRuntime {
         let resolvedCommand = command.isEmpty ? toolName : Self.sanitize(command)
         appendTimeline(MuseSandboxTimelineItem(
             token: token,
+            turnToken: currentTurnToken ?? token,
             kind: .command,
             title: cleanTitle,
             toolName: toolName,
@@ -226,6 +236,7 @@ final class MuseSandboxRuntime {
     func resetForStop(at: Date = Date()) {
         activity = nil
         thinkingRunToken = nil
+        currentTurnToken = nil
         for index in timeline.indices where timeline[index].endedAt == nil {
             timeline[index].endedAt = max(at, timeline[index].startedAt)
         }
@@ -242,6 +253,7 @@ final class MuseSandboxRuntime {
            timeline[last].endedAt == nil {
             timeline[last].endedAt = max(at, timeline[last].startedAt)
         }
+        currentTurnToken = UUID()
         thinkingRunToken = token
         return token
     }
@@ -260,6 +272,7 @@ final class MuseSandboxRuntime {
         }
         appendTimeline(MuseSandboxTimelineItem(
             token: token,
+            turnToken: currentTurnToken ?? token,
             kind: .thinking,
             title: Self.thinkingTitle,
             thinkingText: Self.bounded(delta, limit: Self.maxThinkingCharacters),
@@ -318,6 +331,7 @@ final class MuseSandboxRuntime {
         if includingTimeline {
             timeline.removeAll(keepingCapacity: true)
             thinkingRunToken = nil
+            currentTurnToken = nil
         }
     }
 

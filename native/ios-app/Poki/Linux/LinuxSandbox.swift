@@ -212,11 +212,14 @@ actor LinuxSandbox {
     /// Prepares the sandbox on demand; a prepare failure is returned as an
     /// error-text result instead of throwing. Commands run concurrently with
     /// no app-level cap (the guest kernel and real device memory are the only
-    /// bounds). Output is truncated to 64 KB (head 32 KB + tail 32 KB).
+    /// bounds). Output is truncated to 64 KB (head 32 KB + tail 32 KB) unless
+    /// `outputLimit` names a different byte budget; the Muse file tools pass a
+    /// larger budget when they read a guest text file through cat.
     func run(
         session: String,
         command: String,
         timeout: TimeInterval = 300,
+        outputLimit: Int = LinuxSandbox.maxOutputBytes,
         onLine: (@Sendable (String) -> Void)? = nil
     ) async -> LinuxCommandResult {
         if Task.isCancelled {
@@ -265,7 +268,7 @@ actor LinuxSandbox {
             inflight[session] = nil
         }
 
-        let output = Self.truncate(result.output)
+        let output = Self.truncate(result.output, maxBytes: outputLimit)
         return LinuxCommandResult(output: output, exitCode: result.exitCode, timedOut: result.timedOut)
     }
 

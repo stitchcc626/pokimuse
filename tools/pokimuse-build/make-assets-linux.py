@@ -2,6 +2,7 @@
 """Generate the pokimuse asset catalog on Linux (replaces Poki's macOS-only make-assets.sh)."""
 from pathlib import Path
 import json
+import shutil
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,47 +15,40 @@ def write_json(path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 write_json(CAT / 'Contents.json', meta())
 
-# App icon: original pokimuse gradient and PM mark, not derived from Poki brand art.
+# App icon: the owner-supplied artwork (tools/pokimuse-build/pokimuse-icon-1024.png),
+# center-cropped to a square 1024 RGB PNG. Not derived from Poki brand art.
 S = 1024
-top = (8, 15, 32); bottom = (21, 94, 190)
-img = Image.new('RGB', (S, S), top)
-px = img.load()
-for y in range(S):
-    t = y / (S - 1)
-    for x in range(S):
-        u = x / (S - 1)
-        k = min(1.0, max(0.0, t * 0.85 + (1-u) * 0.15))
-        px[x, y] = tuple(int(top[i] * (1-k) + bottom[i] * k) for i in range(3))
-# Soft glow
-glow = Image.new('RGB', (S, S), (0, 0, 0)); gd = ImageDraw.Draw(glow)
-gd.ellipse((520, -180, 1280, 560), fill=(52, 132, 255))
-glow = glow.filter(ImageFilter.GaussianBlur(150))
-img = Image.blend(img, glow, 0.22)
-d = ImageDraw.Draw(img)
-# Card outline
-m = 92
-d.rounded_rectangle((m, m, S-m, S-m), radius=180, outline=(255, 255, 255, 80), width=10)
-# Monogram PM
-font = None
-for fp in ('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf', 'C:/Windows/Fonts/segoeuib.ttf', 'C:/Windows/Fonts/arialbd.ttf'):
-    if Path(fp).exists():
-        font = ImageFont.truetype(fp, 400); break
-if font is None:
-    font = ImageFont.load_default()
-text = 'PM'
-bbox = d.textbbox((0, 0), text, font=font)
-tw, th = bbox[2]-bbox[0], bbox[3]-bbox[1]
-tx, ty = (S-tw)//2 - bbox[0], (S-th)//2 - bbox[1] - 18
-shadow = Image.new('RGBA', (S, S), (0, 0, 0, 0)); sd = ImageDraw.Draw(shadow)
-sd.text((tx, ty+22), text, font=font, fill=(0, 0, 0, 130))
-shadow = shadow.filter(ImageFilter.GaussianBlur(26)); img = Image.alpha_composite(img.convert('RGBA'), shadow)
-d = ImageDraw.Draw(img); d.text((tx, ty), text, font=font, fill=(255, 255, 255, 255))
-# Accent dot
-d.ellipse((S-250, S-250, S-150, S-150), fill=(94, 234, 212, 255))
-img = img.convert('RGB')
+ICON_SRC = Path(__file__).resolve().parent / 'pokimuse-icon-1024.png'
+img = Image.open(ICON_SRC).convert('RGB')
+w, h = img.size
+side = min(w, h)
+left, top = (w - side) // 2, (h - side) // 2
+img = img.crop((left, top, left + side, top + side)).resize((S, S), Image.LANCZOS)
+# Classic multi-size app icon set. x86sim's actool does not render a single 1024
+# "universal/platform ios" icon into the loose AppIcon PNGs (they come out blank white), so
+# generate the classic iPhone/iPad/marketing sizes that it does compile into real icons.
 ICON = CAT / 'AppIcon.appiconset'; ICON.mkdir(exist_ok=True)
-img.save(ICON / 'icon-1024.png', optimize=True)
-write_json(ICON / 'Contents.json', {'images': [{'filename': 'icon-1024.png', 'idiom': 'universal', 'platform': 'ios', 'size': '1024x1024'}, {'appearances': [{'appearance': 'luminosity', 'value': 'dark'}], 'filename': 'icon-1024.png', 'idiom': 'universal', 'platform': 'ios', 'size': '1024x1024'}], **meta()})
+ICON_SIZES = [
+    ('20', '2x', 'iphone'), ('20', '3x', 'iphone'), ('29', '2x', 'iphone'), ('29', '3x', 'iphone'),
+    ('40', '2x', 'iphone'), ('40', '3x', 'iphone'), ('60', '2x', 'iphone'), ('60', '3x', 'iphone'),
+    ('20', '1x', 'ipad'), ('20', '2x', 'ipad'), ('29', '1x', 'ipad'), ('29', '2x', 'ipad'),
+    ('40', '1x', 'ipad'), ('40', '2x', 'ipad'), ('76', '1x', 'ipad'), ('76', '2x', 'ipad'),
+    ('83.5', '2x', 'ipad'), ('1024', '1x', 'ios-marketing'),
+]
+def icon_filename(size, scale):
+    return 'Icon-1024.png' if size == '1024' else f'Icon-{size}@{scale}.png'
+icon_entries = []
+for size, scale, idiom in ICON_SIZES:
+    px = int(round(float(size) * float(scale.rstrip('x'))))
+    icon_filename_value = icon_filename(size, scale)
+    img.resize((px, px), Image.LANCZOS).save(ICON / icon_filename_value, optimize=True)
+    icon_entries.append({'size': f'{size}x{size}', 'idiom': idiom, 'filename': icon_filename_value, 'scale': scale})
+write_json(ICON / 'Contents.json', {'images': icon_entries, **meta()})
+# Committed fallback copy: a host without Pillow copies these pre-rendered sizes instead.
+FB = Path(__file__).resolve().parent / 'appicon'; FB.mkdir(exist_ok=True)
+for size, scale, idiom in ICON_SIZES:
+    shutil.copy2(ICON / icon_filename(size, scale), FB / icon_filename(size, scale))
+shutil.copy2(ICON / 'Contents.json', FB / 'Contents.json')
 ACC = CAT / 'AccentColor.colorset'; ACC.mkdir(exist_ok=True)
 write_json(ACC / 'Contents.json', {'colors': [{'idiom': 'universal', 'color': {'color-space': 'srgb', 'components': {'red': '0x25', 'green': '0x9A', 'blue': '0xF0', 'alpha': '1.000'}}}], **meta()})
 # The app's own small icon image.

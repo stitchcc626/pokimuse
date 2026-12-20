@@ -303,13 +303,16 @@ struct RootView: View {
                                             detailsOpen: detailsOpen, split: showsSidebar)
     }
 
-    /// The selected non-chat tab. Senses is the existing HistoryPage. Settings never selects
-    /// a page: its tab opens the existing profile cover through `openPokiSettings`. Mode
-    /// selection sits beside the composer and the Muse sandbox opens from the Muse mode.
+    /// The selected non-chat tab. Files is the per-conversation file manager (`SessionFilesView`);
+    /// Senses is the existing HistoryPage. Settings never selects a page: its tab opens the
+    /// existing profile cover through `openPokiSettings`. Mode selection sits beside the composer
+    /// and the Muse sandbox opens from the Muse mode.
     @ViewBuilder private var secondaryTab: some View {
         switch tab {
         case .chat, .settings:
             EmptyView()
+        case .files:
+            NavigationStack { SessionFilesView() }
         case .senses:
             NavigationStack { HistoryPage() }
         }

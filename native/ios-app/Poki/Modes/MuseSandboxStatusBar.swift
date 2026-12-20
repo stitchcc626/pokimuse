@@ -1,9 +1,11 @@
 // MuseSandboxStatusBar.swift — pokimuse
 // Compact status strip above the composer while Muse mode is active. It shows the sandbox tool
-// call currently running (the model's tool_title) with a spinner and an elapsed-seconds timer,
-// or the sandbox name when idle, plus the iSH/Alpine readiness and the shared workspace path.
-// Both the main status area and the trailing terminal capsule ask the shared runtime to open
-// the live terminal, so the click path is shared and recorded by MuseSandboxRuntime.
+// call currently running (the model's tool_title) with a spinner and an elapsed-seconds timer;
+// when idle it folds into a single thin line (green terminal glyph + short title) that expands on
+// tap to the full card (readiness, /var/poki/workspace, terminal button). Both the main status
+// area and the trailing terminal capsule ask the shared runtime to open the live terminal, so the
+// click path is shared and recorded by MuseSandboxRuntime. The inline process timeline is now the
+// grouped execution chain (MuseSandboxExecutionChainView), honouring the ChatViewDensity setting.
 import SwiftUI
 
 /// Pure, view-independent snapshot of the status strip's copy. Built by
@@ -97,6 +99,46 @@ enum MuseSandboxStatusPresenter {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
+
+    // MARK: - On-demand idle presentation
+
+    /// Running cards stay full; an idle strip fits on one thin line until the person expands it.
+    static func showsFullStrip(isRunning: Bool, idleExpanded: Bool) -> Bool {
+        isRunning || idleExpanded
+    }
+
+    /// Tapping the main status area opens the live terminal while running or once the idle card
+    /// is expanded; while collapsed idle it only expands the card.
+    static func idleTapOpensTerminal(isRunning: Bool, idleExpanded: Bool) -> Bool {
+        isRunning || idleExpanded
+    }
+
+    /// The trailing terminal capsule is always present while running and in the expanded idle
+    /// card; the collapsed idle strip hides it to stay one line high.
+    static func showsTerminalButton(isRunning: Bool, idleExpanded: Bool) -> Bool {
+        isRunning || idleExpanded
+    }
+
+    /// Short headline on the collapsed idle strip.
+    static func idleShortHeadline() -> String {
+        ModeCopy.text(en: "Muse Sandbox", zhHans: "Muse 沙箱", zhHant: "Muse 沙箱")
+    }
+
+    static func idleExpandHint() -> String {
+        ModeCopy.text(en: "Shows sandbox readiness, workspace and terminal button",
+                      zhHans: "展开沙箱就绪状态、工作区与终端按钮",
+                      zhHant: "展開沙箱就緒狀態、工作區與終端按鈕")
+    }
+
+    static func idleCollapseHint() -> String {
+        ModeCopy.text(en: "Collapses back to the one-line status strip",
+                      zhHans: "收起为一行状态条",
+                      zhHant: "收起為一行狀態條")
+    }
+
+    static func collapseTitle() -> String {
+        ModeCopy.text(en: "Collapse", zhHans: "收起", zhHant: "收起")
+    }
 }
 
 struct MuseSandboxStatusBar: View {
@@ -104,11 +146,19 @@ struct MuseSandboxStatusBar: View {
     var activityTitle: String?
     /// Injectable runtime for tests and previews; the shared runtime is used when nil.
     var runtime: MuseSandboxRuntime? = nil
+    /// Conversation id used to scope the execution chain's remembered expansion state.
+    var sessionID: String? = nil
 
     @Environment(\.modeController) private var modes
     @Environment(\.openMuseTerminal) private var openMuseTerminal
+    @AppStorage(ChatViewDensity.storageKey) private var densityRaw = ChatViewDensity.defaultValue.rawValue
+    @State private var idleExpanded = false
 
     private var live: MuseSandboxRuntime { runtime ?? .shared }
+
+    private var density: ChatViewDensity {
+        ChatViewDensity(rawValue: densityRaw) ?? .defaultValue
+    }
 
     private var mainAccessibilityLabel: String {
         ModeCopy.text(en: "Open Muse live terminal",
@@ -142,22 +192,85 @@ struct MuseSandboxStatusBar: View {
 
     private var strip: some View {
         let summary = MuseSandboxStatusPresenter.summary(runtime: live, fallbackTitle: activityTitle)
+        let showsFull = MuseSandboxStatusPresenter.showsFullStrip(isRunning: summary.isRunning, idleExpanded: idleExpanded)
         return VStack(spacing: 6) {
-            if MuseSandboxTimelinePresenter.showsInlinePanel(timeline: live.timeline, isRunning: live.activity != nil) {
+            if MuseSandboxTimelinePresenter.showsInlinePanel(timeline: live.timeline,
+                                                              isRunning: live.activity != nil,
+                                                              density: density) {
                 timelinePanel
             }
-            HStack(spacing: 8) {
-                Button {
-                    live.requestTerminalOpen(via: openMuseTerminal)
-                } label: {
-                    mainLabel(summary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("muse.statusbar")
-                .accessibilityLabel(Text(verbatim: mainAccessibilityLabel))
-                .accessibilityHint(Text(verbatim: mainAccessibilityHint))
-                .accessibilityValue(Text(verbatim: summary.accessibilityValue))
+            if showsFull {
+                fullCard(summary)
+            } else {
+                idleStrip(summary)
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .task(id: modes.active) { await refreshReadinessIfMuse() }
+        .task(id: live.activity?.token) { await refreshReadinessIfMuse() }
+        .onChange(of: live.activity?.token) { _, newValue in
+            if newValue != nil { idleExpanded = false }
+        }
+        .onChange(of: modes.active) { _, _ in idleExpanded = false }
+    }
 
+    // MARK: - Idle one-line strip
+
+    /// Idle state collapsed to one thin line: green terminal glyph + short title + chevron. Tap to
+    /// expand the full card (readiness, workspace path, terminal button).
+    private func idleStrip(_ summary: MuseSandboxStatusSummary) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.15)) { idleExpanded = true }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "terminal.fill")
+                    .font(.system(size: density.isCompact ? 11 : 12, weight: .semibold))
+                    .foregroundStyle(Tint.green)
+                    .accessibilityHidden(true)
+                Text(verbatim: MuseSandboxStatusPresenter.idleShortHeadline())
+                    .font(.allo(density.isCompact ? .caption : .footnote, .semibold))
+                    .foregroundStyle(Color(.secondaryLabel))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Color(.tertiaryLabel))
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, density.isCompact ? 3 : 5)
+            .frame(maxWidth: .infinity, minHeight: density.isCompact ? 22 : 28, alignment: .leading)
+            .background(Capsule().fill(Color(.secondarySystemBackground)))
+            .overlay(Capsule().strokeBorder(Color(.separator).opacity(0.25), lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("muse.statusbar")
+        .accessibilityLabel(Text(verbatim: mainAccessibilityLabel))
+        .accessibilityHint(Text(verbatim: MuseSandboxStatusPresenter.idleExpandHint()))
+        .accessibilityValue(Text(verbatim: summary.accessibilityValue))
+    }
+
+    // MARK: - Full card (running / expanded idle)
+
+    private func fullCard(_ summary: MuseSandboxStatusSummary) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                if MuseSandboxStatusPresenter.idleTapOpensTerminal(isRunning: summary.isRunning, idleExpanded: idleExpanded) {
+                    live.requestTerminalOpen(via: openMuseTerminal)
+                } else {
+                    withAnimation(.easeInOut(duration: 0.15)) { idleExpanded = true }
+                }
+            } label: {
+                mainLabel(summary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("muse.statusbar")
+            .accessibilityLabel(Text(verbatim: mainAccessibilityLabel))
+            .accessibilityHint(Text(verbatim: mainAccessibilityHint))
+            .accessibilityValue(Text(verbatim: summary.accessibilityValue))
+
+            if MuseSandboxStatusPresenter.showsTerminalButton(isRunning: summary.isRunning, idleExpanded: idleExpanded) {
                 Button {
                     live.requestTerminalOpen(via: openMuseTerminal)
                 } label: {
@@ -168,36 +281,54 @@ struct MuseSandboxStatusBar: View {
                 .accessibilityLabel(Text(verbatim: terminalTitle))
                 .accessibilityHint(Text(verbatim: terminalAccessibilityHint))
             }
-            .padding(.leading, 9)
-            .padding(.trailing, 8)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color(.secondarySystemBackground))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(Color(.separator).opacity(0.25), lineWidth: 0.5)
-            )
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("muse.statusbar.container")
-            .task(id: modes.active) { await refreshReadinessIfMuse() }
-            .task(id: live.activity?.token) { await refreshReadinessIfMuse() }
+
+            if !summary.isRunning {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { idleExpanded = false }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(.secondaryLabel))
+                        .frame(width: 28, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("muse.statusbar.collapse")
+                .accessibilityLabel(Text(verbatim: MuseSandboxStatusPresenter.collapseTitle()))
+                .accessibilityHint(Text(verbatim: MuseSandboxStatusPresenter.idleCollapseHint()))
+            }
         }
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .padding(.leading, 9)
+        .padding(.trailing, 8)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color(.secondarySystemBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color(.separator).opacity(0.25), lineWidth: 0.5)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("muse.statusbar.container")
     }
 
-    /// Compact, scrollable copy of the same process timeline, visible in chat while Muse is active
-    /// and kept after the task finishes so the thinking/command history stays readable.
+    /// Grouped execution-chain panel under the chat: one collapsed row per model run, expandable
+    /// per session, with Expand all / Collapse all. Compact density trims the height; while idle
+    /// in compact density the strip stays a single line (see showsInlinePanel).
     private var timelinePanel: some View {
-        MuseSandboxTimelineView(
+        let maxHeight = density.isCompact
+            ? MuseSandboxChainPresenter.compactInlineHeight
+            : MuseSandboxTimelinePresenter.maxInlineHeight
+        return MuseSandboxExecutionChainView(
             items: MuseSandboxTimelinePresenter.compactItems(live.timeline),
+            sessionID: sessionID,
             style: .compact,
-            maxHeight: MuseSandboxTimelinePresenter.maxInlineHeight,
+            maxHeight: maxHeight,
             autoScroll: true,
             emptyText: nil
         )
-        .frame(maxHeight: MuseSandboxTimelinePresenter.maxInlineHeight)
+        .frame(maxHeight: maxHeight)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(Color(.secondarySystemBackground))

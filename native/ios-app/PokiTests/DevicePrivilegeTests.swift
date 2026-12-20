@@ -247,12 +247,12 @@ extension DevicePrivilegeTests {
         let original = useShared(basic)
         defer { DevicePrivilege.shared = original }
 
-        let expected = ["shell_execute", "file_read", "file_write", "file_edit"]
+        let expected = MuseSandboxTools.baseSpecs.map(\.name)
         XCTAssertEqual(MuseSandboxTools.specs.map(\.name), expected)
         XCTAssertEqual(MuseSandboxTools.activeToolNames, expected)
         let harness = Harness.toolSpecs(inSplitView: false, includeScreenHistory: false, museOnly: true).map(\.name)
         XCTAssertEqual(harness, expected)
-        XCTAssertEqual(harness.count, 4)
+        XCTAssertEqual(harness.count, MuseSandboxTools.baseSpecs.count)
         for name in MuseSandboxTools.elevatedToolNames {
             XCTAssertTrue(MuseSandboxTools.handles(name))
             let answer = await MuseSandboxTools.perform(
@@ -287,7 +287,7 @@ extension DevicePrivilegeTests {
         defer { DevicePrivilege.shared = original }
 
         let names = MuseSandboxTools.specs.map(\.name)
-        XCTAssertEqual(names.count, 8)
+        XCTAssertEqual(names.count, MuseSandboxTools.baseSpecs.count + MuseSandboxTools.elevatedSpecs.count)
         XCTAssertEqual(Set(names), MuseSandboxTools.baseToolNames.union(MuseSandboxTools.elevatedToolNames))
         let harness = Harness.toolSpecs(inSplitView: false, includeScreenHistory: false, museOnly: true).map(\.name)
         XCTAssertEqual(harness, names)
@@ -327,10 +327,10 @@ extension DevicePrivilegeTests {
         let original = useShared(fallback)
         defer { DevicePrivilege.shared = original }
 
-        XCTAssertEqual(MuseSandboxTools.specs.map(\.name).count, 4)
-        XCTAssertEqual(MuseSandboxTools.activeToolNames, ["shell_execute", "file_read", "file_write", "file_edit"])
+        XCTAssertEqual(MuseSandboxTools.specs.map(\.name).count, MuseSandboxTools.baseSpecs.count)
+        XCTAssertEqual(MuseSandboxTools.activeToolNames, MuseSandboxTools.baseSpecs.map(\.name))
         let harness = Harness.toolSpecs(inSplitView: false, includeScreenHistory: false, museOnly: true).map(\.name)
-        XCTAssertEqual(harness.count, 4)
+        XCTAssertEqual(harness.count, MuseSandboxTools.baseSpecs.count)
         XCTAssertFalse(harness.contains("host_exec"))
         let host = await MuseSandboxTools.perform(name: "host_exec", arguments: ["tool_title": "Run host id", "command": "id"], session: "muse-elevated-tests")
         XCTAssertEqual(host?.isError, true)

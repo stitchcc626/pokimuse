@@ -1,25 +1,30 @@
 // PokimuseTabBar.swift — pokimuse
-// The app's nanoMuse-style bottom tab bar: a floating frosted pill with five first-level
-// entries (icon + localized label). The selected entry shows its filled glyph in Poki's
-// accent; Settings is an action that opens the existing profile cover, not a sixth page.
+// The app's nanoMuse-style bottom tab bar: a floating frosted pill with four first-level
+// entries (icon + localized label): Chat, Files, Senses and Settings. The selected entry shows
+// its filled glyph in Poki's accent; Settings is an action that opens the existing profile cover,
+// not a page of its own.
 import Combine
 import SwiftUI
 import UIKit
 
-/// The three first-level destinations. Chat keeps the existing navigation; Senses hosts
-/// `HistoryPage`; Settings opens `PokiDetailsView` through `openPokiSettings`. Mode selection
-/// lives beside the message field and the Muse sandbox opens from that mode instead of a tab.
+/// The first-level destinations. Chat keeps the existing navigation; Files hosts the
+/// per-conversation file manager (`SessionFilesView`); Senses hosts `HistoryPage`; Settings opens
+/// `PokiDetailsView` through `openPokiSettings`. Mode selection lives beside the message field and
+/// the Muse sandbox opens from that mode instead of a tab.
 enum PokimuseTab: String, CaseIterable, Identifiable {
     case chat
+    case files
     case senses
     case settings
 
     var id: String { rawValue }
 
-    /// Localized label. Chat, Senses and Settings reuse the existing catalog keys.
+    /// Localized label. Chat, Senses and Settings reuse the existing catalog keys; Files is
+    /// inline copy so the String Catalog stays untouched.
     var title: String {
         switch self {
         case .chat: AppLocalization.text("Chat")
+        case .files: ModeCopy.text(en: "Files", zhHans: "文件", zhHant: "檔案")
         case .senses: AppLocalization.text("Senses")
         case .settings: AppLocalization.text("Settings")
         }
@@ -29,6 +34,7 @@ enum PokimuseTab: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .chat: "bubble.left"
+        case .files: "folder"
         case .senses: "eye"
         case .settings: "gearshape"
         }
@@ -38,6 +44,7 @@ enum PokimuseTab: String, CaseIterable, Identifiable {
     var selectedSymbol: String {
         switch self {
         case .chat: "bubble.left.fill"
+        case .files: "folder.fill"
         case .senses: "eye.fill"
         case .settings: "gearshape.fill"
         }

@@ -1,13 +1,23 @@
 // PokimuseTabBarTests.swift — pokimuse
-// Unit tests for the bottom tab bar model: three first-level entries, distinct glyphs,
-// Settings as an action, unique accessibility identifiers, and the full-screen hide rules.
+// Unit tests for the bottom tab bar model: four first-level entries (Chat, Files, Senses,
+// Settings), distinct glyphs, Settings as an action, unique accessibility identifiers, and the
+// full-screen hide rules.
 import XCTest
 @testable import Poki
 
 final class PokimuseTabBarTests: XCTestCase {
-    func testThreeFirstLevelEntriesInOrder() {
-        XCTAssertEqual(PokimuseTab.allCases, [.chat, .senses, .settings])
-        XCTAssertEqual(PokimuseTab.allCases.count, 3)
+    func testFourFirstLevelEntriesInOrder() {
+        XCTAssertEqual(PokimuseTab.allCases, [.chat, .files, .senses, .settings])
+        XCTAssertEqual(PokimuseTab.allCases.count, 4)
+    }
+
+    func testFilesTabUsesFolderGlyphsAndNamespacedIdentifier() {
+        XCTAssertEqual(PokimuseTab.files.rawValue, "files")
+        XCTAssertEqual(PokimuseTab.files.symbol, "folder")
+        XCTAssertEqual(PokimuseTab.files.selectedSymbol, "folder.fill")
+        XCTAssertEqual(PokimuseTab.files.accessibilityIdentifier, "pokimuse.tab.files")
+        XCTAssertFalse(PokimuseTab.files.opensSettings)
+        XCTAssertFalse(PokimuseTab.files.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     func testEveryTabHasATitleAndDistinctOutlinedAndFilledGlyphs() {

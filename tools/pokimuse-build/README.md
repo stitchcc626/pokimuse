@@ -77,6 +77,6 @@ bash tools/pokimuse-build/ensure-appintents-metadata.sh \
 
 ## 说明
 
-- 新图标由脚本重新绘制，`pokimuse-icon-1024.png` 是已生成的捆绑副本，供无 Pillow 环境生成 catalog。
+- 图标来源：`tools/pokimuse-build/pokimuse-icon-1024.png` 是应用所有者提供的 1024×1024 源图（白底、蓝色渐变圆角菱形与浅蓝圆角外框）。`make-assets-linux.py` 以该源图居中裁剪并缩放，生成经典 iPhone/iPad/ios-marketing 分尺寸的 `AppIcon.appiconset`（15 个 PNG，`Icon-<size>@<scale>.png` 与 `Icon-1024.png`；x86sim 的 actool 不支持单张 1024 图标，否则 IPA 里的 AppIcon PNG 会是空白占位）、PokiIcon 与 Widget 图标，并把同一套 PNG 写入 `tools/pokimuse-build/appicon/`；`make-assets-fallback.py` 直接复制 `appicon/` 集合，供无 Pillow 环境使用。`build-ipa.sh` 每次构建都会重新生成资源，替换源图即可生效。
 - 生成出来的 `Poki/Assets.xcassets`、`Generated/`、`PokiExternal.xcodeproj` 与构建产物是上游 `.gitignore` 中的生成物，不进入版本库；以脚本为唯一入口即可重现。
 - 没有 AppShortcutsProvider 的扩展只要求 `extract.actionsdata` 有 action；`Poki.app` 还要求两条 App Shortcuts。

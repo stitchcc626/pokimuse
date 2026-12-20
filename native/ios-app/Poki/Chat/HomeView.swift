@@ -296,6 +296,8 @@ struct ChatTopBar: View {
     @Environment(\.openPokiSettings) private var openSettings
     /// Taps on New Conversation on the home page, for a light tap in the hand.
     @State private var homeTaps = 0
+    /// 详细视图 / 精简视图, persisted across launches and shared with the usage strip and sandbox status.
+    @AppStorage(ChatViewDensity.storageKey) private var densityRaw = ChatViewDensity.defaultValue.rawValue
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -342,6 +344,28 @@ struct ChatTopBar: View {
                         }
                     }
                     .accessibilityIdentifier("home.modeMenu")
+
+                    Menu {
+                        ForEach(ChatViewDensity.allCases) { density in
+                            Button {
+                                densityRaw = density.rawValue
+                            } label: {
+                                Label {
+                                    Text(verbatim: density.title)
+                                } icon: {
+                                    Image(systemName: densityRaw == density.rawValue ? "checkmark" : density.symbol)
+                                }
+                            }
+                            .accessibilityIdentifier("home.viewDensity.\(density.rawValue)")
+                        }
+                    } label: {
+                        Label {
+                            Text(verbatim: ModeCopy.text(en: "View", zhHans: "视图", zhHant: "檢視"))
+                        } icon: {
+                            Image(systemName: "rectangle.compress.vertical")
+                        }
+                    }
+                    .accessibilityIdentifier("home.viewMenu")
 
                     if let openThreads {
                         Button {

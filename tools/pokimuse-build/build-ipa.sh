@@ -28,13 +28,14 @@ else
 fi
 
 # 2. Assets (new pokimuse brand, never Poki's protected bear art).
-if [ ! -f native/ios-app/Poki/Assets.xcassets/AppIcon.appiconset/icon-1024.png ]; then
-  if python3 -c 'import PIL' >/dev/null 2>&1; then
-    python3 tools/pokimuse-build/make-assets-linux.py
-  else
-    python3 tools/pokimuse-build/make-assets-fallback.py
-  fi
+# Always regenerate so a replaced source icon (pokimuse-icon-1024.png) is never masked by stale
+# generated assets left in the build tree.
+if python3 -c 'import PIL' >/dev/null 2>&1; then
+  python3 tools/pokimuse-build/make-assets-linux.py
+else
+  python3 tools/pokimuse-build/make-assets-fallback.py
 fi
+sha256sum tools/pokimuse-build/pokimuse-icon-1024.png native/ios-app/Poki/Assets.xcassets/AppIcon.appiconset/Icon-1024.png
 
 # 3. Project (external edition: no Network Extension; free Apple ID / 全能签 friendly).
 rm -rf native/ios-app/PokiExternal.xcodeproj
@@ -70,7 +71,7 @@ run_xcodebuild() {
   xcodebuild build -project native/ios-app/PokiExternal.xcodeproj -scheme Poki -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED" -jobs 6 \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= \
-    ARCHS=arm64 MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${POKIMUSE_BUILD_NUMBER:-5}" \
+    ARCHS=arm64 MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${POKIMUSE_BUILD_NUMBER:-6}" \
     SWIFT_COMPILATION_MODE=incremental -skipPackagePluginValidation -skipMacroValidation \
     > "$1" 2>&1
 }

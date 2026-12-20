@@ -352,6 +352,13 @@ final class MuseSandboxTimelineTests: XCTestCase {
         XCTAssertTrue(MuseSandboxTimelinePresenter.showsInlinePanel(timeline: runtime.timeline, isRunning: false))
         XCTAssertFalse(MuseSandboxTimelinePresenter.showsInlinePanel(timeline: [], isRunning: false))
         XCTAssertTrue(MuseSandboxTimelinePresenter.showsInlinePanel(timeline: [], isRunning: true))
+        // Detailed view keeps history as grouped rows; compact view hides the idle panel and only
+        // shows the execution chain while a run is active.
+        XCTAssertTrue(MuseSandboxTimelinePresenter.showsInlinePanel(timeline: runtime.timeline, isRunning: false, density: .detailed))
+        XCTAssertTrue(MuseSandboxTimelinePresenter.showsInlinePanel(timeline: [], isRunning: true, density: .detailed))
+        XCTAssertFalse(MuseSandboxTimelinePresenter.showsInlinePanel(timeline: runtime.timeline, isRunning: false, density: .compact))
+        XCTAssertFalse(MuseSandboxTimelinePresenter.showsInlinePanel(timeline: [], isRunning: false, density: .compact))
+        XCTAssertTrue(MuseSandboxTimelinePresenter.showsInlinePanel(timeline: [], isRunning: true, density: .compact))
 
         XCTAssertEqual(MuseSandboxTimelinePresenter.summaryText(for: runtime.timeline, now: at(10)),
                        "深度思考 7 → 运行测试 · 24s")
