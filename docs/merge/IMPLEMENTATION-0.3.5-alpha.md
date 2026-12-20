@@ -58,8 +58,10 @@
 
 ## 六、发布与更新送达（2026-12-21）
 
-- Release 标签：`v0.3.5-alpha`（Tag 指向本版发布提交）；GitHub: https://github.com/stitchcc626/pokimuse/releases/tag/v0.3.5-alpha ｜ Gitee: https://gitee.com/stitchxin/pokimuse/releases/tag/v0.3.5-alpha；两端资产：PokiMuse-0.3.5-alpha.ipa（81907308 B）+ BUILD-INFO-0.3.5-alpha.json。
-- 更新实测：发布后另记（真实 PokimuseUpdateService 读取 Gitee/GitHub 最新版本）。
+- 发布提交：`1c8e38b`（分支 `pokimuse`；标签 `v0.3.5-alpha` 指向该提交）。
+- GitHub：分支与标签已推送；Release https://github.com/stitchcc626/pokimuse/releases/tag/v0.3.5-alpha （id 490491682）；资产 `PokiMuse-0.3.5-alpha.ipa`（id 912966219，81907308 B）与 `BUILD-INFO-0.3.5-alpha.json`（id 912968226，529 B）。
+- Gitee：git 推送被仓库配额拒绝（1371.551MB > 1024MB，分支与 tag 未更新）；Release https://gitee.com/stitchxin/pokimuse/releases/tag/v0.3.5-alpha （id 1486335）与附件已上传（IPA id 4256945，81907308 B；BUILD-INFO id 4256946，529 B）。
+- 更新实测（2026-12-21，真实 `verify-updates-live.swift` 编译运行）：`SOURCE=gitee COUNT=6 LATEST_TAG=v0.3.5-alpha VERSION=0.3.5-alpha BUILD=11 SHA256=b5c15f8c…23bf6`；`INSTALLED=0.3.4-alpha (10) RELATION=updateAvailable SUMMARY=发现新版本`（`HAS_UPDATE=true`）；`INSTALLED=0.3.5-alpha (11) RELATION=upToDate SUMMARY=已是最新版本`；两例均 `UPDATE_LIVE_OK`（CASE1_RC=0 / CASE2_RC=0）。
 
 ## 七、文档索引
 
