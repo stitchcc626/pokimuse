@@ -62,6 +62,12 @@
 - GitHub：分支与标签已推送；Release https://github.com/stitchcc626/pokimuse/releases/tag/v0.3.5-alpha （id 490491682）；资产 `PokiMuse-0.3.5-alpha.ipa`（id 912966219，81907308 B）与 `BUILD-INFO-0.3.5-alpha.json`（id 912968226，529 B）。
 - Gitee：git 推送被仓库配额拒绝（1371.551MB > 1024MB，分支与 tag 未更新）；Release https://gitee.com/stitchxin/pokimuse/releases/tag/v0.3.5-alpha （id 1486335）与附件已上传（IPA id 4256945，81907308 B；BUILD-INFO id 4256946，529 B）。
 - 更新实测（2026-12-21，真实 `verify-updates-live.swift` 编译运行）：`SOURCE=gitee COUNT=6 LATEST_TAG=v0.3.5-alpha VERSION=0.3.5-alpha BUILD=11 SHA256=b5c15f8c…23bf6`；`INSTALLED=0.3.4-alpha (10) RELATION=updateAvailable SUMMARY=发现新版本`（`HAS_UPDATE=true`）；`INSTALLED=0.3.5-alpha (11) RELATION=upToDate SUMMARY=已是最新版本`；两例均 `UPDATE_LIVE_OK`（CASE1_RC=0 / CASE2_RC=0）。
+### Gitee 容量处理补充（2026-12-21 后续）
+
+- 扩容核实：Gitee 官方《使用配额说明》《仓库扩容》显示，个人/社区版无自助单仓库扩容入口（社区版单仓库上限 500M、附件单仓库 1G；扩容仅企业版可升级套餐）；本仓库 owner 为个人账号（User，enterprise=None），不进行付费开通。
+- 已删除 Gitee 最旧 5 个 Release 及其附件：v0.3.0-alpha（1481823）、v0.3.1-alpha（1481980）、v0.3.2-alpha（1482239）、v0.3.3-alpha（1485524）、v0.3.4-alpha（1486101）；仅保留 v0.3.5-alpha（1486335，IPA 81907308 B + BUILD-INFO-0.3.5-alpha.json 529 B）。删除前快照：`%TEMP%\pk-gitee-deleted-releases-snapshot.json`。
+- 删除后复测：`SOURCE=gitee COUNT=1 LATEST_TAG=v0.3.5-alpha`；0.3.4(10)→`updateAvailable`，0.3.5(11)→`upToDate`，均 `UPDATE_LIVE_OK`。
+- 删除后 Gitee git 推送仍被拒：`Repo size: 1371.559MB, exceeds quota 1024MB`（Release 附件与 Git 仓库体积分属不同配额；恢复 git 推送需升级企业版扩容或清理历史大文件后 GC）。
 
 ## 七、文档索引
 
