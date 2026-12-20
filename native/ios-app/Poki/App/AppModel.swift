@@ -2935,6 +2935,20 @@ final class AppModel {
         core.saveTaskMemories(writes, conversation: conversation, task: task)
     }
 
+    /// The tools that read app state without opening or operating an app: Muse Sandbox may
+    /// still use them when another channel asks for them.
+    static let phoneFreeToolNames: Set<String> = ["status", "skills", "routines", "screen_history"]
+
+    /// The one mode gate every phone path goes through (chat tools, Split View planning, voice,
+    /// MacForward, AskPoki, an outside agent). Muse Sandbox never opens or operates an iPhone
+    /// app, so only the tools that touch no phone are let through.
+    static func museRefusal(for name: String, museActive: Bool) -> PokiCore.ToolAnswer? {
+        guard museActive, !phoneFreeToolNames.contains(name) else { return nil }
+        return PokiCore.ToolAnswer(
+            text: "Muse Sandbox mode is active: Poki does not open or operate iPhone apps in this mode. Use the Muse sandbox tools in the chat instead.",
+            jpeg: nil, isError: true)
+    }
+
     /// `conversation`: the chat a `skills` call comes from (a note keeps it as where it was heard).
     func runTool(_ name: String, arguments: String, localSession: String? = nil, expectedApps: Set<String>? = nil, conversation: String? = nil, localTask: String? = nil, offeredMemoryIDs: Set<String> = [], onActionSucceeded: PokiCore.ActionSucceeded? = nil) async -> PokiCore.ToolAnswer {
         let epoch = PhoneOperationCancellation.automation ?? host.automationCancellation
@@ -2946,6 +2960,8 @@ final class AppModel {
     }
 
     private func runToolInAutomationScope(_ name: String, arguments: String, localSession: String?, expectedApps: Set<String>?, conversation: String?, localTask: String?, offeredMemoryIDs: Set<String>, onActionSucceeded: PokiCore.ActionSucceeded?) async -> PokiCore.ToolAnswer {
+        // One mode gate for every caller, in or out of the chat: Muse never operates the phone.
+        if let refusal = Self.museRefusal(for: name, museActive: modes.active == .muse) { return refusal }
         guard !PhoneOperationCancellation.stopped else { return PokiCore.ToolAnswer(text: "Task stopped. Nothing was sent.", jpeg: nil, isError: true) }
         if name == "status" || name == "skills" || name == "routines" || name == "screen_history" { return await core.callTool(name, arguments: arguments, localSession: localSession, conversation: conversation) }
         if name == "get_screenshot" { return await core.callTool(name, arguments: arguments, localTask: localTask) }

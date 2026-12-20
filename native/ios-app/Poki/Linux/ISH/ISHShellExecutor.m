@@ -37,6 +37,243 @@ static const NSTimeInterval ISHShellExecutorSweepInterval = 60.0;
 /// "stranded" — it only sees an entry that has been there a long time.
 static const NSTimeInterval ISHShellExecutorStaleContextAge = 7200.0; // 2h
 
+#pragma mark - Output Buffer Tunables
+
+/// Per-stream byte budget for buffered output.
+///
+/// The consumer truncates the final result to 64 KB by default (32 KB head +
+/// 32 KB tail, LinuxSandbox.maxOutputBytes), but that happens only after the
+/// command finished. Everything before it used to be kept in full, so `yes` or
+/// `cat` of a big file grew the buffers until iOS killed the whole app. This
+/// ceiling is a memory backstop, not the display limit: it sits above the
+/// largest output a caller can legitimately request (MuseSandboxTools reads
+/// guest text files up to 4 MB + 1 KB), so the 64 KB truncation stays the only
+/// limit users normally see.
+static const NSUInteger ISHShellExecutorStreamByteBudget = 5 * 1024 * 1024;
+
+/// Head and tail kept from a stream that exceeds the budget. Both exceed the
+/// 32 KB halves the final truncation keeps, so its head and tail stay exact.
+static const NSUInteger ISHShellExecutorStreamHeadBytes = 256 * 1024;
+static const NSUInteger ISHShellExecutorStreamTailBytes = 256 * 1024;
+
+/// Byte budget for one unfinished line. A single 4 MB line is legitimate (a
+/// minified text file read with cat); anything past the stream budget is not.
+/// Same value as ISHShellExecutorStreamByteBudget, spelled out because a C
+/// static initializer cannot read another const variable.
+static const NSUInteger ISHShellExecutorLineByteBudget = 5 * 1024 * 1024;
+
+/// Characters the line-callback pump may hold before it drops the oldest text.
+static const NSUInteger ISHShellExecutorLinePumpBudget = 256 * 1024;
+
+/// UTF-16 index of the first code unit at or after `target` UTF-8 bytes.
+/// Surrogate pairs are never split: an offset inside one resolves to the index
+/// of its high surrogate.
+static NSUInteger ISHShellUTF16IndexAtUTF8Offset(NSString *text, NSUInteger target) {
+    NSUInteger length = text.length;
+    if (target == 0 || length == 0) return 0;
+    NSUInteger bytes = 0;
+    unichar chunk[1024];
+    for (NSUInteger base = 0; base < length; base += 1024) {
+        NSUInteger count = MIN((NSUInteger)1024, length - base);
+        [text getCharacters:chunk range:NSMakeRange(base, count)];
+        for (NSUInteger i = 0; i < count; i++) {
+            unichar c = chunk[i];
+            NSUInteger size;
+            if (c < 0x80) size = 1;
+            else if (c < 0x800) size = 2;
+            else if (c >= 0xD800 && c <= 0xDBFF) size = 4; // high surrogate + low
+            else if (c >= 0xDC00 && c <= 0xDFFF) size = 0; // counted with the high one
+            else size = 3;
+            if (bytes + size > target) return base + i;
+            bytes += size;
+        }
+    }
+    return length;
+}
+
+/// Collapses an over-long unfinished line to its head and tail.
+///
+/// processLines() only leaves the current partial line in lineBuffer, so this
+/// is the one string a line without a newline (`cat` of a binary, `printf` in a
+/// loop) can grow without bound. The marker has no newline, so the line still
+/// ends where the stream says it does.
+static void ISHShellCompressLineBuffer(NSMutableString *lineBuffer,
+                                        NSUInteger *bytesSinceCompression,
+                                        NSUInteger *omittedBytes) {
+    // Cheap guard: the caller counts appended bytes, so this is exact until
+    // processLines drains lines, and then it only compresses early.
+    if (*bytesSinceCompression <= ISHShellExecutorLineByteBudget) return;
+    NSUInteger total = [lineBuffer lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    if (total <= ISHShellExecutorLineByteBudget) {
+        *bytesSinceCompression = total;
+        return;
+    }
+    NSUInteger headEnd = ISHShellUTF16IndexAtUTF8Offset(lineBuffer, ISHShellExecutorStreamHeadBytes);
+    NSUInteger tailStart = MAX(headEnd, ISHShellUTF16IndexAtUTF8Offset(lineBuffer, total - ISHShellExecutorStreamTailBytes));
+    NSString *head = [lineBuffer substringToIndex:headEnd];
+    NSString *tail = [lineBuffer substringFromIndex:tailStart];
+    NSUInteger kept = [head lengthOfBytesUsingEncoding:NSUTF8StringEncoding]
+        + [tail lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    *omittedBytes += total - kept;
+    [lineBuffer setString:[NSString stringWithFormat:@"%@…[truncated %lu bytes]…%@",
+                           head, (unsigned long)*omittedBytes, tail]];
+    *bytesSinceCompression = kept;
+}
+
+#pragma mark - Bounded Output Buffer
+
+/// Keeps the head and the tail of one output stream up to a byte budget and
+/// counts what it dropped in between.
+///
+/// `-boundedCopy` returns head + marker + tail, the same shape
+/// LinuxSandbox.truncate applies to the final result, so a flood is bounded
+/// without changing what a short output looks like.
+@interface ISHShellStreamBuffer : NSObject
+@property (nonatomic, readonly) NSUInteger keptBytes;
+- (void)appendString:(NSString *)string;
+@end
+
+@implementation ISHShellStreamBuffer {
+    NSMutableString *_text;
+    NSUInteger _keptBytes;
+    NSUInteger _headLength; // UTF-16 length of the head part of _text
+    NSUInteger _omittedBytes;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _text = [NSMutableString string];
+    }
+    return self;
+}
+
+- (NSUInteger)keptBytes { return _keptBytes; }
+
+- (void)appendString:(NSString *)string {
+    if (string.length == 0) return;
+    [_text appendString:string];
+    _keptBytes += [string lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    if (_keptBytes > ISHShellExecutorStreamByteBudget) {
+        [self compress];
+    }
+}
+
+/// Keeps the first and last slice of the buffer, dropping the middle.
+- (void)compress {
+    NSUInteger total = _keptBytes;
+    NSUInteger headBytes = MIN(ISHShellExecutorStreamHeadBytes, total);
+    NSUInteger tailBytes = MIN(ISHShellExecutorStreamTailBytes, total - headBytes);
+    NSUInteger headEnd = ISHShellUTF16IndexAtUTF8Offset(_text, headBytes);
+    NSUInteger tailStart = MAX(headEnd, ISHShellUTF16IndexAtUTF8Offset(_text, total - tailBytes));
+    NSString *head = [_text substringToIndex:headEnd];
+    NSString *tail = [_text substringFromIndex:tailStart];
+    NSUInteger kept = [head lengthOfBytesUsingEncoding:NSUTF8StringEncoding]
+        + [tail lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    _omittedBytes += total - kept;
+    _text = [[head stringByAppendingString:tail] mutableCopy];
+    _keptBytes = kept;
+    _headLength = headEnd;
+}
+
+- (NSString *)boundedCopy {
+    if (_omittedBytes == 0) return [_text copy];
+    return [NSString stringWithFormat:@"%@\n...[truncated %lu bytes]...\n%@",
+            [_text substringToIndex:_headLength],
+            (unsigned long)_omittedBytes,
+            [_text substringFromIndex:_headLength]];
+}
+@end
+
+#pragma mark - Line Callback Pump
+
+/// Delivers line callbacks on the main queue with at most one block queued
+/// per stream, merging everything produced in between into one string.
+///
+/// One line used to mean one dispatch_async(main). `yes` emits lines far
+/// faster than the main queue drains them, so even with the output buffers
+/// bounded the queue itself grew without limit. Merging keeps the text in
+/// order; only the granularity changes, and every consumer appends whole text
+/// blocks anyway. When the main queue falls behind, the oldest pending text is
+/// dropped and counted instead of growing.
+@interface ISHShellLinePump : NSObject
+- (instancetype)initWithCallback:(ISHShellLineCallback)callback isStdErr:(BOOL)isStdErr;
+- (void)pushLine:(NSString *)line;
+@end
+
+@implementation ISHShellLinePump {
+    ISHShellLineCallback _callback;
+    BOOL _isStdErr;
+    NSLock *_lock;
+    NSMutableString *_pending;
+    NSUInteger _droppedBytes;
+    BOOL _scheduled;
+}
+
+- (instancetype)initWithCallback:(ISHShellLineCallback)callback isStdErr:(BOOL)isStdErr {
+    if ((self = [super init])) {
+        _callback = [callback copy];
+        _isStdErr = isStdErr;
+        _lock = [NSLock new];
+        _pending = [NSMutableString string];
+    }
+    return self;
+}
+
+- (void)pushLine:(NSString *)line {
+    if (!_callback) return;
+    [_lock lock];
+    if (_pending.length > 0) [_pending appendString:@"\n"];
+    [_pending appendString:line];
+    if (_pending.length > ISHShellExecutorLinePumpBudget) {
+        // Keep the newest text: the live view is about what just happened.
+        NSUInteger drop = _pending.length - ISHShellExecutorLinePumpBudget / 2;
+        NSRange newline = [_pending rangeOfString:@"\n"
+                                          options:0
+                                            range:NSMakeRange(drop, _pending.length - drop)];
+        if (newline.location != NSNotFound) {
+            drop = NSMaxRange(newline);
+        }
+        // Never cut a surrogate pair in half.
+        while (drop < _pending.length) {
+            unichar c = [_pending characterAtIndex:drop];
+            if (c < 0xDC00 || c > 0xDFFF) break;
+            drop++;
+        }
+        _droppedBytes += [[_pending substringToIndex:drop] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+        [_pending deleteCharactersInRange:NSMakeRange(0, drop)];
+    }
+    if (_scheduled) {
+        [_lock unlock];
+        return;
+    }
+    _scheduled = YES;
+    [_lock unlock];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self flush];
+    });
+}
+
+- (void)flush {
+    NSString *text;
+    NSUInteger dropped;
+    [_lock lock];
+    text = [_pending copy];
+    [_pending setString:@""];
+    dropped = _droppedBytes;
+    _droppedBytes = 0;
+    _scheduled = NO;
+    [_lock unlock];
+    if (dropped > 0) {
+        text = text.length > 0
+            ? [text stringByAppendingFormat:@"\n...[truncated %lu bytes]...", (unsigned long)dropped]
+            : [NSString stringWithFormat:@"...[truncated %lu bytes]...", (unsigned long)dropped];
+    }
+    if (text.length > 0) {
+        _callback(text, _isStdErr);
+    }
+}
+@end
+
 #pragma mark - Result Implementation
 
 @interface ISHShellExecutionResult ()
@@ -68,8 +305,8 @@ static const NSTimeInterval ISHShellExecutorStaleContextAge = 7200.0; // 2h
 @property (nonatomic) NSDate *startTime;
 @property (nonatomic, copy) ISHShellLineCallback lineCallback;
 @property (nonatomic, copy) ISHShellCompletionCallback completion;
-@property (nonatomic) NSMutableString *stdoutBuffer;
-@property (nonatomic) NSMutableString *stderrBuffer;
+@property (nonatomic) ISHShellStreamBuffer *stdoutBuffer;
+@property (nonatomic) ISHShellStreamBuffer *stderrBuffer;
 @property (nonatomic) dispatch_semaphore_t waitSemaphore;
 @property (nonatomic) ISHShellExecutionResult *result;
 @property (atomic) BOOL isCompleted;
@@ -102,8 +339,8 @@ static const NSTimeInterval ISHShellExecutorStaleContextAge = 7200.0; // 2h
 
 - (instancetype)init {
     if (self = [super init]) {
-        _stdoutBuffer = [NSMutableString string];
-        _stderrBuffer = [NSMutableString string];
+        _stdoutBuffer = [ISHShellStreamBuffer new];
+        _stderrBuffer = [ISHShellStreamBuffer new];
         _stdoutPipe[0] = -1;
         _stdoutPipe[1] = -1;
         _stderrPipe[0] = -1;
@@ -865,12 +1102,12 @@ static BOOL ISHTaskIsDescendantOf(struct task *t, pid_t_ rootPid) {
     }
 
     // Same lock the readers append under — see the heap-corruption note in
-    // processDidExit. Taking it here keeps -copy from tearing NSMutableString's
-    // storage against a concurrent appendString.
+    // processDidExit. Taking it here keeps -boundedCopy from tearing the
+    // buffer's storage against a concurrent appendString.
     NSString *outCopy;
     NSString *errCopy;
-    @synchronized(ctx.stdoutBuffer) { outCopy = [ctx.stdoutBuffer copy]; }
-    @synchronized(ctx.stderrBuffer) { errCopy = [ctx.stderrBuffer copy]; }
+    @synchronized(ctx.stdoutBuffer) { outCopy = [ctx.stdoutBuffer boundedCopy]; }
+    @synchronized(ctx.stderrBuffer) { errCopy = [ctx.stderrBuffer boundedCopy]; }
     ctx.result.output = outCopy ?: @"";
     ctx.result.errorOutput = errCopy ?: @"";
 
@@ -933,9 +1170,9 @@ static BOOL ISHTaskIsDescendantOf(struct task *t, pid_t_ rootPid) {
     // as part of the command's runtime.
     ctx.result.duration = -[ctx.startTime timeIntervalSinceNow];
     NSUInteger outLen, errLen;
-    @synchronized(ctx.stdoutBuffer) { outLen = ctx.stdoutBuffer.length; }
-    @synchronized(ctx.stderrBuffer) { errLen = ctx.stderrBuffer.length; }
-    NSLog(@"ISHShellExecutor[exit]: pid=%d exitCode=%d duration=%.2fs stdout=%lu stderr=%lu chars",
+    @synchronized(ctx.stdoutBuffer) { outLen = ctx.stdoutBuffer.keptBytes; }
+    @synchronized(ctx.stderrBuffer) { errLen = ctx.stderrBuffer.keptBytes; }
+    NSLog(@"ISHShellExecutor[exit]: pid=%d exitCode=%d duration=%.2fs stdout=%lu stderr=%lu bytes",
           pid, exitCode, ctx.result.duration,
           (unsigned long)outLen,
           (unsigned long)errLen);
@@ -1023,10 +1260,16 @@ static BOOL ISHTaskIsDescendantOf(struct task *t, pid_t_ rootPid) {
 + (void)readPipe:(int)fd context:(ISHShellExecutionContext *)ctx isStdErr:(BOOL)isStdErr {
     char buffer[4096];
     NSMutableString *lineBuffer = [NSMutableString string];
-    NSMutableString *outputBuffer = isStdErr ? ctx.stderrBuffer : ctx.stdoutBuffer;
+    ISHShellStreamBuffer *outputBuffer = isStdErr ? ctx.stderrBuffer : ctx.stdoutBuffer;
+    ISHShellLinePump *linePump = [[ISHShellLinePump alloc] initWithCallback:ctx.lineCallback
+                                                                  isStdErr:isStdErr];
     NSMutableData *pendingBytes = [NSMutableData data];
     const char *streamName = isStdErr ? "stderr" : "stdout";
     int idlePollCount = 0; // consecutive poll timeouts with no data
+    // Bytes dropped from an over-long unfinished line, carried across chunks so
+    // the marker reports the total, and bytes appended since the last check.
+    NSUInteger lineOmittedBytes = 0;
+    NSUInteger lineBytesSinceCompression = 0;
 
     // Use poll() instead of non-blocking read + usleep for reliable EOF detection
     struct pollfd pfd = { .fd = fd, .events = POLLIN };
@@ -1097,7 +1340,10 @@ static BOOL ISHTaskIsDescendantOf(struct task *t, pid_t_ rootPid) {
                 NSString *chunk = [[NSString alloc] initWithBytes:pendingBytes.bytes
                                                            length:pendingBytes.length
                                                          encoding:NSISOLatin1StringEncoding];
-                if (chunk) [lineBuffer appendString:chunk];
+                if (chunk) {
+                    [lineBuffer appendString:chunk];
+                    lineBytesSinceCompression += [chunk lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+                }
                 [pendingBytes setLength:0];
             } else if (safeLen > 0) {
                 NSString *chunk = [[NSString alloc] initWithBytes:pendingBytes.bytes
@@ -1109,16 +1355,21 @@ static BOOL ISHTaskIsDescendantOf(struct task *t, pid_t_ rootPid) {
                                                      length:safeLen
                                                    encoding:NSISOLatin1StringEncoding];
                 }
-                if (chunk) [lineBuffer appendString:chunk];
+                if (chunk) {
+                    [lineBuffer appendString:chunk];
+                    lineBytesSinceCompression += [chunk lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+                }
                 // Remove consumed bytes, keep incomplete trailing sequence
                 [pendingBytes replaceBytesInRange:NSMakeRange(0, safeLen) withBytes:NULL length:0];
             }
 
+            // One line without a newline must not grow without bound.
+            ISHShellCompressLineBuffer(lineBuffer, &lineBytesSinceCompression, &lineOmittedBytes);
+
             // Process complete lines
             [self processLines:lineBuffer
-                       context:ctx
-                  outputBuffer:outputBuffer
-                      isStdErr:isStdErr];
+                          pump:linePump
+                  outputBuffer:outputBuffer];
 
         } else if (bytesRead == 0) {
             // EOF - pipe closed
@@ -1139,7 +1390,10 @@ static BOOL ISHTaskIsDescendantOf(struct task *t, pid_t_ rootPid) {
         if (!remaining) {
             remaining = [[NSString alloc] initWithData:pendingBytes encoding:NSISOLatin1StringEncoding];
         }
-        if (remaining) [lineBuffer appendString:remaining];
+        if (remaining) {
+            [lineBuffer appendString:remaining];
+            lineBytesSinceCompression += [remaining lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+        }
         [pendingBytes setLength:0];
     }
 
@@ -1149,18 +1403,13 @@ static BOOL ISHTaskIsDescendantOf(struct task *t, pid_t_ rootPid) {
             [outputBuffer appendString:lineBuffer];
         }
 
-        if (ctx.lineCallback) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                ctx.lineCallback([lineBuffer copy], isStdErr);
-            });
-        }
+        [linePump pushLine:[lineBuffer copy]];
     }
 }
 
 + (void)processLines:(NSMutableString *)lineBuffer
-             context:(ISHShellExecutionContext *)ctx
-        outputBuffer:(NSMutableString *)outputBuffer
-            isStdErr:(BOOL)isStdErr {
+                pump:(ISHShellLinePump *)linePump
+        outputBuffer:(ISHShellStreamBuffer *)outputBuffer {
 
     while (YES) {
         NSRange newlineRange = [lineBuffer rangeOfString:@"\n"];
@@ -1180,12 +1429,8 @@ static BOOL ISHTaskIsDescendantOf(struct task *t, pid_t_ rootPid) {
             [outputBuffer appendString:@"\n"];
         }
 
-        // Call line callback
-        if (ctx.lineCallback) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                ctx.lineCallback(line, isStdErr);
-            });
-        }
+        // Hand the line to the coalescing pump (at most one block queued).
+        [linePump pushLine:line];
     }
 }
 

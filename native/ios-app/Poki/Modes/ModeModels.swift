@@ -125,13 +125,15 @@ enum ModeRouting {
         }
     }
 
-    /// True when the message asks for sandbox/Linux/terminal work.
+    /// True when the message asks for sandbox/Linux/terminal work. `poki` is the product name and
+    /// a bare `var` is ordinary code vocabulary, so neither counts on its own; explicit `/var...`
+    /// guest paths still do.
     static func requestsSandbox(_ text: String) -> Bool {
         let lowered = text.lowercased()
-        for keyword in ["沙箱", "终端", "終端", "命令", "指令", "文件", "檔案", "脚本", "腳本", "编译", "編譯", "目录", "目錄"] {
+        for keyword in ["沙箱", "终端", "終端", "命令", "文件", "檔案", "脚本", "腳本", "编译", "編譯", "目录", "目錄"] {
             if lowered.contains(keyword) { return true }
         }
-        let pattern = "(?i)(?<![a-z0-9_])(?:linux|shell|python|git|workspace|var|poki)(?![a-z0-9_])"
+        let pattern = "(?i)(?<![a-z0-9_])(?:(?:linux|shell|python|git|workspace)(?![a-z0-9_])|/var(?:/|(?![a-z0-9_])))"
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
         let range = NSRange(lowered.startIndex..., in: lowered)
         return regex.firstMatch(in: lowered, range: range) != nil

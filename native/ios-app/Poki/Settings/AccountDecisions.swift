@@ -145,8 +145,10 @@ enum AccountDecisions {
         guard let model = provider.piModel(id, storage: storage) else { return nil }
         let key: String?
         if provider == .custom {
+            // The key belongs to the provider the model names: when it was deleted, the ask fails
+            // rather than sending a placeholder key to the address the model still names.
             key = CustomProviders.provider(piProvider: model.provider, storage: storage)
-                .flatMap { CustomProviders.key($0.id, storage: storage) } ?? "none"
+                .map { CustomProviders.key($0.id, storage: storage) ?? "none" }
         } else {
             key = await ModelCredential.apiKey(for: provider, piProvider: model.provider,
                                                codexService: storage.codexService, codexHome: storage.codexHome,

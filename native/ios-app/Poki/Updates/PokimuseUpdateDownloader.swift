@@ -451,7 +451,7 @@ final class PokimuseIPADownloader: NSObject, URLSessionDownloadDelegate, URLSess
         request.httpMethod = "HEAD"
         request.timeoutInterval = 20
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        request.setValue("PokiMuse-Updates/0.3.2-alpha (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("PokiMuse-Updates/0.3.3-alpha (iOS)", forHTTPHeaderField: "User-Agent")
         let (_, response) = try await session.data(for: request, delegate: self)
         guard let http = response as? HTTPURLResponse else { throw PokimuseDownloadError.invalidResponse }
         if (300..<400).contains(http.statusCode) {
@@ -484,7 +484,7 @@ final class PokimuseIPADownloader: NSObject, URLSessionDownloadDelegate, URLSess
             var request = URLRequest(url: assetURL)
             request.timeoutInterval = 60
             request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-            request.setValue("PokiMuse-Updates/0.3.2-alpha (iOS)", forHTTPHeaderField: "User-Agent")
+            request.setValue("PokiMuse-Updates/0.3.3-alpha (iOS)", forHTTPHeaderField: "User-Agent")
             newTask = session.downloadTask(with: request)
         }
         stateLock.lock()

@@ -18,52 +18,95 @@ enum BackupSHA256 {
         (value >> count) | (value << (32 - count))
     }
 
-    static func digest(_ data: Data) -> [UInt8] {
-        var h: [UInt32] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
-        var message = [UInt8](data)
-        let bitLength = UInt64(message.count) &* 8
-        message.append(0x80)
-        while message.count % 64 != 56 { message.append(0) }
-        for shift in stride(from: 56, through: 0, by: -8) {
-            message.append(UInt8(truncatingIfNeeded: bitLength >> UInt64(shift)))
+    /// SHA-256 fed a piece at a time, so a large file can be hashed from a read loop without
+    /// holding the whole file (or a byte copy of it) in memory. One hasher is good for one message:
+    /// `finalize()` ends it.
+    struct Hasher {
+        private var state: [UInt32] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
+        private var pending: [UInt8] = []
+        private var total: UInt64 = 0
+        private var w = [UInt32](repeating: 0, count: 64)
+
+        mutating func update(_ data: Data) {
+            total &+= UInt64(data.count)
+            data.withUnsafeBytes { raw in
+                var index = 0
+                let count = raw.count
+                if !pending.isEmpty {
+                    let take = min(64 - pending.count, count)
+                    pending.append(contentsOf: UnsafeRawBufferPointer(rebasing: raw[0..<take]))
+                    index += take
+                    if pending.count == 64 {
+                        let block = pending
+                        compress(block)
+                        pending.removeAll(keepingCapacity: true)
+                    }
+                }
+                while index + 64 <= count {
+                    compress(raw, at: index)
+                    index += 64
+                }
+                if index < count { pending.append(contentsOf: UnsafeRawBufferPointer(rebasing: raw[index..<count])) }
+            }
         }
 
-        var w = [UInt32](repeating: 0, count: 64)
-        var offset = 0
-        while offset < message.count {
+        mutating func finalize() -> [UInt8] {
+            let bitLength = total &* 8
+            pending.append(0x80)
+            while pending.count % 64 != 56 { pending.append(0) }
+            for shift in stride(from: 56, through: 0, by: -8) {
+                pending.append(UInt8(truncatingIfNeeded: bitLength >> UInt64(shift)))
+            }
+            var offset = 0
+            while offset < pending.count {
+                let block = pending
+                compress(block, at: offset)
+                offset += 64
+            }
+            pending.removeAll()
+            var out: [UInt8] = []
+            out.reserveCapacity(32)
+            for value in state {
+                out.append(UInt8(truncatingIfNeeded: value >> 24))
+                out.append(UInt8(truncatingIfNeeded: value >> 16))
+                out.append(UInt8(truncatingIfNeeded: value >> 8))
+                out.append(UInt8(truncatingIfNeeded: value))
+            }
+            return out
+        }
+
+        mutating func finalizeHex() -> String { finalize().map { String(format: "%02x", $0) }.joined() }
+
+        private mutating func compress<C: RandomAccessCollection>(_ block: C, at offset: Int = 0) where C.Element == UInt8, C.Index == Int {
+            var j = offset
             for i in 0..<16 {
-                let j = offset + i * 4
-                w[i] = (UInt32(message[j]) << 24) | (UInt32(message[j + 1]) << 16) | (UInt32(message[j + 2]) << 8) | UInt32(message[j + 3])
+                w[i] = (UInt32(block[j]) << 24) | (UInt32(block[j + 1]) << 16) | (UInt32(block[j + 2]) << 8) | UInt32(block[j + 3])
+                j += 4
             }
             for i in 16..<64 {
-                let s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3)
-                let s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10)
+                let s0 = BackupSHA256.rotr(w[i - 15], 7) ^ BackupSHA256.rotr(w[i - 15], 18) ^ (w[i - 15] >> 3)
+                let s1 = BackupSHA256.rotr(w[i - 2], 17) ^ BackupSHA256.rotr(w[i - 2], 19) ^ (w[i - 2] >> 10)
                 w[i] = w[i - 16] &+ s0 &+ w[i - 7] &+ s1
             }
-            var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7]
+            var a = state[0], b = state[1], c = state[2], d = state[3], e = state[4], f = state[5], g = state[6], hh = state[7]
             for i in 0..<64 {
-                let s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)
+                let s1 = BackupSHA256.rotr(e, 6) ^ BackupSHA256.rotr(e, 11) ^ BackupSHA256.rotr(e, 25)
                 let ch = (e & f) ^ (~e & g)
-                let temp1 = hh &+ s1 &+ ch &+ k[i] &+ w[i]
-                let s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)
+                let temp1 = hh &+ s1 &+ ch &+ BackupSHA256.k[i] &+ w[i]
+                let s0 = BackupSHA256.rotr(a, 2) ^ BackupSHA256.rotr(a, 13) ^ BackupSHA256.rotr(a, 22)
                 let maj = (a & b) ^ (a & c) ^ (b & c)
                 let temp2 = s0 &+ maj
                 hh = g; g = f; f = e; e = d &+ temp1; d = c; c = b; b = a; a = temp1 &+ temp2
             }
-            h[0] = h[0] &+ a; h[1] = h[1] &+ b; h[2] = h[2] &+ c; h[3] = h[3] &+ d
-            h[4] = h[4] &+ e; h[5] = h[5] &+ f; h[6] = h[6] &+ g; h[7] = h[7] &+ hh
-            offset += 64
+            state[0] = state[0] &+ a; state[1] = state[1] &+ b; state[2] = state[2] &+ c; state[3] = state[3] &+ d
+            state[4] = state[4] &+ e; state[5] = state[5] &+ f; state[6] = state[6] &+ g; state[7] = state[7] &+ hh
         }
+    }
 
-        var out: [UInt8] = []
-        out.reserveCapacity(32)
-        for value in h {
-            out.append(UInt8(truncatingIfNeeded: value >> 24))
-            out.append(UInt8(truncatingIfNeeded: value >> 16))
-            out.append(UInt8(truncatingIfNeeded: value >> 8))
-            out.append(UInt8(truncatingIfNeeded: value))
-        }
-        return out
+    static func digest(_ data: Data) -> [UInt8] {
+        var hasher = Hasher()
+        hasher.update(data)
+        return hasher.finalize()
     }
 
     static func hex(_ data: Data) -> String { digest(data).map { String(format: "%02x", $0) }.joined() }

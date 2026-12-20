@@ -118,7 +118,7 @@ struct PokimuseBackupView: View {
         }
         .navigationTitle("Backup")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { refresh() }
+        .task { await refresh() }
         .fileExporter(isPresented: $exporting, document: exportDocument, contentType: .json, defaultFilename: exportFilename) { result in
             switch result {
             case .success:
@@ -181,11 +181,9 @@ struct PokimuseBackupView: View {
 
     // MARK: Actions
 
-    private func refresh() {
-        Task { @MainActor in
-            await prepareIfNeeded()
-            summary = service.currentSummary()
-        }
+    private func refresh() async {
+        await prepareIfNeeded()
+        summary = await service.currentSummaryInBackground()
     }
 
     private func prepareIfNeeded() async {
@@ -200,7 +198,7 @@ struct PokimuseBackupView: View {
         Task { @MainActor in
             await prepareIfNeeded()
             do {
-                let output = try service.export(includeSandboxContents: includeSandboxContents)
+                let output = try await service.exportInBackground(includeSandboxContents: includeSandboxContents)
                 exportDocument = BackupJSONDocument(data: output.data)
                 exportFilename = output.filename.replacingOccurrences(of: ".json", with: "")
                 exporting = true
@@ -220,8 +218,9 @@ struct PokimuseBackupView: View {
                 guard size <= PokimuseBackupCodec.maxFileBytes else {
                     throw PokimuseBackupError.tooLarge(bytes: size, limit: PokimuseBackupCodec.maxFileBytes)
                 }
-                let data = try Data(contentsOf: url)
-                let inspected = try service.inspect(data)
+                // A picked backup can be tens of megabytes; reading and verifying it belongs off the main actor.
+                let data = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: url) }.value
+                let inspected = try await service.inspectInBackground(data)
                 pendingImport = PendingBackupImport(data: data, summary: inspected, filename: url.lastPathComponent)
                 report = nil
             } catch {
@@ -238,10 +237,10 @@ struct PokimuseBackupView: View {
         Task { @MainActor in
             await prepareIfNeeded()
             do {
-                let outcome = try service.restore(pending.data, mode: mode)
+                let outcome = try await service.restoreInBackground(pending.data, mode: mode)
                 report = outcome
                 pendingImport = nil
-                summary = service.currentSummary()
+                summary = await service.currentSummaryInBackground()
                 banner = BackupBanner(
                     title: mode == .replace ? "Data Replaced" : "Backup Merged",
                     message: resultMessage(outcome)

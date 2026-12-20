@@ -313,6 +313,7 @@ struct MuseLinuxSandboxView: View {
                 session: sessionID,
                 command: line,
                 timeout: 180,
+                owner: LinuxSandbox.terminalOwner,
                 onLine: { output in
                     if Thread.isMainThread {
                         MainActor.assumeIsolated {
@@ -336,9 +337,15 @@ struct MuseLinuxSandboxView: View {
     @MainActor
     private func resetRootfs() async {
         do {
-            try LinuxRootfsManager.shared.reset(keepUserData: false)
+            // Through the sandbox actor: it cancels and awaits in-flight commands
+            // before the rootfs tree they run against is deleted.
+            try await LinuxSandbox.shared.resetRootfs(keepUserData: false)
             runtime.clearTerminal(includingTimeline: true)
-            runtime.appendInfo("已重置 Alpine rootfs。请重新打开 App 后再次进入 Muse 沙箱。")
+            if LinuxRootfsManager.shared.didResetWhileBooted {
+                runtime.appendInfo("已重置 Alpine rootfs。请重新打开 App 后再次进入 Muse 沙箱。")
+            } else {
+                runtime.appendInfo("已重置 Alpine rootfs，下次进入 Muse 沙箱时会重新解压。")
+            }
             await runtime.refreshReadiness()
         } catch {
             runtime.appendError("重置失败：\(error.localizedDescription)")

@@ -78,7 +78,9 @@ enum SessionFileRegistryError: LocalizedError, Equatable {
     }
 }
 
-final class SessionFileRegistry {
+/// The in-memory index is guarded by `lock`, so one registry is safe to use from the main actor
+/// and from the Muse tool threads (which snapshot and record the shared workspace).
+final class SessionFileRegistry: @unchecked Sendable {
     static let shared = SessionFileRegistry()
 
     /// Files discovered outside any conversation's own folder and outside every time window.
@@ -187,11 +189,17 @@ final class SessionFileRegistry {
         guard !session.isEmpty else { return [] }
         var recorded: [SessionFileEntry] = []
         var changed = false
+        var rootsBySource: [SessionFileSource: [ConfinedRoot]] = [:]
         lock.lock()
         ensureLoadedLocked()
+        // id -> position, so recording a batch is O(paths + entries) instead of O(paths × entries).
+        var positions: [String: Int] = [:]
+        for (index, entry) in entries.enumerated() where positions[entry.id] == nil {
+            positions[entry.id] = index
+        }
         for path in paths {
             guard let rawURL = Self.fileURL(fromPath: path) else { continue }
-            guard let info = inspect(rawURL, source: source) else { continue }
+            guard let info = inspect(rawURL, source: source, roots: &rootsBySource) else { continue }
             let entry = SessionFileEntry(
                 sessionID: session,
                 path: info.url.path,
@@ -201,7 +209,7 @@ final class SessionFileRegistry {
                 modifiedAt: info.modified,
                 addedAt: date
             )
-            if let index = entries.firstIndex(where: { $0.sessionID == session && $0.path == info.url.path }) {
+            if let index = positions[entry.id] {
                 var updated = entry
                 updated.addedAt = entries[index].addedAt
                 if updated != entries[index] {
@@ -210,6 +218,7 @@ final class SessionFileRegistry {
                 }
                 recorded.append(entries[index])
             } else {
+                positions[entry.id] = entries.count
                 entries.append(entry)
                 recorded.append(entry)
                 changed = true
@@ -272,9 +281,10 @@ final class SessionFileRegistry {
         if let root = museWorkspaceURL(forSession: workspaceSession) { roots.append(root) }
         roots += workspaceRoots
         var stamps: [String: WorkspaceFileStamp] = [:]
+        var rootsBySource: [SessionFileSource: [ConfinedRoot]] = [:]
         for root in roots {
             for url in regularFiles(under: root) {
-                guard let info = inspect(url, source: .muse) else { continue }
+                guard let info = inspect(url, source: .muse, roots: &rootsBySource) else { continue }
                 stamps[info.url.path] = WorkspaceFileStamp(path: info.url.path, size: info.size, modified: info.modified)
             }
         }
@@ -305,9 +315,14 @@ final class SessionFileRegistry {
         let beforeCount = entries.count
         entries.removeAll { $0.sessionID != sessionID && changedPaths.contains($0.path) }
         if entries.count != beforeCount { indexChanged = true }
+        var positions: [String: Int] = [:]
+        for (index, entry) in entries.enumerated() where positions[entry.id] == nil {
+            positions[entry.id] = index
+        }
+        var rootsBySource: [SessionFileSource: [ConfinedRoot]] = [:]
         for path in changed {
             guard let rawURL = Self.fileURL(fromPath: path) else { continue }
-            guard let info = inspect(rawURL, source: .muse) else { continue }
+            guard let info = inspect(rawURL, source: .muse, roots: &rootsBySource) else { continue }
             let entry = SessionFileEntry(
                 sessionID: sessionID,
                 path: info.url.path,
@@ -317,7 +332,7 @@ final class SessionFileRegistry {
                 modifiedAt: info.modified,
                 addedAt: date
             )
-            if let index = entries.firstIndex(where: { $0.sessionID == sessionID && $0.path == info.url.path }) {
+            if let index = positions[entry.id] {
                 var updated = entry
                 updated.addedAt = entries[index].addedAt
                 if updated != entries[index] {
@@ -326,6 +341,7 @@ final class SessionFileRegistry {
                 }
                 recorded.append(entries[index])
             } else {
+                positions[entry.id] = entries.count
                 entries.append(entry)
                 recorded.append(entry)
                 indexChanged = true
@@ -405,6 +421,20 @@ final class SessionFileRegistry {
         inspect(URL(fileURLWithPath: entry.path), source: entry.source)?.url
     }
 
+    /// Resolves the shareable URL of many entries at once: each source's roots are canonicalized
+    /// once for the whole batch instead of once per entry.
+    func safeURLs(for entries: [SessionFileEntry]) -> [String: URL] {
+        var rootsBySource: [SessionFileSource: [ConfinedRoot]] = [:]
+        var urls: [String: URL] = [:]
+        urls.reserveCapacity(entries.count)
+        for entry in entries {
+            if let info = inspect(URL(fileURLWithPath: entry.path), source: entry.source, roots: &rootsBySource) {
+                urls[entry.id] = info.url
+            }
+        }
+        return urls
+    }
+
     func canShare(_ entry: SessionFileEntry) -> Bool {
         safeURL(for: entry) != nil
     }
@@ -471,16 +501,28 @@ final class SessionFileRegistry {
     /// Returns how many entries were dropped.
     @discardableResult
     func pruneMissing() -> Int {
-        var pruned = 0
         lock.lock()
         ensureLoadedLocked()
-        let kept = entries.filter { entry in
-            guard let info = inspect(URL(fileURLWithPath: entry.path), source: entry.source) else { return false }
-            return info.url.path == entry.path
+        let snapshot = entries
+        lock.unlock()
+
+        var rootsBySource: [SessionFileSource: [ConfinedRoot]] = [:]
+        var gone: [String: SessionFileEntry] = [:]
+        for entry in snapshot {
+            if let info = inspect(URL(fileURLWithPath: entry.path), source: entry.source, roots: &rootsBySource),
+               info.url.path == entry.path {
+                continue
+            }
+            gone[entry.id] = entry
         }
-        pruned = entries.count - kept.count
+        guard !gone.isEmpty else { return 0 }
+
+        lock.lock()
+        // Drop only entries still exactly as inspected: a concurrent record may have refreshed one.
+        let before = entries.count
+        entries.removeAll { entry in gone[entry.id] == entry }
+        let pruned = before - entries.count
         if pruned > 0 {
-            entries = kept
             saveLocked()
         }
         lock.unlock()
@@ -520,6 +562,8 @@ final class SessionFileRegistry {
             try data.write(to: indexURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch {
             // Keep the in-memory index usable even when a disk write fails; the next change retries.
+            let reason = (error as NSError).localizedDescription
+            Task { @MainActor in AppLog.shared.add("files", "session file index save failed: \(reason)") }
         }
     }
 
@@ -591,13 +635,20 @@ final class SessionFileRegistry {
             }
         }
 
+        // Inspect before taking the lock: canonicalization and stat calls are the expensive part
+        // and do not depend on the index.
+        var inspected: [(candidate: Candidate, info: FileInfo)] = []
+        var rootsBySource: [SessionFileSource: [ConfinedRoot]] = [:]
+        for candidate in candidates {
+            guard let info = inspect(candidate.url, source: candidate.source, roots: &rootsBySource) else { continue }
+            inspected.append((candidate, info))
+        }
         var added: [SessionFileEntry] = []
         var changed = false
         lock.lock()
         ensureLoadedLocked()
         var known = Set(entries.map(\.path))
-        for candidate in candidates {
-            guard let info = inspect(candidate.url, source: candidate.source) else { continue }
+        for (candidate, info) in inspected {
             guard !known.contains(info.url.path) else { continue }
             let session: String
             if let fixed = candidate.sessionID, !fixed.isEmpty {
@@ -682,6 +733,15 @@ final class SessionFileRegistry {
     /// root allowed for its source (missing files, symlinks, traversal, sensitive names and
     /// outside paths all yield nil).
     private func inspect(_ rawURL: URL, source: SessionFileSource) -> FileInfo? {
+        var rootsBySource: [SessionFileSource: [ConfinedRoot]] = [:]
+        return inspect(rawURL, source: source, roots: &rootsBySource)
+    }
+
+    /// `roots` caches each source's confined roots for one operation, so a loop over many files
+    /// does not re-enumerate the session workspaces (and re-canonicalize each one) per file.
+    private func inspect(_ rawURL: URL,
+                         source: SessionFileSource,
+                         roots rootsBySource: inout [SessionFileSource: [ConfinedRoot]]) -> FileInfo? {
         let raw = rawURL.standardizedFileURL
         guard raw.path.hasPrefix("/"), !raw.path.contains("\0") else { return nil }
         guard !raw.pathComponents.contains("..") else { return nil }
@@ -689,7 +749,7 @@ final class SessionFileRegistry {
         guard (attrs[.type] as? FileAttributeType) == .typeRegular else { return nil }
         guard let canonical = try? PathConfinement.canonicalURL(for: raw, fileManager: fm) else { return nil }
         guard canonical.pathComponents.count > 1, !canonical.pathComponents.contains("..") else { return nil }
-        for root in roots(for: source) {
+        for root in confinedRoots(for: source, cache: &rootsBySource) {
             guard PathConfinement.isContained(raw, in: root.raw),
                   PathConfinement.isContained(canonical, in: root.canonical) else { continue }
             let rawComponents = raw.pathComponents
@@ -737,6 +797,14 @@ final class SessionFileRegistry {
         case .muse: return museRoots()
         case .poki, .attachment: return canonicalRoots(visibleRoots)
         }
+    }
+
+    private func confinedRoots(for source: SessionFileSource,
+                               cache: inout [SessionFileSource: [ConfinedRoot]]) -> [ConfinedRoot] {
+        if let cached = cache[source] { return cached }
+        let resolved = roots(for: source)
+        cache[source] = resolved
+        return resolved
     }
 
     private func entryExists(atPath path: String) -> Bool {

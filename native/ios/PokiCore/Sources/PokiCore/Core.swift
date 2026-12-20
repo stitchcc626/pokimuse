@@ -861,8 +861,7 @@ public final class PokiCore: @unchecked Sendable {
         guard !writes.isEmpty, let store = computer.memory, gate.tryEnter() else { return Array(writes.indices) }
         defer { gate.leave() }
         return store.saveTaskMemories(writes) { staged, write in
-            guard let args = try? JSON.parse(write.arguments),
-                  let action = args["action"]?.string, ["save", "remember"].contains(action) else { return false }
+            guard let args = write.actionArguments else { return false }
             return !skillsCall(args, session: nil, conversation: conversation, recordingTask: task, store: staged).isError
         }
     }

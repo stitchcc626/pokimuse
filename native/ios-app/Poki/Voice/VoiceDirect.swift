@@ -113,6 +113,13 @@ enum VoiceDirect {
         return isEnabled(in: storage) && ModelKeys.hasKey(.openai, storage: storage) ? .openai : nil
     }
 
+    /// Whether the saved Mac voice bridge may run a live talk now. Voice Off and an OpenCode Go
+    /// Voice pick both mean hold-to-dictate and a spoken reply, so the bridge's saved address is
+    /// kept (Settings › Advanced removes it) but not used until live voice is chosen again.
+    static func bridgeRuns(in storage: PokiStorage = .live) -> Bool {
+        routePreference(in: storage) != .off && ModelUseGoStore.pick(.voice, in: storage) == nil
+    }
+
     /// The account whose voice models the settings show and the session uses: the live one, else Gemini if toggled on, else OpenAI.
     static var settingsAccount: VoiceAccount { settingsAccount(in: .live) }
 

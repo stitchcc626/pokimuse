@@ -716,8 +716,12 @@ enum ModelCredential {
                        modelKeysService: String = ModelKeys.defaultService) async -> String? {
         // A custom endpoint may need no key; the request still carries one.
         if provider == .custom {
-            let custom = piProvider.flatMap { CustomProviders.provider(piProvider: $0) } ?? CustomProviders.current
-            return custom.flatMap { CustomProviders.key($0.id) } ?? "none"
+            // The key belongs to the provider the model names, never to whichever provider is
+            // selected now: after a provider is deleted or rebuilt mid-task, its old address must
+            // not receive another service's key.
+            guard let piProvider else { return CustomProviders.current.flatMap { CustomProviders.key($0.id) } ?? "none" }
+            guard let custom = CustomProviders.provider(piProvider: piProvider) else { return nil }
+            return CustomProviders.key(custom.id) ?? "none"
         }
         if provider.signsIn {
             if piProvider == "openai-codex" { return await ChatGPTAccount.codexAccessToken(service: codexService, home: codexHome) }

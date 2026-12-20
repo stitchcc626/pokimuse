@@ -394,6 +394,9 @@ final class SessionStore {
     static let archivedEarlierKey = "sessions.archivedEarlier"
     private static let archivePendingKey = "sessions.archiveMigrationPending"
     private static let archiveExcludedKey = "sessions.archiveMigrationExcluded"
+    /// Deletions that did not finish, by conversation id: tried again at the next launch so a
+    /// conversation the owner deleted does not come back.
+    static let pendingDeletionsKey = "sessions.pendingDeletions"
     /// An outside agent's session with no call for this long is over (most clients never send DELETE).
     static let agentIdle: TimeInterval = 10 * 60
 
@@ -418,6 +421,11 @@ final class SessionStore {
     /// leaves it (`RootView`), so it no longer stays open in the chat and its next line does not save it back.
     struct Removal: Equatable { let id: String; let serial: Int }
     private(set) var removed: Removal?
+    /// Conversations whose last save did not reach disk, for a screen to say so; empty once a
+    /// later write succeeds. The failure itself stays in `writeFailures` for the retry.
+    private(set) var unsaved: [String] = []
+    /// Conversations whose file could not be removed; kept for the next launch's retry.
+    private(set) var undeleted: [String] = []
     private let archiveWrite: @Sendable (Data, URL) throws -> Void
     private let folder: URL
     private let defaults: UserDefaults
@@ -426,6 +434,11 @@ final class SessionStore {
     private var loadTask: Task<Void, Never>?
     private var touchedIDs: Set<String> = []
     private var deletedIDs: Set<String> = []
+    /// Deletions whose file could not be removed yet; persisted too, so the next launch finishes them.
+    private var pendingDeletions: Set<String> = []
+    /// The conversations already logged as failed, so a retry that fails again does not repeat it.
+    private var loggedSaveFailures: Set<String> = []
+    private var loggedDeleteFailures: Set<String> = []
     private var initialLoadWaiters: [() -> Void] = []
     private var fullLoadWaiters: [() -> Void] = []
     private let writeQueue = DispatchQueue(label: "nz.zheha.poki.session-writes", qos: .utility)
@@ -434,12 +447,16 @@ final class SessionStore {
 
     private final class WriteFailures: @unchecked Sendable {
         private let lock = NSLock()
-        private var ids: Set<String> = []
+        /// Conversations not on disk yet, with the reason the last attempt gave.
+        private var ids: [String: String] = [:]
         private var queued: [String: Int] = [:]
 
         func needsFlush(_ id: String) -> Bool {
-            lock.withLock { ids.contains(id) || queued[id] != nil }
+            lock.withLock { ids[id] != nil || queued[id] != nil }
         }
+
+        /// Every conversation still not on disk, for the state a screen reads.
+        func current() -> [String: String] { lock.withLock { ids } }
 
         // Register before dispatching: a scoped flush must also see work that has not started.
         func enqueue(_ ids: [String]) {
@@ -459,10 +476,11 @@ final class SessionStore {
                    pruneMissingFailures: Bool = true) {
             let pending = Set(snapshots.map { $0.1.id })
             let retries = lock.withLock {
-                let retries = current.filter { ids.contains($0.1.id) && !pending.contains($0.1.id) }
+                let retries = current.filter { ids[$0.1.id] != nil && !pending.contains($0.1.id) }
                 // A scoped flush passes only one current session, not the full store.
                 if pruneMissingFailures && !current.isEmpty {
-                    ids.formIntersection(Set(current.map { $0.1.id }))
+                    let known = Set(current.map { $0.1.id })
+                    self.ids = self.ids.filter { known.contains($0.key) }
                 }
                 return retries
             }
@@ -470,14 +488,15 @@ final class SessionStore {
             for (url, session) in snapshots + retries {
                 do {
                     try encoder.encode(session).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                    _ = lock.withLock { ids.remove(session.id) }
+                    _ = lock.withLock { ids.removeValue(forKey: session.id) }
                 } catch {
-                    _ = lock.withLock { ids.insert(session.id) }
+                    let reason = error.localizedDescription
+                    _ = lock.withLock { ids[session.id] = reason }
                 }
             }
         }
 
-        func forget(_ ids: Set<String>) { lock.withLock { self.ids.subtract(ids) } }
+        func forget(_ ids: Set<String>) { lock.withLock { for id in ids { self.ids.removeValue(forKey: id) } } }
     }
     /// The outside agent sessions seen since launch: id → client name.
     /// Each MCP session's client name (its clientInfo at initialize), kept across launches: an agent
@@ -518,13 +537,17 @@ final class SessionStore {
         self.archiveWrite = archiveWrite
         self.folder = folder
         self.defaults = defaults
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        pendingDeletions = Set(defaults.stringArray(forKey: Self.pendingDeletionsKey) ?? [])
+        deletedIDs.formUnion(pendingDeletions)
+        do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        catch { AppLog.shared.add("sessions", "Could not make the sessions folder: \(error.localizedDescription)") }
         if samples {
             sessions = Self.samples()
             isInitialReady = true
             isLoaded = true
             return
         }
+        retryPendingDeletions()
         if deferLoad {
             startBackgroundLoad()
         } else {
@@ -741,7 +764,8 @@ final class SessionStore {
         }
         // Nothing is live after a relaunch.
         for i in loaded.indices { loaded[i].markInterruptedTask() }
-        sessions = loaded.sorted { $0.updated > $1.updated }
+        // A conversation whose file could not be removed stays out of the list until it is.
+        sessions = loaded.filter { !deletedIDs.contains($0.id) }.sorted { $0.updated > $1.updated }
         trim()
         return complete
     }
@@ -970,12 +994,7 @@ final class SessionStore {
         deletedIDs.insert(id)
         pendingWrites.remove(id)
         sessions.removeAll { $0.id == id }
-        let url = file(id)
-        let failures = writeFailures
-        writeQueue.async {
-            failures.forget([id])
-            try? FileManager.default.removeItem(at: url)
-        }
+        removeFiles([(id, file(id))])
         removed = Removal(id: id, serial: (removed?.serial ?? 0) + 1)
     }
 
@@ -1151,6 +1170,7 @@ final class SessionStore {
         }
         touchedIDs.insert(session.id)
         deletedIDs.remove(session.id)
+        if pendingDeletions.remove(session.id) != nil { persistPendingDeletions() }
         if let i = sessions.firstIndex(where: { $0.id == session.id }) { sessions[i] = session } else { sessions.insert(session, at: 0); trim() }
         guard !UserDefaults.standard.bool(forKey: "pokiSample") else { return }
         pendingWrites.insert(session.id)
@@ -1173,9 +1193,14 @@ final class SessionStore {
         let failures = writeFailures
         let ids = snapshots.map { $0.1.id }
         failures.enqueue(ids)
-        writeQueue.async {
+        // Every conversation in memory is a retry source, so a failed write is tried again with
+        // the next batch, not only when that conversation changes again.
+        let current = sessions.map { (file($0.id), $0) }
+        writeQueue.async { [weak self] in
             defer { failures.complete(ids) }
-            failures.write(snapshots)
+            failures.write(snapshots, retryingFrom: current)
+            guard let self else { return }
+            Task { @MainActor in self.reportSaveFailures(failures.current()) }
         }
     }
 
@@ -1192,6 +1217,7 @@ final class SessionStore {
             writeQueue.sync {
                 failures.write(pending ? snapshots : [], retryingFrom: snapshots, pruneMissingFailures: false)
             }
+            reportSaveFailures(failures.current())
             return
         }
         writeTask?.cancel()
@@ -1200,6 +1226,7 @@ final class SessionStore {
         pendingWrites = []
         let current = sessions.map { (file($0.id), $0) }
         writeQueue.sync { writeFailures.write(snapshots, retryingFrom: current) }
+        reportSaveFailures(writeFailures.current())
     }
 
     /// Past the limit, the oldest conversations in the list go, one just brought back from the archive
@@ -1209,13 +1236,85 @@ final class SessionStore {
         let listed = sessions.filter { $0.archived == nil }
         guard listed.count > Self.limit else { return }
         let gone = Set(listed.sorted { $0.keptSince > $1.keptSince }[Self.limit...].map(\.id))
-        let urls = gone.map { file($0) }
         sessions.removeAll { gone.contains($0.id) }
+        deletedIDs.formUnion(gone)
+        removeFiles(gone.sorted().map { ($0, file($0)) })
+    }
+
+    /// Removes conversations' files after they left the list. A failure keeps the id (in
+    /// UserDefaults too) for the next launch and is reported: otherwise a deleted conversation
+    /// quietly comes back.
+    private func removeFiles(_ files: [(id: String, url: URL)]) {
+        guard !files.isEmpty else { return }
+        rememberDeletions(files.map { $0.id })
         let failures = writeFailures
-        writeQueue.async {
-            failures.forget(gone)
-            for url in urls { try? FileManager.default.removeItem(at: url) }
+        writeQueue.async { [weak self] in
+            var failed: [String: String] = [:]
+            var removed: [String] = []
+            for (id, url) in files {
+                failures.forget([id])
+                do {
+                    if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+                    removed.append(id)
+                } catch {
+                    failed[id] = error.localizedDescription
+                }
+            }
+            guard let self else { return }
+            let removedFiles = removed
+            let failedFiles = failed
+            Task { @MainActor in
+                self.forgetDeletions(removedFiles)
+                self.unsaved.removeAll { removedFiles.contains($0) }
+                self.reportDeleteFailures(failedFiles)
+            }
         }
+    }
+
+    /// Tries again the deletions an earlier launch could not finish.
+    private func retryPendingDeletions() {
+        removeFiles(pendingDeletions.sorted().map { ($0, file($0)) })
+    }
+
+    private func rememberDeletions(_ ids: [String]) {
+        var added = false
+        for id in ids { added = pendingDeletions.insert(id).inserted || added }
+        guard added else { return }
+        persistPendingDeletions()
+    }
+
+    private func forgetDeletions(_ ids: [String]) {
+        let kept = pendingDeletions
+        pendingDeletions.subtract(ids)
+        guard pendingDeletions != kept else { return }
+        persistPendingDeletions()
+    }
+
+    private func persistPendingDeletions() {
+        if pendingDeletions.isEmpty { defaults.removeObject(forKey: Self.pendingDeletionsKey) }
+        else { defaults.set(pendingDeletions.sorted(), forKey: Self.pendingDeletionsKey) }
+        defaults.synchronize()
+    }
+
+    /// Keeps a failed save in view instead of dropping it: one log line the first time, and the
+    /// state a screen reads (`unsaved`) until a later write succeeds.
+    private func reportSaveFailures(_ failed: [String: String]) {
+        for (id, reason) in failed.sorted(by: { $0.key < $1.key }) {
+            guard loggedSaveFailures.insert(id).inserted else { continue }
+            AppLog.shared.add("sessions", "Conversation \(id) was not saved: \(reason)")
+        }
+        loggedSaveFailures.formIntersection(Set(failed.keys))
+        unsaved = failed.keys.sorted()
+    }
+
+    /// The same for a file that could not be removed; its id stays pending for the next launch.
+    private func reportDeleteFailures(_ failed: [String: String]) {
+        for (id, reason) in failed.sorted(by: { $0.key < $1.key }) {
+            guard loggedDeleteFailures.insert(id).inserted else { continue }
+            AppLog.shared.add("sessions", "Conversation \(id) could not be removed: \(reason)")
+        }
+        loggedDeleteFailures.formIntersection(Set(failed.keys))
+        undeleted = failed.keys.sorted()
     }
 
     private func file(_ id: String) -> URL {

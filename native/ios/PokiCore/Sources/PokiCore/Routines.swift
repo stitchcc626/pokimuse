@@ -711,7 +711,10 @@ public final class SkillStore: @unchecked Sendable {
     }
 
     /// A backup file Poki Setup put in Documents/AgentBackup since the app last wrote it is merged in.
-    /// Returns what was imported, or nil when there was nothing new.
+    /// That directory is Documents, which the Muse sandbox can write (`/var/poki/files`), so what is
+    /// found there is imported as an untrusted source: its skills and lines come in, but not the
+    /// owner's locks, attributions or page metadata. Returns what was imported, or nil when there
+    /// was nothing new.
     @discardableResult
     public func importRestoredBackup() -> String? {
         guard let backupDirectory else { return nil }
@@ -721,7 +724,7 @@ public final class SkillStore: @unchecked Sendable {
             return data
         }
         guard let data = restored else { return nil }
-        return try? importData(data, by: "restore")
+        return try? importData(data, by: "restore", trustingSource: false)
     }
 
     // MARK: Reading
@@ -977,9 +980,18 @@ public final class SkillStore: @unchecked Sendable {
     }
 
     /// Merges a backup in: a skill with the same name is replaced when the incoming one is newer;
-    /// notes are added unless the same text is there. Accepts both v1 and v2 backups.
+    /// a page's lines are added unless the same text is on that page. Accepts both v1 and v2 backups.
     @discardableResult
     public func importData(_ data: Data, by: String) throws -> String {
+        try importData(data, by: by, trustingSource: Self.isReserved(by))
+    }
+
+    /// `trustingSource`: whether the file came from somewhere only the owner puts it (a file they
+    /// picked, the Restore page). The startup restore reads a directory the sandbox can write, so it
+    /// is not trusted: it brings content only, never the owner's locks or attributions, and it adds
+    /// nothing to a page the owner locked.
+    @discardableResult
+    func importData(_ data: Data, by: String, trustingSource trusted: Bool) throws -> String {
         var incoming: MemoryFile
         do { incoming = try Self.decoder.decode(MemoryFile.self, from: data) }
         catch { throw ImportError("not a Poki agent backup: \(error)") }
@@ -987,10 +999,11 @@ public final class SkillStore: @unchecked Sendable {
         guard Self.supportedSchemas.contains(incoming.schema) else { throw ImportError("a backup of a newer Poki (\(incoming.schema)); update Poki to import it") }
         incoming.regroupLegacySkills()
         var added = 0, replaced = 0, kept = 0, notes = 0
-        // An agent's import brings what it says, but not the owner's say: nothing comes locked, and
-        // nothing claims to be the owner's, an import's or Dream's. A note's "edited" and "heard"
-        // are the owner's change and one of our own conversations, so they are not carried either.
-        let agent = !Self.isReserved(by)
+        // An import from a source that is not the owner's brings what it says, but not the owner's
+        // say: nothing comes locked, and nothing claims to be the owner's, an import's or Dream's.
+        // A note's "edited" and "heard" are the owner's change and one of our own conversations,
+        // so they are not carried either.
+        let agent = !trusted
         withFile(true) { f in
             for var r in incoming.skills where !r.name.isEmpty {
                 if agent { r.locked = nil; if Self.isReserved(r.savedBy) { r.savedBy = by } }
@@ -999,16 +1012,57 @@ public final class SkillStore: @unchecked Sendable {
                     if r.updated > f.skills[i].updated, !f.skills[i].isLocked { f.skills[i] = r; replaced += 1 } else { kept += 1 }
                 } else { f.skills.append(r); added += 1 }
             }
-            for var n in incoming.notes where !f.notes.contains(where: { $0.text.caseInsensitiveCompare(n.text) == .orderedSame }) {
-                if agent { n.locked = nil; n.edited = nil; n.heard = nil; if Self.isReserved(n.by) { n.by = by } }
-                // Another note's id would make forgetting or undoing by id reach the wrong one.
-                if f.notes.contains(where: { $0.id == n.id }) { n.id = String(UUID().uuidString.prefix(8)).lowercased() }
-                f.notes.append(n); notes += 1
-            }
+            notes += Self.mergePages(incoming.pages, into: &f.pages, by: by, trusted: trusted)
             Self.trim(&f.notes, to: Self.maxNotes, keeping: \.isLocked)
         }
         if let extras = incoming.extras, !extras.isEmpty { extrasRestorer?(extras) }
         return "imported: \(added) skills added, \(replaced) replaced by newer ones, \(kept) kept (ours were newer), \(notes) notes added\(incoming.extras?.isEmpty == false ? ", and the app's saved sessions" : "")"
+    }
+
+    /// Merges a backup's pages into ours, one page at a time: a line whose text is already on the
+    /// page is not added again (ours keeps its id, author and lock), and a page the owner locked
+    /// takes nothing from a source that is not trusted. A trusted source brings back a page's
+    /// summary and lock when ours has none, and never takes a lock away. Returns the lines added.
+    static func mergePages(_ incoming: [MemoryPage], into pages: inout [MemoryPage], by: String, trusted: Bool) -> Int {
+        var added = 0
+        var ids = Set(pages.flatMap { $0.lines.map(\.id) })
+        for incomingPage in incoming {
+            var page = incomingPage
+            if !trusted {
+                page.locked = nil
+                for i in page.lines.indices {
+                    page.lines[i].locked = nil
+                    page.lines[i].edited = nil
+                    page.lines[i].heard = nil
+                    if Self.isReserved(page.lines[i].by) { page.lines[i].by = by }
+                }
+            }
+            if let p = pages.firstIndex(where: { MemoryPage.sameArea($0.app, page.app) }) {
+                // The owner's page takes nothing from a source they did not choose.
+                guard pages[p].acceptsWrite(trusted: trusted) else { continue }
+                if trusted {
+                    if pages[p].summary == nil { pages[p].summary = page.summary }
+                    if pages[p].locked == nil { pages[p].locked = page.locked }
+                }
+                let before = pages[p].lines.count
+                for var line in page.lines where !pages[p].lines.contains(where: { $0.text.caseInsensitiveCompare(line.text) == .orderedSame }) {
+                    // An id another page already uses would make forgetting or undoing by id reach the wrong line.
+                    if ids.contains(line.id) { line.id = String(UUID().uuidString.prefix(8)).lowercased() }
+                    ids.insert(line.id)
+                    pages[p].lines.append(line)
+                }
+                if pages[p].lines.count > before {
+                    pages[p].updated = max(pages[p].updated, page.updated)
+                    added += pages[p].lines.count - before
+                }
+            } else if !page.lines.isEmpty || page.summary != nil {
+                // About You stays first, as regroup keeps it.
+                if page.app == nil { pages.insert(page, at: 0) } else { pages.append(page) }
+                ids.formUnion(page.lines.map(\.id))
+                added += page.lines.count
+            }
+        }
+        return added
     }
 
     public struct ImportError: Error, CustomStringConvertible {
@@ -2419,6 +2473,18 @@ public struct TaskMemoryWrite: Sendable {
         self.arguments = arguments
         self.optional = optional
     }
+
+    /// The skills actions a task's memory writes may commit once it finished. The tool's
+    /// declaration, the chat's queue and the commit read this one set, so an action accepted
+    /// in one place is never missing from another.
+    public static let actions: Set<String> = ["save", "remember", "write_page"]
+
+    /// The parsed arguments when the write asks for one of `actions`; nil for anything else.
+    public var actionArguments: JSON? {
+        guard let args = try? JSON.parse(arguments),
+              let action = args["action"]?.string, Self.actions.contains(action) else { return nil }
+        return args
+    }
 }
 
 extension PokiCore {
@@ -2431,8 +2497,7 @@ extension PokiCore {
     /// Commits a memory write once the chat has finished successfully. A skill may only
     /// use the steps recorded for that chat task.
     public func saveTaskMemory(arguments: String, conversation: String, task: String) -> Bool {
-        guard let args = try? JSON.parse(arguments),
-              let action = args["action"]?.string, ["save", "remember", "write_page"].contains(action) else { return false }
+        guard let args = TaskMemoryWrite(arguments: arguments, optional: false).actionArguments else { return false }
         return !skillsCall(args, session: nil, conversation: conversation, recordingTask: task).isError
     }
 

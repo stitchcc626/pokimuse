@@ -2187,9 +2187,11 @@ final class FastVoiceActions {
         if !provider.signsIn, let cached = credentialCache?.key(for: provider, piProvider: model.provider) {
             apiKey = cached
         } else if provider == .custom {
+            // The key belongs to the provider the model names, never to whichever provider is
+            // selected now: after one is deleted or rebuilt mid-task, its old address must not
+            // receive another service's key. No provider, no key: the turn fails instead.
             let custom = CustomProviders.provider(piProvider: model.provider, storage: storage)
-                ?? CustomProviders.current(in: storage)
-            apiKey = custom.flatMap { CustomProviders.key($0.id, storage: storage) } ?? "none"
+            apiKey = custom.map { CustomProviders.key($0.id, storage: storage) ?? "none" }
             if let apiKey, !apiKey.isEmpty {
                 credentialCache?.store(apiKey, for: provider, piProvider: model.provider)
             }

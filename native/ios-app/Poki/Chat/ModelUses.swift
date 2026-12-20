@@ -444,6 +444,8 @@ enum ModelPicks {
             ModelUseGoStore.clear(.voice, in: storage)
             return
         case (.voice, .off):
+            // The saved Mac bridge address stays (Settings › Advanced removes it);
+            // VoiceDirect.bridgeRuns keeps it from running while Voice is off.
             VoiceDirect.disableAllLive(in: storage)
             ModelUseGoStore.clear(.voice, in: storage)
             return
@@ -455,6 +457,7 @@ enum ModelPicks {
             guard let custom = CustomProviders.provider(id, storage: storage), OpenCodeGo.isGo(custom),
                   OpenCodeGoModels.isChatModel(model, providerID: id, storage: storage) else { return }
             VoiceDirect.disableAllLive(in: storage)
+            // Same for the saved Mac bridge: kept, and not run while the Go pick holds Voice.
             ModelUseGoStore.set(.voice, provider: id, model: model, in: storage)
             return
         case (.decision, .account(let provider, let id)): QuickFixes.pickAccount(provider, model: id, in: storage)

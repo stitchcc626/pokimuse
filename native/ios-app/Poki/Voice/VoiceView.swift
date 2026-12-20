@@ -124,7 +124,9 @@ struct VoiceView: View {
         if let go = ModelUseGoStore.pick(.voice, in: app.storage) {
             return OpenCodeGoModels.displayName(go.model, providerID: go.provider, storage: app.storage)
         }
-        return voice.bridge == nil ? nil : AppLocalization.text("Voice bridge")
+        // Voice Off keeps the saved bridge address but does not run it (VoiceDirect.bridgeRuns):
+        // showing "Voice bridge" then would name a service Talk is not using.
+        return voice.bridge == nil || !VoiceDirect.bridgeRuns(in: app.storage) ? nil : AppLocalization.text("Voice bridge")
     }
 
     private var speakerRoute: LiveVoiceRoute? {

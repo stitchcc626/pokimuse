@@ -279,11 +279,19 @@ extern __thread volatile uint64_t jit_saved_pc;
 // Assembly trampoline: returns INT_JIT_CRASH via fiber_exit (defined in entry.S)
 extern void jit_crash_trampoline(void);
 
-// cpu_state field offsets (must match cpu-offsets.h)
-#define CRASH_CPU_pc 272
-#define CRASH_CPU_segfault_addr 832
-#define CRASH_CPU_segfault_was_write 840
-#define CRASH_LOCAL_jit_exit_sp 920
+// Field offsets used below come from the generated cpu-offsets.h that the JIT
+// gadgets are assembled against (asbestos/gadgets-generic.h includes it), so
+// this handler and the faulting code always agree on the layout. The asserts
+// re-derive each value from the C structs and break the build if that header
+// ever goes stale. GA-001: these were hand-written constants (832/840/920)
+// that drifted from the structs when excl_val2 was added to cpu_state.
+#include "ish/asbestos/frame.h"
+#include "ish/cpu-offsets.h"
+
+_Static_assert(CPU_pc == CPU_OFFSET(pc), "cpu-offsets.h is stale: CPU_pc");
+_Static_assert(CPU_segfault_addr == CPU_OFFSET(segfault_addr), "cpu-offsets.h is stale: CPU_segfault_addr");
+_Static_assert(CPU_segfault_was_write == CPU_OFFSET(segfault_was_write), "cpu-offsets.h is stale: CPU_segfault_was_write");
+_Static_assert(LOCAL_jit_exit_sp == offsetof(struct fiber_frame, jit_exit_sp), "cpu-offsets.h is stale: LOCAL_jit_exit_sp");
 
 /// Handles SIGSEGV/SIGBUS from JIT code (stale TLB pointers from concurrent CoW).
 /// Uses ucontext PC manipulation to redirect to jit_crash_trampoline.
@@ -292,7 +300,8 @@ static void jit_crash_handler(int sig, siginfo_t *info, void *ctx) {
     if ((sig == SIGSEGV || sig == SIGBUS) && in_jit) {
         ucontext_t *uc = (ucontext_t *)ctx;
 
-        // _cpu is in x1 — pointer to cpu_state within fiber_frame
+        // _cpu is in x1 (gadgets-aarch64: `_cpu .req x1`) — pointer to the
+        // cpu_state at the start of fiber_frame
         uint64_t cpu_ptr = uc->uc_mcontext->__ss.__x[1];
 
         // Reconstruct guest segfault_addr from registers
@@ -304,13 +313,15 @@ static void jit_crash_handler(int sig, siginfo_t *info, void *ctx) {
         uint64_t esr = uc->uc_mcontext->__es.__esr;
         int was_write = (esr & 0x40) != 0;
 
-        // Write crash info directly to cpu_state
-        *(uint64_t *)(cpu_ptr + CRASH_CPU_segfault_addr) = guest_addr;
-        *(int *)(cpu_ptr + CRASH_CPU_segfault_was_write) = was_write;
-        *(uint64_t *)(cpu_ptr + CRASH_CPU_pc) = (uint64_t)jit_saved_pc;
+        // Write crash info directly to cpu_state, at the same offsets and with
+        // the same widths the JIT gadgets store them with (str x8 / strb w9),
+        // so the guest fault path reads back what it expects.
+        *(uint64_t *)(cpu_ptr + CPU_segfault_addr) = guest_addr;
+        *(bool *)(cpu_ptr + CPU_segfault_was_write) = was_write != 0;
+        *(uint64_t *)(cpu_ptr + CPU_pc) = (uint64_t)jit_saved_pc;
 
         // Restore SP to the value saved by fiber_enter
-        uint64_t exit_sp = *(uint64_t *)(cpu_ptr + CRASH_LOCAL_jit_exit_sp);
+        uint64_t exit_sp = *(uint64_t *)(cpu_ptr + LOCAL_jit_exit_sp);
         uc->uc_mcontext->__ss.__sp = exit_sp;
 
         // Redirect execution to crash trampoline

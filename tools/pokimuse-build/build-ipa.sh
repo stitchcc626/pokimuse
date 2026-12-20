@@ -55,10 +55,21 @@ elif [ "$(stat -c %s "$VOICE_LIB")" -gt 1000000 ]; then
   VOICE_KIND="real"
 fi
 LAUNCHER_LIB="native/launcher/target/aarch64-apple-ios/release/libpoki_launcher.a"
-LAUNCHER_KIND="real"
-if [ ! -f "$LAUNCHER_LIB" ]; then
+# The fallback is written to the path the Xcode project links (-lpoki_launcher), so an existing
+# file is not proof of a real build: the archive member name decides, and the C fallback is
+# rebuilt on every run so stub source or header changes always take effect.
+launcher_is_real() {
+  [ -f "$LAUNCHER_LIB" ] || return 1
+  local members
+  members="$("$AR" -t "$LAUNCHER_LIB" 2>/dev/null || true)"
+  [ -n "$members" ] && ! grep -qx 'launcher_stub.o' <<< "$members"
+}
+if launcher_is_real; then
+  LAUNCHER_KIND="real"
+else
   LAUNCHER_KIND="fallback"
   mkdir -p "$(dirname "$LAUNCHER_LIB")"
+  rm -f "$LAUNCHER_LIB"
   "$CLANG" -c tools/pokimuse-build/stubs/poki_launcher_stub.c -Inative/launcher/include -o "$BUILD_ROOT/launcher_stub.o"
   "$AR" --format=darwin rcs "$LAUNCHER_LIB" "$BUILD_ROOT/launcher_stub.o"
   echo "note: using PokiLauncher fallback; automation/signing that needs the Rust library is unavailable."
@@ -71,7 +82,7 @@ run_xcodebuild() {
   xcodebuild build -project native/ios-app/PokiExternal.xcodeproj -scheme Poki -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath "$DERIVED" -jobs 6 \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= \
-    ARCHS=arm64 MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${POKIMUSE_BUILD_NUMBER:-8}" \
+    ARCHS=arm64 MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${POKIMUSE_BUILD_NUMBER:-9}" \
     SWIFT_COMPILATION_MODE=incremental -skipPackagePluginValidation -skipMacroValidation \
     > "$1" 2>&1
 }

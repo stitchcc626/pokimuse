@@ -91,6 +91,25 @@ actor LinuxSandbox {
     static let headBytes = 32 * 1024
     static let tailBytes = 32 * 1024
 
+    /// Owner tag of commands the Muse terminal runs by hand. A chat Stop
+    /// cancels owner-less commands only, so a long terminal command survives it.
+    static let terminalOwner = "muse-terminal"
+
+    /// One command admitted to the guest.
+    private struct InflightCommand {
+        /// Guest process group id; 0 until the spawn reports one.
+        var pid: Int32
+        /// Who started it: nil is the chat/Muse tool path.
+        let owner: String?
+    }
+
+    /// Cancellation is scoped by session *and* owner: every Muse chat and the
+    /// terminal share one session, so the owner keeps one Stop from killing the others.
+    private struct CancelScope: Hashable, Sendable {
+        let session: String
+        let owner: String?
+    }
+
     // MARK: - State
 
     /// Thread-safe observable health store. `health` is a nonisolated snapshot
@@ -105,15 +124,24 @@ actor LinuxSandbox {
     /// At most one automatic recovery runs at a time; concurrent failures
     /// await its outcome instead of repairing the guest twice.
     private var recoveryState: (id: UUID, task: Task<LinuxSandboxRecoveryOutcome, Never>)?
-    /// session -> (command id -> guest pid; 0 until the spawn reports one)
-    private var inflight: [String: [UUID: Int32]] = [:]
-    /// Bumped by `cancel(session:)`. A command that had not yet spawned when its session was
+    /// session -> (command id -> in-flight command)
+    private var inflight: [String: [UUID: InflightCommand]] = [:]
+    /// Bumped by `cancel(scope:)`. A command that had not yet spawned when its scope was
     /// cancelled sees the change after it gets its slot and returns at once, instead of starting
     /// after the Stop.
-    private var cancelEpoch: [String: Int] = [:]
+    private var cancelEpoch: [CancelScope: Int] = [:]
     /// Command ids cancelled before their spawn reported a pid: `recordPid` kills them as soon as
     /// it hears the pid (`cancel` could only kill pids it already knew).
     private var cancelledIDs: Set<UUID> = []
+    /// Continuations waiting for a running prepare() to end (success or failure).
+    private var prepareCompletionWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Bumped before every rootfs mutation; commands admitted under an older
+    /// generation never start.
+    private var rootfsMutationGeneration = 0
+    /// True from the start of a rootfs mutation until it ends.
+    private var rootfsMutationInProgress = false
+    /// Continuations waiting for the current rootfs mutation to end.
+    private var rootfsMutationWaiters: [CheckedContinuation<Void, Never>] = []
 
     private init() {}
 
@@ -140,6 +168,9 @@ actor LinuxSandbox {
             markNeedsRelaunch(detail: "rootfs was reset while the guest kernel was booted")
             throw LinuxSandboxError.needsRelaunch
         }
+        if rootfsMutationInProgress {
+            throw LinuxSandboxError.guestUnavailable("Linux rootfs is being reset; try again")
+        }
         switch LinuxSandboxRecoveryPolicy.prepareDisposition(for: healthStore.health.status) {
         case .alreadyReady:
             return
@@ -153,6 +184,15 @@ actor LinuxSandbox {
             // instead of booting or provisioning twice.
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 prepareWaiters.append(continuation)
+            }
+            // The state may have changed while this call waited: a rootfs
+            // mutation must never be followed into a stale guest.
+            if LinuxRootfsManager.shared.didResetWhileBooted {
+                markNeedsRelaunch(detail: "rootfs was reset while waiting for the sandbox to prepare")
+                throw LinuxSandboxError.needsRelaunch
+            }
+            if rootfsMutationInProgress {
+                throw LinuxSandboxError.guestUnavailable("Linux rootfs is being reset; try again")
             }
             return
         }
@@ -177,6 +217,7 @@ actor LinuxSandbox {
             let waiters = prepareWaiters
             prepareWaiters.removeAll()
             for waiter in waiters { waiter.resume() }
+            resumePrepareCompletionWaiters()
             NSLog("[PokiLinux] sandbox ready")
         } catch {
             preparing = false
@@ -190,6 +231,7 @@ actor LinuxSandbox {
             let waiters = prepareWaiters
             prepareWaiters.removeAll()
             for waiter in waiters { waiter.resume(throwing: error) }
+            resumePrepareCompletionWaiters()
             throw error
         }
     }
@@ -260,9 +302,24 @@ actor LinuxSandbox {
     /// before boot. A corrupt rootfs is replaced with the bundled archive
     /// while the kernel is still unbooted (no relaunch required).
     private func installAndValidateRootfsForBoot() throws {
+        if ISHKernel.shared.isBooted, !LinuxRootfsManager.shared.isInstalled {
+            // The running kernel is mounted on the current tree. Replacing it
+            // in-process would leave the guest writing into an unlinked inode;
+            // only a relaunch can install a different rootfs safely.
+            let detail = "rootfs needs installation while the guest kernel is booted; reopen the app to recover"
+            NSLog("[PokiLinux] %@", detail)
+            markNeedsRelaunch(detail: detail)
+            throw LinuxSandboxError.needsRelaunch
+        }
         do {
             try LinuxRootfsManager.shared.installIfNeeded()
         } catch {
+            if LinuxRootfsManager.shared.didResetWhileBooted {
+                let detail = "rootfs changed while the guest kernel is booted; reopen the app to recover"
+                NSLog("[PokiLinux] %@ (%@)", detail, error.localizedDescription)
+                markNeedsRelaunch(detail: detail)
+                throw LinuxSandboxError.needsRelaunch
+            }
             NSLog("[PokiLinux] rootfs install failed: %@", String(describing: error))
             healthStore.update {
                 $0.status = .unhealthy
@@ -525,6 +582,15 @@ actor LinuxSandbox {
     /// workspace directories are outside the rootfs; guest /root is preserved
     /// through LinuxRootfsManager's kept-data staging.
     private func reinstallRootfs(reason: String) -> LinuxSandboxRecoveryOutcome {
+        if ISHKernel.shared.isBooted {
+            // Never replace the rootfs under a running guest kernel (see
+            // installAndValidateRootfsForBoot): the next launch validates and
+            // reinstalls it before the kernel boots.
+            NSLog("[PokiLinux] rootfs corruption detected (%@) while kernel booted; deferring reinstall to next launch", reason)
+            return finishRecoveryNeedsRelaunch(
+                repaired: false,
+                detail: "rootfs corrupt (\(reason)); reopen the app to reinstall it before the Linux kernel starts")
+        }
         NSLog("[PokiLinux] rootfs corruption detected (%@); reinstalling bundled rootfs (keep /root)", reason)
         do {
             try LinuxRootfsManager.shared.reinstall(keepUserData: true)
@@ -566,6 +632,12 @@ actor LinuxSandbox {
         }
     }
 
+    private func resumePrepareCompletionWaiters() {
+        let waiters = prepareCompletionWaiters
+        prepareCompletionWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
+    }
+
     // MARK: - Run
 
     /// Runs a shell command for `session`.
@@ -584,12 +656,19 @@ actor LinuxSandbox {
         command: String,
         timeout: TimeInterval = 300,
         outputLimit: Int = LinuxSandbox.maxOutputBytes,
+        owner: String? = nil,
         onLine: (@Sendable (String) -> Void)? = nil
     ) async -> LinuxCommandResult {
         if Task.isCancelled {
             return LinuxCommandResult(output: "Error: Command cancelled", exitCode: -1, timedOut: false, failure: .cancelled)
         }
-        let epoch = cancelEpoch[session, default: 0]
+        let scope = CancelScope(session: session, owner: owner)
+        let epoch = cancelEpoch[scope, default: 0]
+        let mutationGeneration = rootfsMutationGeneration
+        let commandID = UUID()
+        if rootfsMutationInProgress {
+            return LinuxCommandResult(output: "Error: Linux rootfs is being reset; try again", exitCode: -1, timedOut: false, failure: .cancelled)
+        }
         do {
             try await prepare()
         } catch {
@@ -600,13 +679,17 @@ actor LinuxSandbox {
         if Task.isCancelled {
             return LinuxCommandResult(output: "Error: Command cancelled", exitCode: -1, timedOut: false, failure: .cancelled)
         }
-        // The owner stopped the task while this command waited for prepare: do not start it.
-        guard cancelEpoch[session, default: 0] == epoch else {
+        // The owner stopped the task, or the rootfs began changing, while this
+        // command waited for prepare: do not start it.
+        guard Self.mayStartCommand(
+            epochMatches: cancelEpoch[scope, default: 0] == epoch,
+            commandCancelled: cancelledIDs.contains(commandID),
+            rootfsMutating: rootfsMutationInProgress || mutationGeneration != rootfsMutationGeneration
+        ) else {
             return LinuxCommandResult(output: "Error: Command cancelled", exitCode: -1, timedOut: false, failure: .cancelled)
         }
 
-        let commandID = UUID()
-        inflight[session, default: [:]][commandID] = 0
+        inflight[session, default: [:]][commandID] = InflightCommand(pid: 0, owner: owner)
 
         let router = PokiFsRouter.shared
         let fsContext = router.context(for: session)
@@ -626,13 +709,16 @@ actor LinuxSandbox {
             retriesUsed: retriesUsed,
             healthStatus: healthStore.health.status,
             taskCancelled: Task.isCancelled),
-           cancelEpoch[session, default: 0] == epoch,
+           Self.mayStartCommand(
+               epochMatches: cancelEpoch[scope, default: 0] == epoch,
+               commandCancelled: cancelledIDs.contains(commandID),
+               rootfsMutating: rootfsMutationInProgress),
            let failure = result.failure {
             let outcome = await recoverFromFailure(failure, trigger: "command", allowProbeRecovery: true)
             switch outcome {
             case .recovered:
                 retriesUsed += 1
-                if Task.isCancelled || cancelEpoch[session, default: 0] != epoch {
+                if Task.isCancelled || cancelEpoch[scope, default: 0] != epoch {
                     return finishCommandResult(
                         LinuxCommandResult(output: "Error: Command cancelled", exitCode: -1, timedOut: false, failure: .cancelled),
                         session: session, commandID: commandID, outputLimit: outputLimit)
@@ -683,7 +769,8 @@ actor LinuxSandbox {
                 }
             )
         }, onCancel: {
-            Task { await self.cancel(session: session) }
+            // Cancelling this task must not kill unrelated commands that share the session.
+            Task { await self.cancelCommand(session: session, id: commandID) }
         })
     }
 
@@ -703,8 +790,9 @@ actor LinuxSandbox {
     }
 
     private func recordPid(_ pid: Int32, session: String, id: UUID) {
-        guard inflight[session]?[id] != nil else { return }
-        inflight[session]?[id] = pid
+        guard var entry = inflight[session]?[id] else { return }
+        entry.pid = pid
+        inflight[session]?[id] = entry
         // Cancelled while the process was being created: `cancel` saw pid 0, so kill it here.
         if cancelledIDs.contains(id) {
             ISHShellExecutor.killProcessGroup(pid)
@@ -713,25 +801,130 @@ actor LinuxSandbox {
 
     // MARK: - Cancellation
 
-    /// Kills every in-flight command process group for `session`, and keeps any command of the
-    /// session that is still starting (no pid yet) from running once it reports one.
+    /// True when a cancellation request for `owner` targets a command started
+    /// by `commandOwner`. Chat commands carry nil; terminal commands carry
+    /// `terminalOwner`.
+    nonisolated static func cancels(owner: String?, command commandOwner: String?) -> Bool {
+        owner == commandOwner
+    }
+
+    /// True when an admitted command may still start: its scope was not
+    /// cancelled meanwhile, it was not cancelled by id, and no rootfs mutation
+    /// began since it was admitted.
+    nonisolated static func mayStartCommand(
+        epochMatches: Bool,
+        commandCancelled: Bool,
+        rootfsMutating: Bool
+    ) -> Bool {
+        epochMatches && !commandCancelled && !rootfsMutating
+    }
+
+    /// Cancels the chat-owned commands of `session` (owner nil). Commands the
+    /// terminal started with `terminalOwner` keep running: they share the
+    /// session but not the owner.
     func cancel(session: String) {
-        cancelEpoch[session, default: 0] += 1
-        guard let entries = inflight[session] else { return }
-        for (id, pid) in entries {
+        cancel(scope: CancelScope(session: session, owner: nil))
+    }
+
+    /// Kills the process group of one command (the task running it was
+    /// cancelled) without touching other commands of the same session.
+    private func cancelCommand(session: String, id: UUID) {
+        // A command that already finished needs nothing; keeping its id in
+        // cancelledIDs would only leak.
+        guard let entry = inflight[session]?[id] else { return }
+        cancelledIDs.insert(id)
+        if entry.pid > 0 {
+            ISHShellExecutor.killProcessGroup(entry.pid)
+        }
+    }
+
+    /// Bumps the scope's epoch and kills every in-flight command of that scope.
+    private func cancel(scope: CancelScope) {
+        cancelEpoch[scope, default: 0] += 1
+        guard let entries = inflight[scope.session] else { return }
+        for (id, entry) in entries where Self.cancels(owner: scope.owner, command: entry.owner) {
             cancelledIDs.insert(id)
-            if pid > 0 {
-                ISHShellExecutor.killProcessGroup(pid)
+            if entry.pid > 0 {
+                ISHShellExecutor.killProcessGroup(entry.pid)
             }
         }
     }
 
+    /// Every scope that has in-flight commands or a cancellation epoch.
+    private func activeScopes() -> Set<CancelScope> {
+        var scopes = Set(cancelEpoch.keys)
+        for (session, entries) in inflight {
+            for entry in entries.values {
+                scopes.insert(CancelScope(session: session, owner: entry.owner))
+            }
+        }
+        return scopes
+    }
+
     /// Kills every in-flight command process group across all sessions.
     func stopAll() {
-        for (_, entries) in inflight {
-            for (_, pid) in entries where pid > 0 {
-                ISHShellExecutor.killProcessGroup(pid)
+        for scope in activeScopes() {
+            cancel(scope: scope)
+        }
+    }
+
+    // MARK: - Rootfs mutation
+
+    /// Resets the rootfs after every in-flight command stopped, and refuses
+    /// new commands while it runs. Serialized with prepare() and with other
+    /// mutations, because the tree those commands run against is about to
+    /// disappear.
+    func resetRootfs(keepUserData: Bool = false) async throws {
+        while rootfsMutationInProgress {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                rootfsMutationWaiters.append(continuation)
             }
+        }
+        rootfsMutationGeneration += 1
+        rootfsMutationInProgress = true
+        defer {
+            rootfsMutationInProgress = false
+            let waiters = rootfsMutationWaiters
+            rootfsMutationWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
+
+        if preparing {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                prepareCompletionWaiters.append(continuation)
+            }
+        }
+        if let recovery = recoveryState {
+            _ = await recovery.task.value
+        }
+        for scope in activeScopes() {
+            cancel(scope: scope)
+        }
+        await waitForInflightCommandsToDrain()
+
+        try LinuxRootfsManager.shared.reset(keepUserData: keepUserData)
+
+        if LinuxRootfsManager.shared.didResetWhileBooted {
+            markNeedsRelaunch(detail: "rootfs was reset while the guest kernel was booted")
+        } else {
+            healthStore.update {
+                $0.status = .notPrepared
+                $0.detail = nil
+                $0.isRecovering = false
+            }
+        }
+    }
+
+    /// Waits (bounded) until every killed command reported its result, so the
+    /// rootfs is never deleted while a guest process still writes into it.
+    private func waitForInflightCommandsToDrain(timeout: TimeInterval = 10) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !inflight.isEmpty, Date() < deadline, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        if !inflight.isEmpty {
+            NSLog("[PokiLinux] %ld command(s) still in flight after the reset wait; continuing",
+                  inflight.values.reduce(0) { $0 + $1.count })
         }
     }
 

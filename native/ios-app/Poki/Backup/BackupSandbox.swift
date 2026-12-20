@@ -68,8 +68,9 @@ enum BackupSandbox {
     }
 
     /// Lists regular files under one allowlisted root, sorted by path. Hidden entries, symlinks,
-    /// sensitive names, logs and files over the listing cap are left out. Contents are included only
-    /// when asked for and while inside the per-file and total budgets.
+    /// sensitive names, logs and files over the listing cap are left out. A file is never read past
+    /// the listing cap, and one whose contents are not carried is hashed in chunks. Contents are
+    /// included only when asked for and while inside the per-file and total budgets.
     static func scan(root: BackupSandboxRoot, includeContents: Bool, fileManager: FileManager = .default) -> [BackupSandboxEntry] {
         let rootURL = root.url.standardizedFileURL
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
@@ -92,21 +93,43 @@ enum BackupSandbox {
             }
             guard values.isRegularFile == true, values.isSymbolicLink != true, isSafeRelativePath(relative) else { continue }
             if shouldExclude(relativePath: relative, isDirectory: false) { continue }
-            guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count <= maxListedFileBytes else { continue }
+            // The size is known before any read: a sandbox file can be gigabytes, and reading it
+            // first only to discard it is how the backup screen ran the app out of memory.
+            guard let size = values.fileSize, size <= maxListedFileBytes else { continue }
+            let wantsContent = includeContents && size <= maxContentFileBytes && includedBytes + size <= maxContentTotalBytes
+            let data = wantsContent ? try? Data(contentsOf: url, options: .mappedIfSafe) : nil
+            if wantsContent, data == nil { continue }
             var entry = BackupSandboxEntry(
                 path: root.name + "/" + relative,
-                size: data.count,
+                size: size,
                 modifiedAt: PokimuseBackupCodec.iso8601(values.contentModificationDate ?? Date(timeIntervalSince1970: 0)),
-                sha256: BackupSHA256.hex(data),
+                sha256: "",
                 contentBase64: nil
             )
-            if includeContents, data.count <= maxContentFileBytes, includedBytes + data.count <= maxContentTotalBytes {
+            if let data, data.count <= maxContentFileBytes, includedBytes + data.count <= maxContentTotalBytes {
+                entry.size = data.count
+                entry.sha256 = BackupSHA256.hex(data)
                 entry.contentBase64 = data.base64EncodedString()
                 includedBytes += data.count
+            } else {
+                // Not carried inside the backup: hash it from a read loop instead of loading it.
+                guard let sha = try? hash(fileAt: url) else { continue }
+                entry.sha256 = sha
             }
             entries.append(entry)
         }
         return entries.sorted { $0.path < $1.path }
+    }
+
+    /// SHA-256 of a file read in chunks, so hashing never depends on the file fitting in memory.
+    static func hash(fileAt url: URL, chunkSize: Int = 256 * 1024) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = BackupSHA256.Hasher()
+        while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
+            hasher.update(chunk)
+        }
+        return hasher.finalizeHex()
     }
 
     /// True when any existing component between the root and the target is a symbolic link, which

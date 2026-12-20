@@ -1286,6 +1286,13 @@ final class VoiceModel {
         FastVoiceSettings.setEnabled(fast, in: storage)
     }
 
+    /// The Mac voice bridge a talk may use now: the saved one, unless Voice Off or a Go Voice
+    /// pick means dictation and a spoken reply. The address stays saved for the next live choice.
+    private var talkBridge: VoiceBridge? {
+        guard let bridge, VoiceDirect.bridgeRuns(in: storage) else { return nil }
+        return bridge
+    }
+
     /// Voice can start: Fast Voice requires a usable on-device chat/vision model key (never the Mac
     /// voice bridge alone); standard Voice uses OpenAI/Gemini/ChatGPT, the Mac voice bridge, or dictation.
     var canTalk: Bool {
@@ -1293,7 +1300,7 @@ final class VoiceModel {
         if fastVoiceEnabled {
             return ModelKeys.hasUsableKey(in: storage) || VoiceDirect.canDictate(in: storage)
         }
-        return usesChatGPTSubscription || VoiceDirect.apiKey(in: storage) != nil || bridge != nil || VoiceDirect.canDictate(in: storage)
+        return usesChatGPTSubscription || VoiceDirect.apiKey(in: storage) != nil || talkBridge != nil || VoiceDirect.canDictate(in: storage)
     }
 
     /// A live conversation can start: Fast Voice requires a usable chat/vision model key; standard Voice
@@ -1303,7 +1310,7 @@ final class VoiceModel {
         if fastVoiceEnabled {
             return ModelKeys.hasUsableKey(in: storage) || VoiceDirect.canDictate(in: storage) || rehearsing
         }
-        return usesChatGPTSubscription || VoiceDirect.apiKey(in: storage) != nil || bridge != nil
+        return usesChatGPTSubscription || VoiceDirect.apiKey(in: storage) != nil || talkBridge != nil
             || VoiceDirect.canDictate(in: storage) || rehearsing
     }
 
@@ -1392,11 +1399,12 @@ final class VoiceModel {
             break
         }
         if VoiceDirect.apiKey(in: storage) != nil { return AppLocalization.text(LocalizedStringResource("Your OpenAI key, straight from this iPhone")) }
-        if let bridge { return AppLocalization.text(LocalizedStringResource("Voice bridge at \(bridge.display)")) }
         if let go = ModelUseGoStore.pick(.voice, in: storage) {
             let name = OpenCodeGoModels.displayName(go.model, providerID: go.provider, storage: storage)
             return AppLocalization.text(LocalizedStringResource("Dictation to \(name); Poki reads the answer aloud"))
         }
+        // After Go, as on the Voice screen: Voice Off and a Go pick keep the saved bridge off.
+        if let bridge = talkBridge { return AppLocalization.text(LocalizedStringResource("Voice bridge at \(bridge.display)")) }
         if VoiceDirect.canDictate(in: storage) { return AppLocalization.text(LocalizedStringResource("Dictation to \(ModelKeys.selectedModelName(in: storage)); Poki reads the answer aloud")) }
         return AppLocalization.text(LocalizedStringResource("Not set up"))
     }
@@ -1566,6 +1574,12 @@ final class VoiceModel {
         defer { if number == session { standardVoiceConnecting = false } }
         let account = VoiceDirect.account(in: storage)
         let key = VoiceDirect.apiKey(for: account, storage: storage)
+        // Voice Off and a Go Voice pick mean dictation and a spoken reply: the saved Mac bridge
+        // address is kept, but no live bridge talk runs for them.
+        let bridge = talkBridge
+        if bridge == nil, self.bridge != nil {
+            log.add("voice", "live voice is off or a Go model is picked; the saved Mac voice bridge is not used")
+        }
         let wantsSubscription = usesChatGPTSubscription && microphone && !rehearsing
         let subscription = wantsSubscription && appAudio == nil
         let entryRoute = VoiceEntryRoute.resolve(
@@ -1595,7 +1609,6 @@ final class VoiceModel {
             }
             return number
         }
-        let bridge = self.bridge
         func configuration(macSnapshot: MacForwardSessionSnapshot) async throws -> VoiceBridge.Token {
             if rehearsing { return macForwardRehearsalToken(macTools: macSnapshot) }
             if subscription {

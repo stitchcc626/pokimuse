@@ -242,16 +242,17 @@ enum MuseSandboxTools {
     }
 
     /// Runs one Muse sandbox tool call. Returns nil for names outside this tool group.
-    static func perform(name: String, arguments: [String: Any], session: String, activityToken: UUID? = nil) async -> PokiCore.ToolAnswer? {
+    static func perform(name: String, arguments: [String: Any], session: String, activityToken: UUID? = nil,
+                        owner: String? = nil) async -> PokiCore.ToolAnswer? {
         switch name {
         case "shell_execute":
-            return await runShell(arguments: arguments, session: session, activityToken: activityToken)
+            return await runShell(arguments: arguments, session: session, activityToken: activityToken, owner: owner)
         case "file_read":
-            return await runFileRead(arguments: arguments, session: session)
+            return await runFileRead(arguments: arguments, session: session, owner: owner)
         case "file_write":
-            return await runFileWrite(arguments: arguments, session: session)
+            return await runFileWrite(arguments: arguments, session: session, owner: owner)
         case "file_edit":
-            return await runFileEdit(arguments: arguments, session: session)
+            return await runFileEdit(arguments: arguments, session: session, owner: owner)
         case "skill_install":
             return await runSkillInstall(arguments: arguments, session: session)
         case "skill_list":
@@ -279,7 +280,7 @@ enum MuseSandboxTools {
 
     // MARK: - Tool handlers
 
-    private static func runShell(arguments: [String: Any], session: String, activityToken: UUID?) async -> PokiCore.ToolAnswer {
+    private static func runShell(arguments: [String: Any], session: String, activityToken: UUID?, owner: String?) async -> PokiCore.ToolAnswer {
         if Task.isCancelled { return failure("Error: Task cancelled.") }
         let commandArg = requiredString(arguments, "command")
         if let error = commandArg.error { return failure(error) }
@@ -300,6 +301,7 @@ enum MuseSandboxTools {
             session: session,
             command: command,
             timeout: TimeInterval(timeout),
+            owner: owner,
             onLine: { line in
                 guard let activityToken else { return }
                 if Thread.isMainThread {
@@ -318,7 +320,7 @@ enum MuseSandboxTools {
         return PokiCore.ToolAnswer(text: text, jpeg: nil, isError: result.timedOut || result.exitCode == -1)
     }
 
-    private static func runFileRead(arguments: [String: Any], session: String) async -> PokiCore.ToolAnswer {
+    private static func runFileRead(arguments: [String: Any], session: String, owner: String?) async -> PokiCore.ToolAnswer {
         if Task.isCancelled { return failure("Error: Task cancelled.") }
         let pathCheck = validatedPath(arguments["path"])
         if let error = pathCheck.error { return failure(error) }
@@ -337,13 +339,13 @@ enum MuseSandboxTools {
         let maxLength = min(max(maxLengthArg.value ?? defaultReadMaxLength, 1), maxReadMaxLength)
         let direction = directionArg.value ?? "head"
 
-        let read = await readAnyTextFile(path: path, session: session)
+        let read = await readAnyTextFile(path: path, session: session, owner: owner)
         if let error = read.error { return failure(error) }
         guard let content = read.content else { return failure("Error: could not read \(path).") }
         return success(sliceRead(content, offset: offset, lines: lines, maxLength: maxLength, direction: direction, path: path))
     }
 
-    private static func runFileWrite(arguments: [String: Any], session: String) async -> PokiCore.ToolAnswer {
+    private static func runFileWrite(arguments: [String: Any], session: String, owner: String?) async -> PokiCore.ToolAnswer {
         if Task.isCancelled { return failure("Error: Task cancelled.") }
         let pathCheck = validatedPath(arguments["path"])
         if let error = pathCheck.error { return failure(error) }
@@ -364,12 +366,12 @@ enum MuseSandboxTools {
         guard content.utf8.count <= maxTextFileBytes else {
             return failure("Error: content is larger than \(maxTextFileBytes) bytes.")
         }
-        let written = await writeAnyTextFile(path: path, content: content, append: append, createDirs: createDirs, session: session)
+        let written = await writeAnyTextFile(path: path, content: content, append: append, createDirs: createDirs, session: session, owner: owner)
         if let error = written.error { return failure(error) }
         return success("\(append ? "Appended" : "Wrote") \(written.bytes ?? 0) bytes to \(path)")
     }
 
-    private static func runFileEdit(arguments: [String: Any], session: String) async -> PokiCore.ToolAnswer {
+    private static func runFileEdit(arguments: [String: Any], session: String, owner: String?) async -> PokiCore.ToolAnswer {
         if Task.isCancelled { return failure("Error: Task cancelled.") }
         let pathCheck = validatedPath(arguments["path"])
         if let error = pathCheck.error { return failure(error) }
@@ -393,7 +395,7 @@ enum MuseSandboxTools {
         if let error = replaceAllArg.error { return failure(error) }
         let replaceAll = replaceAllArg.value ?? false
 
-        let read = await readAnyTextFile(path: path, session: session)
+        let read = await readAnyTextFile(path: path, session: session, owner: owner)
         if let error = read.error { return failure(error) }
         guard let content = read.content else { return failure("Error: could not read \(path) for editing.") }
         let edit = applyEdit(content: content, old: oldString, new: newString, replaceAll: replaceAll, path: path)
@@ -403,7 +405,7 @@ enum MuseSandboxTools {
             return failure("Error: edited file would be larger than \(maxTextFileBytes) bytes.")
         }
 
-        let written = await writeAnyTextFile(path: path, content: updated, append: false, createDirs: false, session: session)
+        let written = await writeAnyTextFile(path: path, content: updated, append: false, createDirs: false, session: session, owner: owner)
         if let error = written.error { return failure(error) }
         let occurrences = edit.count == 1 ? "1 occurrence" : "\(edit.count) occurrences"
         return success("Replaced \(occurrences) in \(path) (\(updated.utf8.count) bytes written)")
@@ -666,32 +668,32 @@ enum MuseSandboxTools {
         return .guest
     }
 
-    private static func readAnyTextFile(path: String, session: String) async -> (content: String?, error: String?) {
+    private static func readAnyTextFile(path: String, session: String, owner: String?) async -> (content: String?, error: String?) {
         switch fileRoute(for: path) {
         case .rejected(let error):
             return (nil, error)
         case .host:
             return readTextFile(path: path, session: session)
         case .guest:
-            return await readGuestTextFile(path: path, session: session)
+            return await readGuestTextFile(path: path, session: session, owner: owner)
         }
     }
 
-    private static func writeAnyTextFile(path: String, content: String, append: Bool, createDirs: Bool, session: String) async -> (bytes: Int?, error: String?) {
+    private static func writeAnyTextFile(path: String, content: String, append: Bool, createDirs: Bool, session: String, owner: String?) async -> (bytes: Int?, error: String?) {
         switch fileRoute(for: path) {
         case .rejected(let error):
             return (nil, error)
         case .host:
             return writeTextFile(path: path, content: content, append: append, createDirs: createDirs, session: session)
         case .guest:
-            return await writeGuestTextFile(path: path, content: content, append: append, createDirs: createDirs, session: session)
+            return await writeGuestTextFile(path: path, content: content, append: append, createDirs: createDirs, session: session, owner: owner)
         }
     }
 
-    private static func readGuestTextFile(path: String, session: String) async -> (content: String?, error: String?) {
+    private static func readGuestTextFile(path: String, session: String, owner: String?) async -> (content: String?, error: String?) {
         let quoted = shellQuote(path)
         let command = "if [ ! -f \(quoted) ]; then if [ -d \(quoted) ]; then echo 'poki: is a directory' >&2; exit 46; fi; exit 44; fi; sz=$(wc -c < \(quoted) 2>/dev/null || echo 0); [ \"$sz\" -le \(maxTextFileBytes) ] || exit 45; cat -- \(quoted)"
-        let result = await LinuxSandbox.shared.run(session: session, command: command, timeout: 60, outputLimit: maxTextFileBytes + 1024)
+        let result = await LinuxSandbox.shared.run(session: session, command: command, timeout: 60, outputLimit: maxTextFileBytes + 1024, owner: owner)
         switch result.exitCode {
         case 44:
             return (nil, "Error: file not found: \(path)")
@@ -711,7 +713,7 @@ enum MuseSandboxTools {
         return (result.output, nil)
     }
 
-    private static func writeGuestTextFile(path: String, content: String, append: Bool, createDirs: Bool, session: String) async -> (bytes: Int?, error: String?) {
+    private static func writeGuestTextFile(path: String, content: String, append: Bool, createDirs: Bool, session: String, owner: String?) async -> (bytes: Int?, error: String?) {
         let quoted = shellQuote(path)
         let encoded = Data(content.utf8).base64EncodedString()
         var command = ""
@@ -722,7 +724,7 @@ enum MuseSandboxTools {
             }
         }
         command += "printf '%s' \(shellQuote(encoded)) | base64 -d \(append ? ">>" : ">") \(quoted)"
-        let result = await LinuxSandbox.shared.run(session: session, command: command, timeout: 120)
+        let result = await LinuxSandbox.shared.run(session: session, command: command, timeout: 120, owner: owner)
         guard result.exitCode == 0, !result.timedOut else {
             let detail = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
             return (nil, "Error: could not write \(path) in the Linux sandbox\(detail.isEmpty ? "." : ": \(detail)")")

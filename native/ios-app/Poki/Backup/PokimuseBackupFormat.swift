@@ -144,17 +144,19 @@ enum PokimuseBackupCodec {
     /// A backup larger than this is refused before it is parsed.
     static let maxFileBytes = 64 * 1024 * 1024
 
-    static let prettyEncoder: JSONEncoder = {
+    // A fresh encoder per use: JSONEncoder is not safe to share once encoding can run off the
+    // main actor while a decode on it checks a checksum.
+    static var prettyEncoder: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return encoder
-    }()
+    }
 
-    static let canonicalEncoder: JSONEncoder = {
+    static var canonicalEncoder: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return encoder
-    }()
+    }
 
     static func iso8601(_ date: Date) -> String {
         let formatter = ISO8601DateFormatter()

@@ -10,6 +10,8 @@ struct SessionFilesView: View {
     private let sessionStore: SessionStore
     @State private var query = ""
     @State private var groups: [SessionFileGroup] = []
+    @State private var safeURLs: [String: URL] = [:]
+    @State private var reloadGeneration = 0
     @State private var previewTarget: FilePreviewTarget?
     @State private var pendingDelete: SessionFileEntry?
     @State private var errorMessage: String?
@@ -126,7 +128,7 @@ struct SessionFilesView: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .refreshable { reload(discover: true) }
+            .refreshable { await reloadNow(discover: true) }
         }
     }
 
@@ -134,7 +136,7 @@ struct SessionFilesView: View {
     private func section(for group: SessionFileGroup) -> some View {
         Section {
             ForEach(group.entries) { entry in
-                fileRow(entry, url: registry.safeURL(for: entry))
+                fileRow(entry, url: safeURLs[entry.id])
             }
         } header: {
             sectionHeader(for: group)
@@ -246,14 +248,33 @@ struct SessionFilesView: View {
     }
 
     private func reload(discover: Bool) {
-        if discover {
-            registry.pruneMissing()
-            let windows = sessionStore.sessions.map {
+        Task { await reloadNow(discover: discover) }
+    }
+
+    /// Recomputes the groups and the share URLs the rows need. Pruning and discovery walk whole
+    /// directory trees and the index can hold thousands of entries, so the work runs off the main
+    /// thread; only the newest reload publishes its result.
+    @MainActor
+    private func reloadNow(discover: Bool) async {
+        reloadGeneration &+= 1
+        let generation = reloadGeneration
+        let registry = self.registry
+        let windows = discover
+            ? sessionStore.sessions.map {
                 SessionFileWindow(id: $0.id, started: $0.started, updated: $0.updated)
             }
-            registry.discover(sessions: windows)
-        }
-        groups = registry.allSessions()
+            : []
+        let result = await Task.detached(priority: discover ? .userInitiated : .utility) {
+            if discover {
+                registry.pruneMissing()
+                registry.discover(sessions: windows)
+            }
+            let groups = registry.allSessions()
+            return (groups, registry.safeURLs(for: groups.flatMap(\.entries)))
+        }.value
+        guard generation == reloadGeneration else { return }
+        groups = result.0
+        safeURLs = result.1
     }
 
     private func openPreview(_ entry: SessionFileEntry) {

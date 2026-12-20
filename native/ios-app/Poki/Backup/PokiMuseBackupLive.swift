@@ -74,7 +74,8 @@ enum PokiMuseBackupLive {
     }
 
     /// Replace validates the memory on a scratch store first, so an unreadable backup never clears
-    /// the owner's memory. Merge lets SkillStore's own import keep newer local copies.
+    /// the owner's memory, and keeps a copy of the current memory so a failed write after the clear
+    /// puts it back. Merge lets SkillStore's own import keep newer local copies.
     @discardableResult
     static func restoreMemoryValue(_ value: BackupValue, into store: RoutineStore, mode: BackupRestoreMode) throws -> String {
         let data: Data
@@ -94,9 +95,18 @@ enum PokiMuseBackupLive {
             do { return try store.importData(data, by: "import") }
             catch { throw PokimuseBackupError.invalidContents("memory: \(error)") }
         }
+        // The scratch import already proved the file is readable, so the only way the real import
+        // fails after the clear is a write problem; the old memory is kept to undo the clear.
+        let previous = try? store.exportData(includeExtras: false)
         store.clearAll()
         do { _ = try store.importData(data, by: "restore") }
-        catch { throw PokimuseBackupError.invalidContents("memory: \(error)") }
+        catch {
+            if let previous {
+                store.clearAll()
+                _ = try? store.importData(previous, by: "restore")
+            }
+            throw PokimuseBackupError.invalidContents("memory: \(error)")
+        }
         return message
     }
 
@@ -136,8 +146,10 @@ enum PokiMuseBackupLive {
         store.all().compactMap { try? JSONDecoder().decode(BackupValue.self, from: $0) }
     }
 
-    /// Replace checks every incoming conversation before deleting the current list. Merge keeps
-    /// SessionStore's own rule: the newer copy of a conversation wins.
+    /// Replace checks every incoming conversation before touching the current list, and removes
+    /// the conversations the backup does not have only once every one it does have is in, so a
+    /// failure halfway never leaves a half-deleted list. Merge keeps SessionStore's own rule: the
+    /// newer copy of a conversation wins.
     @discardableResult
     static func restoreSessionValues(_ values: [BackupValue], into store: SessionStore, mode: BackupRestoreMode) throws -> BackupSessionRestoreOutcome {
         var outcome = BackupSessionRestoreOutcome()
@@ -155,9 +167,7 @@ enum PokiMuseBackupLive {
         if mode == .replace, outcome.failed > 0 {
             throw PokimuseBackupError.invalidContents("\(outcome.failed) conversation(s) in the backup are unreadable; the current conversations were kept")
         }
-        if mode == .replace {
-            for id in store.sessions.map(\.id) { store.delete(id) }
-        }
+        let backupIDs = Set(decoded.map(\.session.id))
         for item in decoded {
             do {
                 try store.restore(item.data)
@@ -165,6 +175,9 @@ enum PokiMuseBackupLive {
             } catch {
                 outcome.failed += 1
             }
+        }
+        if mode == .replace, outcome.failed == 0 {
+            for id in store.sessions.map(\.id) where !backupIDs.contains(id) { store.delete(id) }
         }
         return outcome
     }

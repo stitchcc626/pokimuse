@@ -777,13 +777,13 @@ final class PiLoop {
         if let message = failure.value {
             diagnosticClientBox.current?.recordFallbackModelError(message)
             let seen = endpoint?.seen
+            let key = provider == .custom ? CustomProviders.provider(piProvider: model.provider).flatMap { CustomProviders.key($0.id) } : ModelKeys.key(provider)
             if let seen {
-                let key = provider == .custom ? CustomProviders.provider(piProvider: model.provider).flatMap { CustomProviders.key($0.id) } : ModelKeys.key(provider)
                 AppLog.shared.add("model", seen.summary(key: key) + ", failed: " + CustomEndpointClient.redacted(message, key: key))
             }
             // The owner's message goes again with the next one, as with the direct clients.
             _ = agent.dropTrailingErroredAssistant()
-            return .failed(seen?.transportIssue?.words ?? Self.words(message, provider: provider))
+            return .failed(seen?.transportIssue?.words ?? Self.failureWords(message, provider: provider, key: key))
         }
         if let summary = terminalBox.currentSummary {
             appendSummary(summary)
@@ -893,6 +893,12 @@ final class PiLoop {
             return rest.isEmpty ? said : said + " (" + rest + ")"
         }
         return AppLocalization.text(LocalizedStringResource("\(provider.name), \(message.isEmpty ? AppLocalization.text("the request failed.") : message)"))
+    }
+
+    /// The owner's words for a failed request, with the key and any echoed header taken out first: this
+    /// text is shown in the chat and saved with the session.
+    static func failureWords(_ message: String, provider: ModelProvider, key: String?) -> String {
+        words(LocalModelErrorDiagnosticLog.scrubErrorText(message, apiKey: key), provider: provider)
     }
 }
 

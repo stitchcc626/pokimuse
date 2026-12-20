@@ -22,6 +22,11 @@ public struct MemoryPage: Codable, Equatable, Sendable {
 
     public var isLocked: Bool { locked == true }
 
+    /// Whether a write may change this page: a page the owner locked takes only a trusted writer
+    /// (the owner's own write, or a backup they chose to restore or import), never an agent.
+    /// `writePage` and an import both ask this, so the rule lives here once.
+    public func acceptsWrite(trusted: Bool) -> Bool { !isLocked || trusted }
+
     public init(app: String?, summary: String? = nil, lines: [MemoryNote], locked: Bool? = nil, updated: Date = Date()) {
         self.app = app
         self.summary = summary
@@ -135,7 +140,7 @@ extension SkillStore {
         let owner = by == Self.owner
         let index = f.pages.firstIndex { MemoryPage.sameArea($0.app, app) }
         let before = index.map { f.pages[$0] }
-        if let before, before.isLocked, !owner { return .locked }
+        if let before, !before.acceptsWrite(trusted: owner) { return .locked }
         let old = before?.lines ?? []
         let now = Date()
         var lines: [MemoryNote] = []

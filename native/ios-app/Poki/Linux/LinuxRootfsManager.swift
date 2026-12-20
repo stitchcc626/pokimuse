@@ -21,6 +21,9 @@ enum LinuxRootfsError: Error, LocalizedError {
     case corruptArchive(String)
     case unsupportedCompression(UInt16, String)
     case badEntryPath(String)
+    /// A rootfs replacement was requested while the iSH kernel is booted; the
+    /// mounted tree can only be replaced after an app relaunch.
+    case kernelBusy
 
     var errorDescription: String? {
         switch self {
@@ -34,6 +37,8 @@ enum LinuxRootfsError: Error, LocalizedError {
             return "unsupported zip compression method \(method) for entry: \(path)"
         case .badEntryPath(let path):
             return "refusing unsafe zip entry path: \(path)"
+        case .kernelBusy:
+            return "Linux rootfs cannot be replaced while the kernel is running"
         }
     }
 }
@@ -58,6 +63,11 @@ final class LinuxRootfsManager {
     private static let workspaceGuestPath = "/var/poki/workspace"
 
     private let fileManager = FileManager.default
+    /// Test override for `Application Support/Poki`; nil uses the app container.
+    private let supportDirectoryOverride: URL?
+    /// Guest-kernel boot state, injectable so the relaunch guards can be
+    /// exercised without booting iSH.
+    private let isKernelBooted: () -> Bool
 
     /// Set once `reset()` removed the rootfs directory while the iSH kernel was
     /// already booted. `ISHKernel` mounts its fakefs once per process and cannot
@@ -65,12 +75,24 @@ final class LinuxRootfsManager {
     /// app is relaunched. Never cleared within a process lifetime.
     private(set) var didResetWhileBooted = false
 
-    private init() {}
+    private init() {
+        supportDirectoryOverride = nil
+        isKernelBooted = { ISHKernel.shared.isBooted }
+    }
+
+    /// Test initializer: runs the manager against `supportDirectory` (a
+    /// temporary directory) and lets the test decide whether the guest kernel
+    /// counts as booted. Production code only uses `shared`.
+    init(supportDirectory: URL, isKernelBooted: @escaping () -> Bool = { false }) {
+        supportDirectoryOverride = supportDirectory
+        self.isKernelBooted = isKernelBooted
+    }
 
     // MARK: - Paths
 
     /// `Application Support/Poki`.
     private var supportDirectory: URL {
+        if let supportDirectoryOverride { return supportDirectoryOverride }
         let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("Poki", isDirectory: true)
     }
@@ -159,6 +181,16 @@ final class LinuxRootfsManager {
             return
         }
 
+        if isKernelBooted(), fileManager.fileExists(atPath: rootfsPath.path) {
+            // The running kernel is mounted on this tree: replacing it would
+            // leave the guest writing into an unlinked inode. Only a relaunch
+            // can install a different rootfs safely.
+            markRootfsMutationWhileBooted()
+            NSLog("[PokiLinux] rootfs needs installation (%@) while the kernel is booted; deferring to next launch",
+                  installationDiagnostic)
+            throw LinuxRootfsError.kernelBusy
+        }
+
         NSLog("[PokiLinux] rootfs missing or outdated (reason=%@) at %@ — installing",
               installationDiagnostic, rootfsPath.path)
 
@@ -195,8 +227,11 @@ final class LinuxRootfsManager {
                                          atomically: true, encoding: .utf8)
             excludeFromBackup(stagingURL)
 
-            // The old tree is only removed once a complete replacement is on disk.
+            // The old tree is only removed once a complete replacement is on disk,
+            // and guest /root is staged first: a version or architecture upgrade
+            // must not silently drop the user's home directory.
             if fileManager.fileExists(atPath: rootfsPath.path) {
+                try preserveGuestRootForReset()
                 try discardExistingRootfs()
             }
             try fileManager.moveItem(at: stagingURL, to: rootfsPath)
@@ -220,19 +255,20 @@ final class LinuxRootfsManager {
     func reset(keepUserData: Bool = false) throws {
         NSLog("[PokiLinux] reset requested — deleting %@", rootfsPath.path)
 
+        // Set before anything is deleted: the kernel keeps its mount on the
+        // removed tree, so the process must relaunch even if deletion fails.
+        markRootfsMutationWhileBooted()
         if keepUserData {
             try preserveGuestRootForReset()
+        } else {
+            // An explicit "clear user data" must also drop a /root kept by an
+            // earlier reset, or installIfNeeded would restore it into the new rootfs.
+            try clearKeptUserData()
         }
 
         if fileManager.fileExists(atPath: rootfsPath.path) {
             try discardExistingRootfs()
             NSLog("[PokiLinux] rootfs removed from %@", rootfsPath.path)
-        }
-
-        // The kernel mounted its fakefs against the tree that no longer exists.
-        if ISHKernel.shared.isBooted {
-            didResetWhileBooted = true
-            NSLog("[PokiLinux] rootfs reset while kernel booted; Linux disabled until app relaunch")
         }
 
         NSLog("[PokiLinux] reset complete — installIfNeeded() will reinstall on next use")
@@ -246,35 +282,66 @@ final class LinuxRootfsManager {
     /// kept-data staging used by reset(keepUserData:). Host session buckets
     /// (Application Support/Poki/LinuxSessions) live outside the rootfs and are
     /// never touched. When the kernel is already booted the fakefs mount cannot
-    /// be replaced in-process, so `didResetWhileBooted` is set and recovery
-    /// requires relaunching the app.
+    /// be replaced in-process, so this throws `kernelBusy` and marks the process
+    /// for a relaunch instead of swapping the tree under the running guest.
     func reinstall(keepUserData: Bool = true) throws {
         NSLog("[PokiLinux] rootfs reinstall requested (keepUserData=%@)", keepUserData ? "yes" : "no")
+        if isKernelBooted() {
+            markRootfsMutationWhileBooted()
+            NSLog("[PokiLinux] reinstall refused while the kernel is booted; reopen the app")
+            throw LinuxRootfsError.kernelBusy
+        }
         if keepUserData {
             try preserveGuestRootForReset()
+        } else {
+            try clearKeptUserData()
         }
         if fileManager.fileExists(atPath: rootfsPath.path) {
             try discardExistingRootfs()
-        }
-        if ISHKernel.shared.isBooted {
-            didResetWhileBooted = true
-            NSLog("[PokiLinux] rootfs replaced while kernel booted; Linux disabled until app relaunch")
         }
         try installIfNeeded()
     }
 
     /// Copies guest /root into the kept-data staging directory before the
-    /// rootfs is removed. Shared by reset(keepUserData:) and reinstall().
-    private func preserveGuestRootForReset() throws {
+    /// rootfs is removed. Shared by reset(keepUserData:), reinstall() and the
+    /// automatic version/architecture upgrade in installIfNeeded().
+    ///
+    /// Without a guest /root there is nothing newer to stage, and an existing
+    /// staging copy is left untouched: it is the only remaining copy of the
+    /// user's data (reset(keepUserData:false) clears it explicitly).
+    func preserveGuestRootForReset() throws {
         let userRoot = dataPath.appendingPathComponent("root", isDirectory: true)
-        guard fileManager.fileExists(atPath: userRoot.path) else { return }
         let keptParent = keptUserDataRoot.deletingLastPathComponent()
+        guard fileManager.fileExists(atPath: userRoot.path) else {
+            NSLog("[PokiLinux] no guest /root to preserve; kept-data staging left unchanged")
+            return
+        }
         if fileManager.fileExists(atPath: keptParent.path) {
             try fileManager.removeItem(at: keptParent)
         }
         try ensureDirectory(keptParent)
         try fileManager.copyItem(at: userRoot, to: keptUserDataRoot)
         NSLog("[PokiLinux] kept guest /root at %@", keptUserDataRoot.path)
+    }
+
+    /// Deletes the kept guest /root staging directory: after this no install
+    /// can bring an old /root back into a fresh rootfs.
+    private func clearKeptUserData() throws {
+        let keptParent = keptUserDataRoot.deletingLastPathComponent()
+        guard fileManager.fileExists(atPath: keptParent.path) else { return }
+        try fileManager.removeItem(at: keptParent)
+        NSLog("[PokiLinux] cleared kept guest /root at %@", keptParent.path)
+    }
+
+    // MARK: - Kernel boot guard
+
+    /// Records, *before* anything is deleted, that the rootfs is changing under
+    /// a booted guest kernel. `ISHKernel` mounts its fakefs once per process, so
+    /// the flag is never cleared within a process lifetime.
+    private func markRootfsMutationWhileBooted() {
+        guard isKernelBooted(), !didResetWhileBooted else { return }
+        didResetWhileBooted = true
+        NSLog("[PokiLinux] rootfs mutation while the guest kernel is booted; Linux disabled until app relaunch")
     }
 
     // MARK: - Old rootfs disposal
@@ -321,7 +388,9 @@ final class LinuxRootfsManager {
 
     // MARK: - Kept user data
 
-    private func restoreKeptUserDataIfNeeded() {
+    /// Copies kept guest /root into a freshly installed rootfs and drops the
+    /// staging copy. Called by installIfNeeded() once the new tree is in place.
+    func restoreKeptUserDataIfNeeded() {
         guard fileManager.fileExists(atPath: keptUserDataRoot.path) else { return }
         let installedRoot = dataPath.appendingPathComponent("root", isDirectory: true)
         do {

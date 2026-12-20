@@ -232,12 +232,16 @@ final class MuseSandboxRuntime {
         activity = nil
     }
 
-    /// ChatModel.stop(): clear any live activity and finalize still-running cards. Timeline history stays readable.
+    /// ChatModel.stop(): clear the live activity and finalize the still-running cards of this
+    /// turn only. A terminal manual command carries its own turn token, so it keeps running and
+    /// its own finish still stamps the real duration and state. Timeline history stays readable.
     func resetForStop(at: Date = Date()) {
         activity = nil
         thinkingRunToken = nil
+        let turn = currentTurnToken
         currentTurnToken = nil
-        for index in timeline.indices where timeline[index].endedAt == nil {
+        guard let turn else { return }
+        for index in timeline.indices where timeline[index].endedAt == nil && timeline[index].turnToken == turn {
             timeline[index].endedAt = max(at, timeline[index].startedAt)
         }
     }

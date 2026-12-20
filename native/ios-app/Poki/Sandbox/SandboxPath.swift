@@ -171,6 +171,9 @@ enum PathConfinement {
         }
         var pending = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         var resolved: [String] = []
+        // The resolved path is kept as one string and extended per component; rebuilding it with
+        // a join on every step made a deep path cost O(depth²) in string concatenation.
+        var resolvedPath = ""
         var hops = 0
         var steps = 0
         while !pending.isEmpty {
@@ -179,22 +182,29 @@ enum PathConfinement {
             let component = pending.removeFirst()
             if component.isEmpty || component == "." { continue }
             if component == ".." {
-                if !resolved.isEmpty { resolved.removeLast() }
+                if !resolved.isEmpty {
+                    resolved.removeLast()
+                    resolvedPath = resolved.isEmpty ? "" : "/" + resolved.joined(separator: "/")
+                }
                 continue
             }
-            let candidate = "/" + (resolved + [component]).joined(separator: "/")
+            let candidate = resolvedPath + "/" + component
             if let target = try? fileManager.destinationOfSymbolicLink(atPath: candidate) {
                 hops += 1
                 if hops > maxSymlinkHops { throw SandboxError.symlinkLoop(url.path) }
                 let targetComponents = target.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-                if target.hasPrefix("/") { resolved.removeAll() }
+                if target.hasPrefix("/") {
+                    resolved.removeAll()
+                    resolvedPath = ""
+                }
                 // Keep the link's remaining path in front of the parent's remaining components.
                 pending.insert(contentsOf: targetComponents, at: 0)
             } else {
                 resolved.append(component)
+                resolvedPath += "/" + component
             }
         }
-        return URL(fileURLWithPath: "/" + resolved.joined(separator: "/"), isDirectory: false).standardizedFileURL
+        return URL(fileURLWithPath: resolvedPath.isEmpty ? "/" : resolvedPath, isDirectory: false).standardizedFileURL
     }
 
     /// Component-wise containment: `url` is equal to or below `boundary`.
