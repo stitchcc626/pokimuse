@@ -53,7 +53,7 @@
 - 构建：WSL Ubuntu-22.04 simbox/x86sim，`POKIMUSE_VERSION=0.3.0-alpha POKIMUSE_CHANNEL=alpha POKIMUSE_BUILD_NUMBER=6 bash tools/pokimuse-build/build-ipa.sh`；`BUILD SUCCEEDED`、`LM_SKIP_METADATA_EXTRACTION=0`、`IPA_VERIFY_OK`。
 - 交付：`81924009` 字节，SHA-256 `b217bc60d0ee5b5b727d42d4312f26e5c877f943d55a0ef6b45f3b5e7a51a2a7`；`BUILD-INFO-0.3.0-alpha.json`（0.3.0-alpha / build 6）。
 - Release：GitHub 与 Gitee `v0.3.0-alpha`（prerelease），资产 IPA + `BUILD-INFO.json`。
-- 发布核验：GitHub Release id 489589762（prerelease，资产 `PokiMuse-0.3.0-alpha.ipa` 81,924,009 B + `BUILD-INFO.json` 528 B）；Gitee Release id 1481823（prerelease，同名资产）；两端 IPA 下载 HEAD 200 且 Content-Length=81,924,009；分支与标签 `v0.3.0-alpha` 在两端均指向提交 `6aeac59`。
+- 发布核验：GitHub Release id 489589762（prerelease，资产 `PokiMuse-0.3.0-alpha.ipa` 81,924,009 B + `BUILD-INFO.json` 528 B）；Gitee Release id 1481823（prerelease，同名资产）；两端 IPA 下载 HEAD 200 且 Content-Length=81,924,009；分支 `pokimuse` 与标签 `v0.3.0-alpha` 已推送两端（标签指向发布提交 `6aeac59`，文档收尾提交在其后）。
 - 独立审计终审（报告第 7 节）：P0 = 0、P1 = 0，静态审计“可发布（附未验证项）”。
 - IPA 校验：包内 464 条目；`Payload/Poki.app/Info.plist` 版本 0.3.0-alpha / build 6 / `io.github.stitchcc626.pokimuse` / 最低 iOS 18.0；含 `PokiWidgets.appex`、App/Widget `Metadata.appintents`、`alpine-rootfs.zip`；`AppIcon60x60@2x.png`（7,611B）与 `AppIcon76x76@2x~ipad.png`（10,884B）为真实图标，与源图缩放逐像素平均差 0.0（修复了此前 IPA 中 AppIcon 为纯白占位的问题）。
 - 已执行：`python tools/l10n/check_zh.py`（8 catalogs / 3459 keys / 0 缺口 / 0 未解析 key）；33+ 个改动/新增 Swift 文件 `swiftc -parse` 0 失败；WSL `xcodebuild` 成功；IPA 校验；`verify-updates-live.swift` / `verify-updates-model-live.swift` 线上更新验证（见发布记录）。
