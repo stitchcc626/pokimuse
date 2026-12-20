@@ -454,7 +454,7 @@ extension PokiCore {
 
     public static let screenHistoryNotShared = "The owner did not allow sharing this Screen History. Do not ask for it again in this task. Go on without it, or ask the owner in plain words for what you need."
 
-    func screenHistoryCall(_ args: JSON, answerBy: Double? = nil) async -> ToolResult {
+    func screenHistoryCall(_ args: JSON) async -> ToolResult {
         guard let source = config.screenHistory, source.isEnabled() else {
             return ToolResult(text: Self.screenHistoryOffMessage, jpeg: nil, isError: true)
         }
@@ -502,9 +502,8 @@ extension PokiCore {
         case .refuse(let why):
             return ToolResult(text: why, jpeg: nil, isError: true)
         case .ask(let reason):
-            // The owner decides, on the same card as a sensitive step. A relay stops waiting for its
-            // caller at its deadline, so the hold ends a little before it.
-            let hold = answerBy.map { max(0, min(config.approvalWait, $0 - monotonicNow() - config.readTimeout - 3)) } ?? config.approvalWait
+            // The owner decides, on the same card as a sensitive step.
+            let hold = config.approvalWait
             if let pending = approvals.pending { approvals.withdraw(id: pending.id) }
             let approval = approvals.request(app: "Screen History", summary: "Share Screen History", reason: reason.isEmpty ? "reading Screen History" : reason,
                                              scope: ApprovalScope(actions: "history:\(UUID().uuidString)"))
@@ -642,6 +641,3 @@ extension PokiCore {
         return (prefix + String(text[sliceStart..<sliceEnd]) + suffix, true)
     }
 }
-
-/// The relay's clock (`now()` in Deadline.swift), under a name screenHistoryCall's own `now` does not hide.
-private func monotonicNow() -> Double { now() }

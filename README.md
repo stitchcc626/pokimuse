@@ -8,7 +8,7 @@
 
 ### 三模式首页
 - **Poki 自动化**：现有 Poki 手机操作、审批、Live Activity、Memory、例程与模型账户。
-- **Muse 沙箱**：配置的 Muse Relay/Agent Web UI 可达时，直接加载该地址的同源 Web UI；未配置或不可达时回退到随包内置的 nanoMuse 静态 Web UI。完整原生 Muse/iSH 沙箱与执行中往返切换属于下一阶段。
+- **Muse 沙箱**：内置 iSH/Alpine Linux 沙箱，聊天代理通过 shell/文件工具在手机上直接执行，终端按需打开。Auto 模式下可与 Poki 手机自动化双向互相调用；固定模式保持严格隔离。
 - **自动**：由当前模型选择初始模式并记录理由，失败时启发式回退。
 
 ### OpenCode Go 一等支持

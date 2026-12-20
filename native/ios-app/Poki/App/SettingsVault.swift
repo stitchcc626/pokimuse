@@ -9,7 +9,7 @@ enum SettingsVault {
     private static let account = "settings.v1"
     private static let containerRestoredKey = "settingsVault.containerRestored"
     /// The settings kept: exact keys and prefixes.
-    private static let keys: Set<String> = ["setup", "relayAddress", "relayEnabled", "voiceBridge", "wantsOn", "automationPath", "chatEngine", "appearance", AppLocalization.key, AppInterfaceSize.defaultsKey, WhatsNew.seenVersionKey, ComposerSettingsView.modelKey, FieldDictation.buttonKey, FieldDictation.buttonSettledKey]
+    private static let keys: Set<String> = ["setup", "voiceBridge", "wantsOn", "automationPath", "chatEngine", "appearance", AppLocalization.key, AppInterfaceSize.defaultsKey, WhatsNew.seenVersionKey, ComposerSettingsView.modelKey, FieldDictation.buttonKey, FieldDictation.buttonSettledKey]
     private static let prefixes = ["chat.", "voice.", "models.", "idleStopSeconds"]
 
     private static func kept(_ key: String) -> Bool { key == ActivityController.capturePermissionKey || keys.contains(key) || prefixes.contains { key.hasPrefix($0) } }

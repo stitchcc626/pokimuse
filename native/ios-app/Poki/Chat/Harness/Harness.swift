@@ -283,13 +283,15 @@ enum Harness {
     /// The instructions for a task: the above, then the saved notes and the skills that fit it.
     /// `asking`: the model has ask_user (the in-app chat; not a task an outside agent handed over or
     /// Voice dictation, which wait for the end and have nobody looking at the chat to answer).
+    /// `crossMode`: an Auto turn that also declares the Muse sandbox tools beside Poki's.
     @MainActor static func taskInstructions(for task: String, inSplitView: Bool = false,
                                             asking: Bool = false,
                                             includeMemoryAttribution: Bool? = nil,
                                             includeCountedScroll: Bool? = nil,
                                             includeCountedScrollReply: Bool? = nil,
                                             includeAutomaticUnlock: Bool = AppModel.automaticUnlockAvailable,
-                                            museSandbox: Bool = false) -> (text: String, notes: [MemoryNote]) {
+                                            museSandbox: Bool = false,
+                                            crossMode: Bool = false) -> (text: String, notes: [MemoryNote]) {
         if museSandbox { return museSandboxInstructions(for: task) }
         let countedScroll = includeCountedScroll ?? (MessageScrollTarget.messageCount(in: task) != nil)
         let countedScrollReply = includeCountedScrollReply ?? countedScroll
@@ -317,6 +319,14 @@ enum Harness {
         // Poki is in front when a task starts, and finish_task brings Poki back when the task ends,
         // so saving a new skill happens in the same reply as finish_task.
         parts.append("Start an app task with do {run: name} when a skill below fits, else do {launch: bundle id}, sending report_plan with that first action and updating currentStep as you progress. When an app's bundle id is not listed below, or a launch answers that no app with that bundle id is installed, call find_app {name} before anything else and launch the id it gives; never launch an id from memory. Say an app is not installed only after find_app says so, and then give the owner the App Store link it found. When find_app says more than one app could be the one, ask the owner which instead of picking. If find_app cannot read the installed apps, send do {button: \"home\"} by itself. Use the returned screen to swipe down on the Home Screen to search, then type the app's name and tap the matching result. Recommend an app the owner does not have only when the task really needs one that no installed app and the built-in browser (web tools) can do: find it with find_app {purpose}, name it, and give its App Store link; never install apps. When you already know the taps a part of the task takes, send them as one do {path: {goal, steps}} with each target named by the text it shows, in place of one call per tap. In a path, put expect: \"text\" on a step whose result you can name, dismiss: [...] for prompts that may be closed on the way, and read: [\"label\"] when the task is to read a value, so the whole task is one call. After a new app task succeeds, call finish_task together with skills {action: \"save\", name, description} named as the owner would ask for it.")
+        // Auto keeps both domains in one turn: the Muse sandbox tools sit beside Poki's own, so
+        // their instructions follow Poki's. The Muse identity is not repeated (Poki stays the
+        // identity), and the bridge after them lifts the fixed-Muse restriction that would
+        // otherwise tell the model it has no phone tools.
+        if crossMode {
+            parts.append(MuseSandboxTools.instructions)
+            parts.append("In this Auto turn both tool sets are available at once: the phone tools operate iPhone apps and the sandbox tools work inside the isolated Linux sandbox. The last restriction of the sandbox notes does not apply here: when a request needs an iPhone app, use the phone tools; a sandbox call itself never opens or operates an app.")
+        }
         if asking {
             parts.append("Ask with ask_user before the first action only when the owner's words can mean two different tasks (such as a train ticket or a flight), when the owner says they are unsure between the web and an app (even if they name an app), or when installed apps listed for this iPhone show several apps for the task and neither the owner's words nor their saved notes pick one. Keep each ask_user question within two lines (about 30 Chinese characters, or equally brief in English), because the Lock Screen shows only the question itself; put extra details in your reply text.")
             // Two kinds of unclear: an operation the model settles by trying, and a choice made for the
@@ -442,7 +452,8 @@ enum Harness {
         // Muse Sandbox mode declares only its sandbox tools (the four basic tools, plus four
         // elevated host tools only while DevicePrivilege reports elevated): no phone, task, web,
         // senses or memory tools at all. Fixed Poki mode keeps the normal catalog and never adds
-        // sandbox tools.
+        // sandbox tools. Auto passes museOnly false with includeMuseSandbox true: the phone
+        // catalog plus the sandbox tools, so one turn can call both (Split View stays phone-only).
         if museOnly { return MuseSandboxTools.specs }
         let senses = includePersonalContext ? [SensesContext.spec] : []
         let taskTools = Self.taskTools(includeCountedScroll: includeCountedScroll,

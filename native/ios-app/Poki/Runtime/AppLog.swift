@@ -3,7 +3,7 @@ import PokiCore
 import UIKit
 
 /// What Poki did and why, for the Debug tab's Copy log and the Log Center: runner starts, stops and
-/// restarts (with the reason), agent steps, approvals, relay and Live Activity changes. Kept in
+/// restarts (with the reason), agent steps, approvals and Live Activity changes. Kept in
 /// memory (the last 600 lines) and in `LogCenter`'s files in Caches so a log survives Poki being
 /// closed. Lines never hold keys or other secrets: each message passes PokiCore's
 /// `StepLabels.withoutTypedText` and `LogRecord.normalize` (which masks secrets) before it is kept.
@@ -69,7 +69,6 @@ final class AppLog {
         let header = [
             "Poki log, \(ISO8601DateFormatter().string(from: Date()))",
             "Poki \(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?")), \(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)",
-            "Relay \(RelayAddress.saved?.origin.host() ?? "not set")",
         ].joined(separator: "\n")
         return ([header] + lines).joined(separator: "\n")
     }

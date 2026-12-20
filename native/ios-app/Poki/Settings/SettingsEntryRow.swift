@@ -10,7 +10,7 @@ extension EnvironmentValues {
 }
 
 /// Settings as a round glass button, with an amber dot while something there needs you (no model
-/// yet, setup not finished, an update waiting, the relay offline).
+/// yet, setup not finished, an update waiting).
 struct SettingsEntryButton: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openPokiSettings) private var open
@@ -19,7 +19,7 @@ struct SettingsEntryButton: View {
     var controlSize = CompactControlMetrics()
 
     private var needsYou: Bool {
-        !ModelKeys.hasUsableKey || !model.setupReadyForUse || model.relayStatus.isOffline
+        !ModelKeys.hasUsableKey || !model.setupReadyForUse
     }
 
     var body: some View {

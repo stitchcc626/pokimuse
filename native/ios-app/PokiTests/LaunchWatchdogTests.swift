@@ -18,7 +18,6 @@ final class LaunchWatchdogTests: XCTestCase {
     private static let modelSettingKeys = [
         "chat.provider", "chat.customURL", "chat.customModel",
         "custom.providers", "chat.customProvider", "chat.model.custom",
-        "relayAddress", "relayEnabled",
     ]
 
     override func setUp() async throws {
@@ -275,7 +274,6 @@ final class LaunchWatchdogTests: XCTestCase {
         let model = TestAppFactory.makeApp(automation: FakeAutomation(), requiresDiskImageCheck: true)
         defer { model.stopSession() }
         model.setup.loopback = .proxy
-        XCTAssertTrue(model.setRelay("https://relay.invalid"))
         XCTAssertTrue(model.diskImage.isChecking)
 
         // Simulate user focusing the composer or tapping a home pill while DDI verification is still running.

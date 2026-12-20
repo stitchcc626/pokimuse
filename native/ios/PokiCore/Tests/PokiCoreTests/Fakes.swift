@@ -162,6 +162,7 @@ final class FakeHost: CoreHost, @unchecked Sendable {
     }
     func recognizeText(inPNG png: Data) async -> [RecognizedText]? { texts.value }
     func signingKey() throws -> RelayKey { FakeKey() }
+    // Kept for the test doubles that forward every CoreHost member; the core no longer reads it.
     func accessHashes() -> [String] { ["abc123"] }
     func jpeg(fromPNG png: Data, width: Int, quality: Double) throws -> Data { widths.update { $0.append(width) }; return Data("jpeg:\(png.count)".utf8) }
     var currentRunner: RunnerState { readRunnerState.value?() ?? state.value }
@@ -174,7 +175,7 @@ final class FakeHost: CoreHost, @unchecked Sendable {
     func screenshotWithoutRunner() async -> Data? { ownScreenshot.value }
 }
 
-/// One end of a fake WebSocket; the test plays the relay on the other end.
+/// One end of a fake WebSocket; the test plays the computer on the other end.
 final class FakeSocket: WebSocketConnection, @unchecked Sendable {
     private let lock = NSLock()
     private var inbox: [String] = []
@@ -192,7 +193,7 @@ final class FakeSocket: WebSocketConnection, @unchecked Sendable {
     private(set) var late: [String] = []
     func send(_ text: String) async throws {
         lock.lock()
-        if closed { late.append(text); lock.unlock(); throw RelayFailure("closed") }
+        if closed { late.append(text); lock.unlock(); throw LocalLinkFailure("closed") }
         outbox.append(text)
         lock.unlock()
     }
@@ -200,7 +201,7 @@ final class FakeSocket: WebSocketConnection, @unchecked Sendable {
     func receive() async throws -> String {
         try await withCheckedThrowingContinuation { c in
             lock.lock()
-            if closed { lock.unlock(); c.resume(throwing: RelayFailure("closed")); return }
+            if closed { lock.unlock(); c.resume(throwing: LocalLinkFailure("closed")); return }
             if !inbox.isEmpty { let t = inbox.removeFirst(); lock.unlock(); c.resume(returning: t); return }
             waiting = c
             lock.unlock()
@@ -212,20 +213,9 @@ final class FakeSocket: WebSocketConnection, @unchecked Sendable {
         let w = waiting
         waiting = nil
         lock.unlock()
-        w?.resume(throwing: RelayFailure("closed"))
+        w?.resume(throwing: LocalLinkFailure("closed"))
     }
     var sent: [String] { lock.lock(); defer { lock.unlock() }; return outbox }
-}
-
-final class FakeSockets: WebSocketFactory, @unchecked Sendable {
-    let sockets = LockedBox<[FakeSocket]>([])
-    let urls = LockedBox<[URL]>([])
-    func connect(to url: URL) async throws -> WebSocketConnection {
-        let s = FakeSocket()
-        sockets.update { $0.append(s) }
-        urls.update { $0.append(url) }
-        return s
-    }
 }
 
 func eventually(_ seconds: Double = 2, _ condition: () -> Bool) async -> Bool {
@@ -233,8 +223,6 @@ func eventually(_ seconds: Double = 2, _ condition: () -> Bool) async -> Bool {
     while Date() < until { if condition() { return true }; try? await Task.sleep(nanoseconds: 10_000_000) }
     return condition()
 }
-
-let testRelay = RelayAddress("https://relay.example.com")!
 
 private let fixtureBundleIDs: Set<String> = [
     "com.apple.Preferences", "com.apple.MobileSMS", "com.apple.Passbook", "com.apple.mobilephone",

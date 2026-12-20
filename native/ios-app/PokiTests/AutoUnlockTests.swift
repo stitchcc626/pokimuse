@@ -48,7 +48,7 @@ final class AutoUnlockTests: XCTestCase {
         defer { closeDetails() }
 
         let faceIDRow = try XCTUnwrap(accessibilityElement(identifier: "security.lock", in: detailsWindow))
-        let agentsRow = try XCTUnwrap(accessibilityElement(identifier: "moreSettings.agentsAndRelay", in: detailsWindow))
+        let agentsRow = try XCTUnwrap(accessibilityElement(identifier: "moreSettings.externalConnections", in: detailsWindow))
         let autoUnlockRowOff = try XCTUnwrap(
             accessibilityElement(identifier: "security.autoUnlock", in: detailsWindow),
             "Settings › Safety and Access must expose Automatic Unlock"
@@ -172,7 +172,6 @@ final class AutoUnlockTests: XCTestCase {
         try XCTSkipUnless(!model.autoUnlock.enabled, "This simulator already has an automatic unlock configuration")
         model.setup.loopback = .proxy
         model.loopback.simulate(.working(ms: 9))
-        _ = model.setRelay("https://relay.invalid")
         model.startSession()
         XCTAssertTrue(model.sessionOn)
         try model.autoUnlock.save("046215")
@@ -182,8 +181,6 @@ final class AutoUnlockTests: XCTestCase {
     private func tearDown(_ model: AppModel) {
         try? model.autoUnlock.disable()
         model.stopSession()
-        UserDefaults.standard.removeObject(forKey: "relayAddress")
-        UserDefaults.standard.removeObject(forKey: "relayEnabled")
         UserDefaults.standard.removeObject(forKey: "wantsOn")
     }
 

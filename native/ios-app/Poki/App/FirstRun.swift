@@ -5,11 +5,11 @@ import UserNotifications
 
 /// What an earlier version of Poki left on this phone. None of it is written by this version before
 /// launch has read it, so it tells an update (or a reinstall the Keychain restored) from a fresh install:
-/// a saved conversation, or a setting an earlier version stored (setup progress, the relay, the model,
+/// a saved conversation, or a setting an earlier version stored (setup progress, the model,
 /// approvals, voice).
 enum EarlierVersion {
     nonisolated static func leftTraces(defaults: UserDefaults, sessionsFolder: URL) -> Bool {
-        let settings = ["setup", "relayAddress", "relayEnabled", "chat.provider", "chat.installationID", "approvals.ask", "wantsOn", "voice.model", WhatsNew.seenVersionKey]
+        let settings = ["setup", "chat.provider", "chat.installationID", "approvals.ask", "wantsOn", "voice.model", WhatsNew.seenVersionKey]
         let conversations = (try? FileManager.default.contentsOfDirectory(at: sessionsFolder, includingPropertiesForKeys: nil))?
             .contains { $0.pathExtension == "json" } ?? false
         return conversations || settings.contains { defaults.object(forKey: $0) != nil }

@@ -1,7 +1,7 @@
 // PokimuseModesTests.swift — pokimuse 0.1.0-alpha
 // Unit tests for the three home modes, the one-shot Auto decision (with sanitized reasons and
-// heuristic fallback), the relay address policy/health check, the bundled Muse asset server,
-// and the navigation whitelist. No test touches the network or a real relay.
+// heuristic fallback), the bundled Muse asset server, and the navigation whitelist.
+// No test touches the network.
 import XCTest
 @testable import Poki
 
@@ -11,14 +11,6 @@ final class PokimuseModesTests: XCTestCase {
 
     private func makeStorage(_ prefix: String) throws -> IsolatedTestStorage {
         try IsolatedTestStorage(prefix: prefix)
-    }
-
-    private func unreachableProbe() -> ModeRelayProbe {
-        { _ in RelayProbeOutcome(reachable: false, version: nil, detail: "offline") }
-    }
-
-    private func reachableProbe(_ version: String = "9.9.9") -> ModeRelayProbe {
-        { _ in RelayProbeOutcome(reachable: true, version: version, detail: "nanoMuse \(version)") }
     }
 
     private func waitUntil(timeout: TimeInterval = 3, _ condition: @escaping () -> Bool) async -> Bool {
@@ -35,17 +27,16 @@ final class PokimuseModesTests: XCTestCase {
     func testDefaultPreferenceIsPokiAndMuseChoiceSurvivesRelaunch() throws {
         let storage = try makeStorage("modes-default")
         defer { try? storage.reset() }
-        let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil }, relayProbe: unreachableProbe())
+        let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil })
         XCTAssertEqual(controller.preference, .poki)
         XCTAssertEqual(controller.active, .poki)
-        XCTAssertEqual(controller.relayStatus, .notConfigured)
 
         controller.select(.muse)
         XCTAssertEqual(controller.preference, .muse)
         XCTAssertEqual(controller.active, .muse)
         XCTAssertEqual(storage.defaults.string(forKey: ModeController.Keys.preference), "muse")
 
-        let relaunched = ModeController(defaults: storage.defaults, modelAsk: { _ in nil }, relayProbe: unreachableProbe())
+        let relaunched = ModeController(defaults: storage.defaults, modelAsk: { _ in nil })
         XCTAssertEqual(relaunched.preference, .muse)
         XCTAssertEqual(relaunched.active, .muse)
     }
@@ -53,7 +44,7 @@ final class PokimuseModesTests: XCTestCase {
     func testSelectingModesPersistsAndUpdatesActiveWithoutStartingAuto() throws {
         let storage = try makeStorage("modes-select")
         defer { try? storage.reset() }
-        let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil }, relayProbe: unreachableProbe())
+        let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil })
         controller.select(.muse)
         XCTAssertEqual(controller.preference, .muse)
         XCTAssertEqual(controller.active, .muse)
@@ -80,8 +71,7 @@ final class PokimuseModesTests: XCTestCase {
         let reason = "先预览内置沙箱界面"
         let controller = ModeController(
             defaults: storage.defaults,
-            modelAsk: { _ in "{\"mode\":\"muse\",\"reason\":\"\(reason)\"}" },
-            relayProbe: unreachableProbe())
+            modelAsk: { _ in "{\"mode\":\"muse\",\"reason\":\"\(reason)\"}" })
         controller.select(.auto)
         XCTAssertTrue(controller.isDeciding)
         let settled = await waitUntil { !controller.isDeciding }
@@ -95,46 +85,34 @@ final class PokimuseModesTests: XCTestCase {
         XCTAssertTrue(AppLog.shared.lines.contains { $0.contains("auto decision: mode=muse") && $0.contains(reason) })
 
         // The stored decision is the starting mode on the next launch, before any model call.
-        let relaunched = ModeController(defaults: storage.defaults, modelAsk: { _ in nil }, relayProbe: unreachableProbe())
+        let relaunched = ModeController(defaults: storage.defaults, modelAsk: { _ in nil })
         XCTAssertEqual(relaunched.preference, .auto)
         XCTAssertEqual(relaunched.active, .muse)
         XCTAssertEqual(relaunched.decision?.mode, .muse)
     }
 
-    func testUnparseableModelReplyFallsBackToHeuristicUsingRelayReachability() async throws {
+    func testUnparseableModelReplyFallsBackToHeuristic() async throws {
         let storage = try makeStorage("modes-auto-fallback")
         defer { try? storage.reset() }
         let controller = ModeController(
             defaults: storage.defaults,
-            modelAsk: { _ in "I am not sure what to pick." },
-            relayProbe: reachableProbe())
-        XCTAssertTrue(controller.setRelayURL("http://127.0.0.1:8765"))
-        XCTAssertTrue(await waitUntil { controller.relayStatus == .reachable(version: "9.9.9") })
-
-        controller.select(.auto)
-        XCTAssertTrue(await waitUntil { !controller.isDeciding })
-        XCTAssertEqual(controller.decision?.mode, .muse)
-        XCTAssertEqual(controller.decision?.source, .heuristic)
-        XCTAssertEqual(controller.active, .muse)
-        XCTAssertFalse(controller.decision?.reason.isEmpty ?? true)
-        XCTAssertTrue(AppLog.shared.lines.contains { $0.contains("source=heuristic") })
-    }
-
-    func testHeuristicChoosesPokiWithoutReachableRelay() async throws {
-        let storage = try makeStorage("modes-auto-poki")
-        defer { try? storage.reset() }
-        let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil }, relayProbe: unreachableProbe())
+            modelAsk: { _ in "I am not sure what to pick." })
         controller.select(.auto)
         XCTAssertTrue(await waitUntil { !controller.isDeciding })
         XCTAssertEqual(controller.decision?.mode, .poki)
         XCTAssertEqual(controller.decision?.source, .heuristic)
         XCTAssertEqual(controller.active, .poki)
+        XCTAssertFalse(controller.decision?.reason.isEmpty ?? true)
+        XCTAssertFalse(controller.decision?.reason.lowercased().contains("relay") ?? true)
+        XCTAssertTrue(AppLog.shared.lines.contains { $0.contains("source=heuristic") })
+    }
 
-        XCTAssertEqual(ModeDecision.heuristic(relayConfigured: false, relayReachable: false).mode, .poki)
-        XCTAssertEqual(ModeDecision.heuristic(relayConfigured: true, relayReachable: false).mode, .poki)
-        XCTAssertEqual(ModeDecision.heuristic(relayConfigured: true, relayReachable: true).mode, .muse)
-        XCTAssertEqual(ModeDecision.heuristic(relayConfigured: false, relayReachable: true).mode, .poki)
-        XCTAssertEqual(ModeDecision.heuristic(relayConfigured: true, relayReachable: true).source, .heuristic)
+    func testHeuristicChoosesPokiWithoutAModel() {
+        let decision = ModeDecision.heuristic()
+        XCTAssertEqual(decision.mode, .poki)
+        XCTAssertEqual(decision.source, .heuristic)
+        XCTAssertFalse(decision.reason.isEmpty)
+        XCTAssertFalse(decision.reason.lowercased().contains("relay"))
     }
 
     func testStartRunsTheAutoDecisionOncePerLaunch() async throws {
@@ -147,8 +125,7 @@ final class PokimuseModesTests: XCTestCase {
             modelAsk: { _ in
                 _ = counter.bump()
                 return "{\"mode\":\"poki\",\"reason\":\"ok\"}"
-            },
-            relayProbe: unreachableProbe())
+            })
         controller.start()
         controller.start()
         XCTAssertTrue(await waitUntil { !controller.isDeciding })
@@ -166,8 +143,7 @@ final class PokimuseModesTests: XCTestCase {
             modelAsk: { _ in
                 await gate.wait()
                 return "{\"mode\":\"muse\",\"reason\":\"late\"}"
-            },
-            relayProbe: unreachableProbe())
+            })
         controller.select(.auto)
         XCTAssertTrue(controller.isDeciding)
         controller.select(.poki)
@@ -182,9 +158,9 @@ final class PokimuseModesTests: XCTestCase {
     // MARK: Parsing, privacy
 
     func testParseReadsModelJSONFromFencesAndProse() {
-        let fenced = ModeDecision.parse("```json\n{\"mode\":\"muse\",\"reason\":\"已配置 Relay，优先预览 Muse\"}\n```")
+        let fenced = ModeDecision.parse("```json\n{\"mode\":\"muse\",\"reason\":\"先预览 Muse\"}\n```")
         XCTAssertEqual(fenced?.mode, .muse)
-        XCTAssertEqual(fenced?.reason, "已配置 Relay，优先预览 Muse")
+        XCTAssertEqual(fenced?.reason, "先预览 Muse")
 
         let prose = ModeDecision.parse("好的：{\"mode\":\"Poki\",\"reason\":\"\"}")
         XCTAssertEqual(prose?.mode, .poki)
@@ -209,14 +185,15 @@ final class PokimuseModesTests: XCTestCase {
         XCTAssertLessThanOrEqual(clean.count, 61, "60 characters plus one ellipsis")
         XCTAssertFalse(clean.isEmpty)
         XCTAssertEqual(ModeDecision.sanitizeReason("   \n  "), "")
-        XCTAssertEqual(ModeDecision.sanitizeReason("Relay 已配置"), "Relay 已配置")
+        XCTAssertEqual(ModeDecision.sanitizeReason("沙箱已就绪"), "沙箱已就绪")
     }
 
     func testDecisionPromptAndBridgeCarryNoKeysOrPrivateContext() throws {
-        let prompt = ModeDecision.prompt(relayConfigured: true)
+        let prompt = ModeDecision.prompt()
         XCTAssertTrue(prompt.contains("poki"))
         XCTAssertTrue(prompt.contains("muse"))
         XCTAssertTrue(prompt.contains("JSON"))
+        XCTAssertFalse(prompt.lowercased().contains("relay"))
         XCTAssertFalse(prompt.contains("http://"))
         XCTAssertFalse(prompt.contains("https://"))
         XCTAssertFalse(prompt.contains("sk-"))
@@ -224,80 +201,12 @@ final class PokimuseModesTests: XCTestCase {
 
         let storage = try makeStorage("modes-bridge")
         defer { try? storage.reset() }
-        let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil }, relayProbe: unreachableProbe())
-        XCTAssertTrue(controller.setRelayURL("https://user:secret@muse.example.com/prefix?token=abc#frag"))
-        XCTAssertEqual(controller.relayURL, "https://muse.example.com/prefix")
-        XCTAssertFalse(controller.bridgeConfigJSON.contains("secret"))
-        XCTAssertFalse(controller.bridgeConfigJSON.contains("abc"))
-        XCTAssertFalse(controller.bridgeConfigJSON.contains("sk-"))
+        let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil })
         let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(controller.bridgeConfigJSON.utf8)) as? [String: Any])
-        XCTAssertEqual(Set(object.keys), ["app", "mode", "sandbox", "relayURL", "relayStatus", "relayPlaintextLocal"])
+        XCTAssertEqual(Set(object.keys), ["app", "mode", "sandbox"])
         XCTAssertEqual(object["app"] as? String, "pokimuse")
         XCTAssertEqual(object["mode"] as? String, "muse")
-        XCTAssertEqual(object["relayURL"] as? String, "https://muse.example.com/prefix")
-        XCTAssertEqual(object["relayPlaintextLocal"] as? Bool, false)
-    }
-
-    // MARK: Relay address policy
-
-    func testRelayAddressDefaultsToHTTPSAndRestrictsPlaintextToLocalHosts() {
-        XCTAssertEqual(RelayAddressRules.check("muse.example.com"), .valid(normalized: "https://muse.example.com", plaintextLocal: false))
-        XCTAssertEqual(RelayAddressRules.check("https://muse.example.com/"), .valid(normalized: "https://muse.example.com", plaintextLocal: false))
-        XCTAssertEqual(RelayAddressRules.check("https://muse.example.com/muse/"), .valid(normalized: "https://muse.example.com/muse", plaintextLocal: false))
-        XCTAssertEqual(RelayAddressRules.check("http://127.0.0.1:8765/"), .valid(normalized: "http://127.0.0.1:8765", plaintextLocal: true))
-        XCTAssertEqual(RelayAddressRules.check("http://localhost:8765"), .valid(normalized: "http://localhost:8765", plaintextLocal: true))
-        XCTAssertEqual(RelayAddressRules.check("http://192.168.1.20:8765/muse/"), .valid(normalized: "http://192.168.1.20:8765/muse", plaintextLocal: true))
-        XCTAssertEqual(RelayAddressRules.check("http://10.0.0.5:8765"), .valid(normalized: "http://10.0.0.5:8765", plaintextLocal: true))
-        XCTAssertEqual(RelayAddressRules.check("http://[::1]:8765"), .valid(normalized: "http://[::1]:8765", plaintextLocal: true))
-        XCTAssertEqual(RelayAddressRules.check("http://muse.local:8765"), .valid(normalized: "http://muse.local:8765", plaintextLocal: true))
-
-        XCTAssertEqual(RelayAddressRules.check("http://muse.example.com"), .invalid(.plaintextNotLocal))
-        XCTAssertEqual(RelayAddressRules.check("http://8.8.8.8:8765"), .invalid(.plaintextNotLocal))
-        XCTAssertEqual(RelayAddressRules.check("ftp://muse.example.com"), .invalid(.unsupportedScheme))
-        XCTAssertEqual(RelayAddressRules.check("file:///etc/passwd"), .invalid(.unsupportedScheme))
-        XCTAssertEqual(RelayAddressRules.check("   "), .invalid(.empty))
-        XCTAssertEqual(RelayAddressRules.check("https://"), .invalid(.malformed))
-
-        let stripped = RelayAddressRules.check("https://user:secret@muse.example.com/path?token=abc#frag")
-        XCTAssertEqual(stripped, .valid(normalized: "https://muse.example.com/path", plaintextLocal: false))
-        XCTAssertEqual(RelayAddressRules.displayLabel("https://user:secret@muse.example.com/path?token=abc#frag"), "https://muse.example.com/path")
-    }
-
-    func testRelayHealthInterpretation() {
-        let ok = RelayHealth.interpret(status: 200, data: Data("{\"ok\":true,\"version\":\"1.2.3\"}".utf8))
-        XCTAssertTrue(ok.reachable)
-        XCTAssertEqual(ok.version, "1.2.3")
-
-        XCTAssertFalse(RelayHealth.interpret(status: 200, data: Data("{\"ok\":false}".utf8)).reachable)
-        XCTAssertFalse(RelayHealth.interpret(status: 503, data: Data()).reachable)
-        XCTAssertFalse(RelayHealth.interpret(status: 200, data: Data("hello".utf8)).reachable)
-        XCTAssertFalse(RelayHealth.interpret(status: 200, data: Data("[1,2,3]".utf8)).reachable)
-    }
-
-    func testRelayProbeUpdatesStatusPersistsAndRejectsInvalidWithoutOverwriting() async throws {
-        let storage = try makeStorage("modes-relay")
-        defer { try? storage.reset() }
-        let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil }, relayProbe: reachableProbe("9.9.9"))
-        XCTAssertTrue(controller.setRelayURL("https://muse.example.com/"))
-        XCTAssertEqual(controller.relayURL, "https://muse.example.com")
-        XCTAssertEqual(storage.defaults.string(forKey: ModeController.Keys.relayURL), "https://muse.example.com")
-        XCTAssertTrue(await waitUntil { controller.relayStatus == .reachable(version: "9.9.9") })
-        XCTAssertFalse(controller.relayUsesPlaintextHTTP)
-
-        XCTAssertFalse(controller.setRelayURL("http://muse.example.com"))
-        XCTAssertEqual(controller.relayInputProblem, .plaintextNotLocal)
-        XCTAssertEqual(controller.relayURL, "https://muse.example.com", "A rejected edit keeps the saved address")
-        XCTAssertEqual(controller.relayStatus, .reachable(version: "9.9.9"))
-
-        XCTAssertTrue(controller.setRelayURL("http://127.0.0.1:8765"))
-        XCTAssertTrue(controller.relayUsesPlaintextHTTP)
-        XCTAssertNil(controller.relayInputProblem)
-        XCTAssertTrue(await waitUntil { controller.relayStatus == .reachable(version: "9.9.9") })
-
-        XCTAssertTrue(controller.setRelayURL(""))
-        XCTAssertEqual(controller.relayURL, "")
-        XCTAssertEqual(controller.relayStatus, .notConfigured)
-        XCTAssertNil(storage.defaults.string(forKey: ModeController.Keys.relayURL))
+        XCTAssertEqual(object["sandbox"] as? String, "static-preview")
     }
 
     // MARK: Bundled Muse web app

@@ -522,7 +522,7 @@ final class LiveActivityTests: XCTestCase {
     private func withSessionApp(
         _ test: (AppModel, @escaping () -> [Activity<PokiActivityAttributes>]) async throws -> Void
     ) async throws {
-        let snapshot = DefaultsSnapshot(keys: ["relayAddress", "relayEnabled", "wantsOn", ActivityController.capturePermissionKey])
+        let snapshot = DefaultsSnapshot(keys: ["wantsOn", ActivityController.capturePermissionKey])
         let setup = SetupState.load()
         let existingIDs = Set(Activity<PokiActivityAttributes>.activities.map(\.id))
         let automation = FakeAutomation()
@@ -535,7 +535,6 @@ final class LiveActivityTests: XCTestCase {
         }
         app.loopback.simulate(.working(ms: 9))
         app.setup.loopback = .proxy
-        XCTAssertTrue(app.setRelay("https://relay.invalid"))
         try await test(app) {
             Activity<PokiActivityAttributes>.activities.filter {
                 !existingIDs.contains($0.id) && ($0.activityState == .active || $0.activityState == .stale)
@@ -1090,7 +1089,7 @@ final class LiveActivityTests: XCTestCase {
     func testNonDynamicIslandApprovalIntentResolvesBeforeReturningAndSchedulesFallbackNotice() async throws {
         try await withFinishWindow(dynamicIsland: false) {
             InProcessWDA.gate.withLock { $0 = InProcessWDA.OpenGate() }
-            let snapshot = DefaultsSnapshot(keys: ["relayAddress", "relayEnabled", "wantsOn", ApprovalClassifier.modeKey])
+            let snapshot = DefaultsSnapshot(keys: ["wantsOn", ApprovalClassifier.modeKey])
             let setup = SetupState.load()
             let automation = FakeAutomation()
             // Ordinary-page Delete is allowed under ESP-1328; use a payment button so approval always triggers.
@@ -1105,7 +1104,6 @@ final class LiveActivityTests: XCTestCase {
             UserDefaults.standard.set(ApprovalClassifier.Mode.confirm.rawValue, forKey: ApprovalClassifier.modeKey)
             app.loopback.simulate(.working(ms: 9))
             app.setup.loopback = .proxy
-            XCTAssertTrue(app.setRelay("https://relay.invalid"))
             app.becameActive()
             app.startSession()
             app.wakeRunner()
@@ -1172,14 +1170,13 @@ final class LiveActivityTests: XCTestCase {
             return session
         }
         Self.runningSession?.stop()
-        let snapshot = DefaultsSnapshot(keys: ["relayAddress", "relayEnabled", "wantsOn"])
+        let snapshot = DefaultsSnapshot(keys: ["wantsOn"])
         let setup = SetupState.load()
         let existingIDs = Set(Activity<PokiActivityAttributes>.activities.map(\.id))
         let automation = FakeAutomation()
         let app = TestAppFactory.makeApp(automation: automation)
         app.loopback.simulate(.working(ms: 9))
         app.setup.loopback = .proxy
-        XCTAssertTrue(app.setRelay("https://relay.invalid"))
         app.becameActive()
         app.startSession()
         await app.chatTaskBegan()

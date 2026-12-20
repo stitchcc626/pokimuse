@@ -401,6 +401,14 @@ final class ChatModel {
     /// Muse mode is active: the chat declares and runs the built-in Linux sandbox tools.
     /// Read the app's own ModeController instance (injected in the environment), not another singleton.
     private var museActive: Bool { app.modes.active == .muse }
+    /// The tool domains fixed for the running turn in `prepareSend`: a mode switch while it runs
+    /// never widens them. It falls back to the live modes only before the first turn.
+    private var turnAccess: CrossModeAccess?
+    private var accessForTurn: CrossModeAccess {
+        turnAccess ?? CrossModeAccess(preference: app.modes.preference, active: app.modes.active)
+    }
+    /// The access the cached `loop` was built for, so another turn's tool domains never reuse it.
+    private var loopAccess: CrossModeAccess?
     /// The running Muse sandbox tool's user-facing tool_title, shown in the Muse status bar.
     private(set) var museToolTitle: String?
     private var museToolTitleToken: UUID?
@@ -758,8 +766,8 @@ final class ChatModel {
         let asking: Bool
         let images: [Data]
         let namedApps: [String]
-        /// The mode this turn was prepared in. A mode switch while it runs never widens it.
-        let museActive: Bool
+        /// The tool domains this turn was prepared with. A mode switch while it runs never widens them.
+        let access: CrossModeAccess
         let engine: Engine
         var quickRequest: QuickRequest?
     }
@@ -863,8 +871,11 @@ final class ChatModel {
                                             active: app.modes.active,
                                             text: text)
         if app.modes.preference == .auto { app.modes.applyActive(modeRoute.mode) }
-        // The turn's mode is fixed once here: a switch while it runs never widens what it may do.
+        // The turn's mode and tool domains are fixed once here: a switch while it runs never
+        // widens what it may do.
         let turnMuse = museActive
+        let access = CrossModeAccess(preference: app.modes.preference, active: app.modes.active)
+        turnAccess = access
         let routedText = ChatTurnText.modelText(modeRoute)
         let replyRequestID = replyingTo.flatMap { $0 == countedScrollQuestion ? entries.last?.countedScrollRequestID : nil }
         let previousRequest = again ? entries.last(where: { if case .you = $0.kind { true } else { false } }) : nil
@@ -938,8 +949,9 @@ final class ChatModel {
         entries.append(entry)
         let you = entry
         let message = routedText
-        // Muse never enters a Split View workspace, even when a retry still carries the old one.
-        usesSplitView = inSplitView && !turnMuse
+        // A sandbox-only turn never enters a Split View workspace, even when a retry still
+        // carries the old one; Auto and fixed Poki may.
+        usesSplitView = inSplitView && access.allowsPhoneTools
         splitViewSession = usesSplitView ? UUID().uuidString : nil
         expectedSplitViewApps = nil
         hasSplitViewRead = false
@@ -958,7 +970,7 @@ final class ChatModel {
         let runSession = sessionID
         let model = voiceModel?.model ?? ModelKeys.selectedModel
         let quickRequest = SpeedOptions.instant && kind == .poki && asking && !again && !inSplitView && !app.hasVisibleDuoCompanion
-            && !museActive && replyingTo == nil && continuation == nil && countedScroll == nil && thumbnails.isEmpty && documents.isEmpty && lastImages.isEmpty
+            && access.allowsPhoneTools && replyingTo == nil && continuation == nil && countedScroll == nil && thumbnails.isEmpty && documents.isEmpty && lastImages.isEmpty
             && !Self.direct ? QuickRequest.match(routedText) : nil
         // The first message names the chat: a few words from the chat's own model, in the background.
         if quickRequest == nil, kind == .poki, !again, entries.filter({ if case .you = $0.kind { return true }; return false }).count == 1,
@@ -975,9 +987,9 @@ final class ChatModel {
         self.taskAsks = taskAsks
         secretQuestionRefusals = 0
         let images = lastImages
-        // Muse Sandbox never opens or operates iPhone apps, so it never plans a Split View
-        // workspace, whatever app names the message contains.
-        let namedApps = chooseWorkspace && kind == .poki && app.canPlanSplitView && !turnMuse
+        // A sandbox-only turn never plans a Split View workspace, whatever app names the
+        // message contains; Auto and fixed Poki may.
+        let namedApps = chooseWorkspace && kind == .poki && app.canPlanSplitView && access.allowsPhoneTools
             ? AppIconStore.bundleIDs(namedIn: routedText) : []
         // Muse Sandbox turns start clean: a continuation line from an earlier Poki turn is never
         // carried into the model prompt or chosen as the task prompt.
@@ -988,7 +1000,8 @@ final class ChatModel {
                                                    includeMemoryAttribution: !SkillStore.shared.notes.isEmpty,
                                                    includeCountedScroll: countedScroll != nil,
                                                    includeCountedScrollReply: kind == .poki && countedScroll != nil,
-                                                   museSandbox: turnMuse)
+                                                   museSandbox: access.isSandboxOnly,
+                                                   crossMode: access.isCrossMode)
             let instructions = ChatTurnCarryover.instructionSections(museActive: turnMuse,
                                                                      context: context.text,
                                                                      restoredContext: restoredContext,
@@ -1001,7 +1014,7 @@ final class ChatModel {
             guard let client else { return nil }
             return PreparedSend(text: text, you: you, message: message, runSession: runSession, provider: provider, model: model,
                                 continuation: modelContinuation, countedScroll: countedScroll, isRetry: again,
-                                inSplitView: inSplitView, asking: taskAsks, images: images, namedApps: namedApps, museActive: turnMuse,
+                                inSplitView: inSplitView, asking: taskAsks, images: images, namedApps: namedApps, access: access,
                                 engine: .direct(client, instructions, context.notes))
         }
         guard let piModel = provider.piModel(model) else {
@@ -1011,7 +1024,7 @@ final class ChatModel {
         autoCompactContextIfNeeded(model: piModel)
         return PreparedSend(text: text, you: you, message: message, runSession: runSession, provider: provider, model: model,
                             continuation: modelContinuation, countedScroll: countedScroll, isRetry: again,
-                            inSplitView: inSplitView, asking: taskAsks, images: images, namedApps: namedApps, museActive: turnMuse,
+                            inSplitView: inSplitView, asking: taskAsks, images: images, namedApps: namedApps, access: access,
                             engine: .pi(piModel), quickRequest: quickRequest)
     }
 
@@ -1062,7 +1075,7 @@ final class ChatModel {
             let timing = ChatStepTiming(session: prepared.runSession, task: prepared.you.id)
             timing.record("task_start", "engine=pi")
             var pair: [String] = []
-            if Self.plansSplitView(museActive: prepared.museActive, inSplitView: prepared.inSplitView, namedApps: prepared.namedApps) {
+            if Self.plansSplitView(allowsPhoneTools: prepared.access.allowsPhoneTools, inSplitView: prepared.inSplitView, namedApps: prepared.namedApps) {
                 let plannedAt = ContinuousClock.now
                 let plannerTiming = ChatStepTiming(session: prepared.runSession, task: prepared.you.id, flow: "workspace")
                 let choice = await chooseSplitView(text: prepared.text, apps: prepared.namedApps, provider: prepared.provider, model: piModel,
@@ -1119,9 +1132,9 @@ final class ChatModel {
                 }
                 AppLog.shared.add("chat", "workspace planning confirmed the requested Split View apps")
             }
-            let loop = modelLoop(provider: prepared.provider, model: piModel, inSplitView: splitSession != nil, sessionID: prepared.runSession)
+            let loop = modelLoop(provider: prepared.provider, model: piModel, inSplitView: splitSession != nil, sessionID: prepared.runSession, access: prepared.access)
             let outcome: PiLoop.Outcome
-            if let request = prepared.quickRequest, splitSession == nil, !museActive, !app.drivesDuoCompanion {
+            if let request = prepared.quickRequest, splitSession == nil, prepared.access.allowsPhoneTools, !app.drivesDuoCompanion {
                 var quickHandled = false
                 var quickSucceeded = false
                 let reply: String
@@ -1197,12 +1210,13 @@ final class ChatModel {
                                                includeMemoryAttribution: includeMemoryAttribution,
                                                includeCountedScroll: includeCountedScroll,
                                                includeCountedScrollReply: includeCountedScrollReply,
-                                               museSandbox: museActive)
+                                               museSandbox: prepared.access.isSandboxOnly,
+                                               crossMode: prepared.access.isCrossMode)
         offeredMemories = context.notes
         // Connectors: the accounts used automatically and those the message mentions with @.
         // Muse Sandbox skips mentioning, preparing and declaring them entirely.
         let connectors = await ChatTurnConnectors.resolve(
-            museActive: museActive,
+            museActive: prepared.access.isSandboxOnly,
             splitSession: splitSession,
             message: prepared.message,
             mentioned: { ConnectorTools.mentioned(in: $0) },
@@ -1213,7 +1227,7 @@ final class ChatModel {
             },
             connectedNames: { MCPConnectors.shared.connected.map(\.name) })
         loop.connectorTools = connectors.tools
-        let instructions = ChatTurnCarryover.instructionSections(museActive: museActive,
+        let instructions = ChatTurnCarryover.instructionSections(museActive: prepared.access.isSandboxOnly,
                                                                  context: context.text,
                                                                  restoredContext: restoredContext,
                                                                  continuation: prepared.continuation,
@@ -1221,7 +1235,7 @@ final class ChatModel {
         let loopText = ChatTurnText.loopPrompt(for: prepared.message, picturesOnly: Self.picturesOnly)
         // Muse timeline: thinking segments are interleaved with tool command cards in real order.
         // The run token isolates this model run from stale callbacks of an earlier/restarted run.
-        let museTimeline = museActive
+        let museTimeline = prepared.access.isSandboxOnly
         if museTimeline { museRuntimeUsed = true }
         let thinkingToken = museTimeline ? MuseSandboxRuntime.shared.startThinking() : nil
         let onThinkingDelta: (@MainActor (String) -> Void)?
@@ -1409,10 +1423,15 @@ final class ChatModel {
         return .done
     }
 
-    /// True when this turn may plan a Split View workspace: a Poki turn, not already in one,
-    /// that named two apps. Muse Sandbox never opens or operates iPhone apps, so never in Muse.
+    /// True when this turn may plan a Split View workspace: a turn allowed to use the phone's
+    /// automation tools, not already in one, that named two apps. A sandbox-only turn never does.
+    nonisolated static func plansSplitView(allowsPhoneTools: Bool, inSplitView: Bool, namedApps: [String]) -> Bool {
+        allowsPhoneTools && !inSplitView && namedApps.count >= 2
+    }
+
+    /// The same decision for a caller that still describes the turn as Muse-active.
     nonisolated static func plansSplitView(museActive: Bool, inSplitView: Bool, namedApps: [String]) -> Bool {
-        !museActive && !inSplitView && namedApps.count >= 2
+        plansSplitView(allowsPhoneTools: !museActive, inSplitView: inSplitView, namedApps: namedApps)
     }
 
     private enum WorkspaceChoice { case split([String]), normal, failed(String) }
@@ -1530,14 +1549,15 @@ final class ChatModel {
         AppLocalization.text(LocalizedStringResource("Poki couldn't determine whether to use Split View. Try sending the task again."))
     }
 
-    private func modelLoop(provider: ModelProvider, model: Model, inSplitView: Bool, sessionID: String) -> PiLoop {
-        let museActive = self.museActive
+    private func modelLoop(provider: ModelProvider, model: Model, inSplitView: Bool, sessionID: String,
+                           access: CrossModeAccess) -> PiLoop {
         let changedWorkspace = loop.map { $0.inSplitView != inSplitView } ?? false
-        if let loop, loop.provider == provider, loop.model.id == model.id,
+        let sandboxToolSignature = access.allowsSandboxTools ? MuseSandboxTools.activeToolNames.joined(separator: ",") : ""
+        if let loop, loopAccess == access, loop.provider == provider, loop.model.id == model.id,
            loop.model.baseUrl == model.baseUrl, loop.model.provider == model.provider, loop.model.api == model.api,
            loop.model.reasoning == model.reasoning, loop.hasCurrentCustomBackups, loop.sessionID == sessionID,
-           !changedWorkspace, loop.museSandbox == museActive,
-           loop.museToolSignature == (museActive ? MuseSandboxTools.activeToolNames.joined(separator: ",") : "") { return loop }
+           !changedWorkspace, loop.museSandbox == access.allowsSandboxTools,
+           loop.museToolSignature == sandboxToolSignature { return loop }
         // A different workspace starts without old screen evidence. After a compaction or a restored
         // archive, the next loop starts from that seed instead of the old transcript.
         let carried: [AgentMessage]
@@ -1555,12 +1575,14 @@ final class ChatModel {
                                                    includeMemoryAttribution: true,
                                                    includeAskUser: asks && !inSplitView,
                                                    resultCardMode: .all,
-                                                   museOnly: museActive),
-                          inSplitView: inSplitView, museSandbox: museActive, carrying: carried) { [weak self] call in
+                                                   includeMuseSandbox: access.allowsSandboxTools,
+                                                   museOnly: access.isSandboxOnly),
+                          inSplitView: inSplitView, museSandbox: access.allowsSandboxTools, carrying: carried) { [weak self] call in
             guard let self else { return PokiCore.ToolAnswer(text: "Task stopped. Action not executed.", jpeg: nil, isError: true) }
             return await self.perform(call)
         }
         loop = next
+        loopAccess = access
         return next
     }
 
@@ -1911,6 +1933,7 @@ final class ChatModel {
         var stopped: Bool { runToken != token || Task.isCancelled }
         for _ in 0..<Self.maxTurns {
             let turn: ModelTurn
+            let access = accessForTurn
             let declared = Harness.toolSpecs(inSplitView: false,
                                              includeScreenHistory: HistoryCapture.agentQueryAllowed,
                                              includeMemoryAttribution: !SkillStore.shared.notes.isEmpty,
@@ -1919,7 +1942,8 @@ final class ChatModel {
                                              includePersonalContext: SensesContext.offered,
                                              includeAskUser: taskAsks,
                                              resultCardMode: taskResultCardMode,
-                                             museOnly: museActive)
+                                             includeMuseSandbox: access.allowsSandboxTools,
+                                             museOnly: access.isSandboxOnly)
             do {
                 turn = try await client.next(instructions: Harness.historyInstructions(instructions, allowed: HistoryCapture.agentQueryAllowed),
                                              tools: declared)
@@ -2046,9 +2070,10 @@ final class ChatModel {
         let taskToken = runToken
         let localTask = "\(session)#\(taskToken)"
         let args = (call.arguments.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any] ?? [:]
-        // One mode boundary before every route: while Muse Sandbox is active no Poki/phone tool
-        // runs, not even through the Split View branch below; only the Muse sandbox tools are.
-        if museActive, !MuseSandboxTools.handles(call.name) {
+        // One mode boundary before every route: a turn without the phone domain runs no
+        // Poki/phone tool, not even through the Split View branch below; only the Muse sandbox
+        // tools are. Auto keeps both domains, so it never refuses a phone tool here.
+        if !accessForTurn.allowsPhoneTools, !MuseSandboxTools.handles(call.name) {
             let names = MuseSandboxTools.activeToolNames.joined(separator: ", ")
             return PokiCore.ToolAnswer(text: "Muse Sandbox mode is active: only the Muse sandbox tools (\(names)) are available. Poki phone tools are disabled in this mode.", jpeg: nil, isError: true)
         }
@@ -2077,7 +2102,7 @@ final class ChatModel {
             }
         }
         if MuseSandboxTools.handles(call.name) {
-            guard museActive else {
+            guard accessForTurn.allowsSandboxTools else {
                 return PokiCore.ToolAnswer(text: "Muse sandbox tools are only available while Muse Sandbox mode is active.", jpeg: nil, isError: true)
             }
             museRuntimeUsed = true
@@ -2543,7 +2568,7 @@ final class ChatModel {
             updatePlan { steps in
                 for i in steps.indices where steps[i].state == .waiting { steps[i].state = .current }
             }
-        case .relay, .session, .stepIntent, .sessionNote: break
+        case .session, .stepIntent, .sessionNote: break
         }
     }
 

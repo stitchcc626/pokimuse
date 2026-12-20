@@ -1580,15 +1580,6 @@ final class Computer: @unchecked Sendable {
 
     // MARK: do
 
-    /// How long to hold for the owner: `approvalWait`, but a relay stops waiting for its caller at
-    /// `answerBy`, so the hold ends early enough for the answer (a read of the screen, and a margin)
-    /// to get there first. The request stays open: the owner approves, and the same `do` sent again runs.
-    func approvalHold(answerBy: Double?) -> Double {
-        guard let answerBy else { return config.approvalWait }
-        return max(0, min(config.approvalWait, answerBy - now() - config.readTimeout - Self.relayMargin))
-    }
-    static let relayMargin = 2.0
-
     /// What one action may take (`run` holds each to it). A launch gets 9 s; a fresh one (the app
     /// ended first, up to 6 s on its own) 14 s. A type is a tap, a wait for the focus and the keys (and
     /// a wait for a busy runner): 9 s. A wait_until gets the time it asks for (up to 10 s) plus a read:
@@ -1618,7 +1609,7 @@ final class Computer: @unchecked Sendable {
         return words.isEmpty ? nil : String(words.joined(separator: "; ").prefix(160))
     }
 
-    func act(actions: [JSON], full: Bool, finish: Bool = false, session: String? = nil, answerBy: Double? = nil, app: JSON? = nil, byOwnersVoice: Bool = false, local: Bool = false, localTask: String? = nil, intent: String? = nil, wantPicture: Bool = true, fullPicture: Bool = false, preferLightTree: Bool = false, lightLimits: SnapshotLimits = .light, verifyLaunchOnly: Bool = false, streamContinue: Bool = false, fastVoiceDirect: Bool = false, dispatchOnly: Bool = false, priorTapRefs: Bool = false, onActionSucceeded: PokiCore.ActionSucceeded?) async -> ToolResult {
+    func act(actions: [JSON], full: Bool, finish: Bool = false, session: String? = nil, app: JSON? = nil, byOwnersVoice: Bool = false, local: Bool = false, localTask: String? = nil, intent: String? = nil, wantPicture: Bool = true, fullPicture: Bool = false, preferLightTree: Bool = false, lightLimits: SnapshotLimits = .light, verifyLaunchOnly: Bool = false, streamContinue: Bool = false, fastVoiceDirect: Bool = false, dispatchOnly: Bool = false, priorTapRefs: Bool = false, onActionSucceeded: PokiCore.ActionSucceeded?) async -> ToolResult {
         return await withFastVoiceScreenState(fastVoiceDirect) {
             // Calls run one at a time (the core's gate): an approval this call asks for carries them.
             currentIntent = intent
@@ -1667,7 +1658,7 @@ final class Computer: @unchecked Sendable {
             } else {
                 actionSucceeded = onActionSucceeded
             }
-            var result = restartNote(await actNow(actions: actions, full: full, finish: fastVoiceDirect ? false : finish, session: session, answerBy: answerBy, byOwnersVoice: byOwnersVoice, local: local, localTask: localTask, wantPicture: wantPicture, fullPicture: fullPicture, preferLightTree: preferLightTree, lightLimits: lightLimits, verifyLaunchOnly: verifyLaunchOnly, streamContinue: streamContinue, fastVoiceDirect: fastVoiceDirect, dispatchOnly: dispatchOnly, priorTapRefs: priorTapRefs, onActionSucceeded: actionSucceeded))
+            var result = restartNote(await actNow(actions: actions, full: full, finish: fastVoiceDirect ? false : finish, session: session, byOwnersVoice: byOwnersVoice, local: local, localTask: localTask, wantPicture: wantPicture, fullPicture: fullPicture, preferLightTree: preferLightTree, lightLimits: lightLimits, verifyLaunchOnly: verifyLaunchOnly, streamContinue: streamContinue, fastVoiceDirect: fastVoiceDirect, dispatchOnly: dispatchOnly, priorTapRefs: priorTapRefs, onActionSucceeded: actionSucceeded))
             // An outside agent that gave no intent is reminded on every answer (the owner, Nov 21 2026).
             if !local, session != nil, intent == nil, !actions.isEmpty {
                 result.text += "\nintent missing: give every do with actions an intent, one short sentence on what it is for. The owner reads it, and without it a sensitive step always goes to them."
@@ -1855,7 +1846,7 @@ final class Computer: @unchecked Sendable {
         return result
     }
 
-    func actNow(actions: [JSON], full: Bool, finish: Bool = false, session: String? = nil, answerBy: Double? = nil, byOwnersVoice: Bool = false, local: Bool = false, localTask: String? = nil, wantPicture: Bool = true, fullPicture: Bool = false, preferLightTree: Bool = false, lightLimits: SnapshotLimits = .light, verifyLaunchOnly: Bool = false, streamContinue: Bool = false, fastVoiceDirect: Bool = false, dispatchOnly: Bool = false, priorTapRefs: Bool = false, onActionSucceeded: PokiCore.ActionSucceeded?) async -> ToolResult {
+    func actNow(actions: [JSON], full: Bool, finish: Bool = false, session: String? = nil, byOwnersVoice: Bool = false, local: Bool = false, localTask: String? = nil, wantPicture: Bool = true, fullPicture: Bool = false, preferLightTree: Bool = false, lightLimits: SnapshotLimits = .light, verifyLaunchOnly: Bool = false, streamContinue: Bool = false, fastVoiceDirect: Bool = false, dispatchOnly: Bool = false, priorTapRefs: Bool = false, onActionSucceeded: PokiCore.ActionSucceeded?) async -> ToolResult {
         let directTyping = fastVoiceDirect && actions.count == 1 && Self.isPlainTyping(actions[0])
         // A new model turn may start from the tap reply without calling look.
         // Only the same output stream can explicitly address the pre-tap list.
@@ -2079,12 +2070,12 @@ final class Computer: @unchecked Sendable {
                                            recoveredScreen: recovered)
                 // The time the owner takes is not the actions' time: the clock starts again after it.
                 let asked = now()
-                let outcome = await approvals.wait(id: approval.id, seconds: approvalHold(answerBy: answerBy))
+                let outcome = await approvals.wait(id: approval.id, seconds: config.approvalWait)
                 let waited = now() - asked
                 until += waited
                 started += waited
                 approvalWaited += waited
-                // The caller gave up while the owner was being waited for (the relay sent `cancel`): the
+                // The caller gave up while the owner was being waited for: the
                 // model will send these actions again, so nothing is sent for this call, whatever the owner does.
                 if PhoneOperationCancellation.stopped {
                     approvals.discardWorkspaceDecisions(session: workspaceSession)
@@ -2097,10 +2088,6 @@ final class Computer: @unchecked Sendable {
                 let sentFirst = at > 0 ? " Actions 1 to \(at) were sent (below)." : ""
                 let again = at > 0 ? "send action \(at + 1)\(tail.count > 1 ? " to \(actions.count)" : "") again, on their own" : "send the same actions again"
                 switch outcome {
-                case .approved? where answerBy.map({ now() + timeToFinish(tail, until: until) + Self.relayMargin > $0 }) == true:
-                    // Too late for the relay: the actions would run after it answered its caller with a 504, and
-                    // the model would send them again. The approval stays; the same actions sent again run at once.
-                    return await refusedAwaitingResend(approval, tail: tail, before: gatedAlone!, at: at, until: until, full: full, did: did, text: "not_sent from action \(at + 1): approval_required (id \(approval.id)): \(reason). The owner approved on the phone, but too late for this call to send the actions and read the screen before the relay gives up on it.\(sentFirst) The approval is kept: \(again) and they run at once (within \(Int(approvals.lifetime / 60)) minutes).")
                 case .approved?:
                     guard let grant = approvals.consumeGrant(scope: scope, workspaceSession: workspaceSession) else {
                         return await refused(until: until, full: full, did: did, text: "not_sent from action \(at + 1): approval_required (id \(approval.id)): \(reason). The approval went to another call with the same actions, so nothing was sent from this one.\(sentFirst) To run them, \(again) and ask again.")

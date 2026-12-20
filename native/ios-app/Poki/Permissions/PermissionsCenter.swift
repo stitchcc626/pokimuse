@@ -20,11 +20,6 @@ enum PermissionsLoopback: Equatable, Sendable {
     case working, checking, noAnswer, off
 }
 
-/// The relay as the Permissions page reports it (RelayStatus, without its error sentence).
-enum PermissionsRelay: Equatable, Sendable {
-    case notSet, off, connecting, online, offline
-}
-
 /// Everything the Permissions page shows, read from the app's existing state and the system's own
 /// authorization APIs. This is a read-only snapshot: no approval rule, request or setting is copied.
 struct PermissionsSnapshot: Equatable {
@@ -49,7 +44,6 @@ struct PermissionsSnapshot: Equatable {
     var localNetworkDenied: Bool = false
     var localNetworkConnected: Bool = false
     var loopback: PermissionsLoopback = .off
-    var relay: PermissionsRelay = .notSet
 }
 
 // MARK: - Model
@@ -58,7 +52,7 @@ struct PermissionsSnapshot: Equatable {
 enum PermissionsItemID: String, CaseIterable, Equatable, Sendable {
     case approvals, automation, screenHistory
     case notifications, microphone, speechRecognition, camera, photosAdd, photosLibrary
-    case localNetwork, loopback, relay
+    case localNetwork, loopback
     case filesSandbox, backgroundRefresh, location
 }
 
@@ -122,7 +116,7 @@ enum PermissionsCatalog {
                 id: "network",
                 title: "Local Network & Connection",
                 footer: "iOS has no API that reports Local Network access. Poki shows Not Authorized only when its Mac connection probe is refused, and Authorized when its local connection works.",
-                items: [localNetwork(snapshot), loopback(snapshot), relay(snapshot)]
+                items: [localNetwork(snapshot), loopback(snapshot)]
             ),
             PermissionsSection(
                 id: "files",
@@ -339,44 +333,6 @@ enum PermissionsCatalog {
             statusWord: word,
             tone: tone,
             action: .appRoute(.connection)
-        )
-    }
-
-    static func relay(_ s: PermissionsSnapshot) -> PermissionItem {
-        let word: String
-        let tone: PermissionTone
-        let detail: LocalizedStringResource
-        switch s.relay {
-        case .notSet:
-            word = AppLocalization.text(LocalizedStringResource("Not Set"))
-            tone = .neutral
-            detail = "No relay address is set. Outside agents cannot reach this iPhone yet."
-        case .off:
-            word = AppLocalization.text(LocalizedStringResource("Off"))
-            tone = .neutral
-            detail = "The relay is off. Outside agents cannot reach this iPhone."
-        case .connecting:
-            word = AppLocalization.text(LocalizedStringResource("Connecting"))
-            tone = .neutral
-            detail = "Connecting to your relay."
-        case .online:
-            word = AppLocalization.text(LocalizedStringResource("Online"))
-            tone = .ok
-            detail = "Outside agents can reach this iPhone through your relay."
-        case .offline:
-            word = AppLocalization.text(LocalizedStringResource("Offline"))
-            tone = .blocked
-            detail = "The relay is offline. Check the relay address and this iPhone’s connection."
-        }
-        return PermissionItem(
-            id: .relay,
-            symbol: "antenna.radiowaves.left.and.right",
-            title: "Relay",
-            detail: AppLocalization.text(detail),
-            access: nil,
-            statusWord: word,
-            tone: tone,
-            action: .appRoute(.agents)
         )
     }
 

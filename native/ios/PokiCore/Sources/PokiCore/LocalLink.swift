@@ -1,12 +1,39 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// One WebSocket connection: text messages only (frames are JSON, the keepalive is "ping"/"pong").
+public protocol WebSocketConnection: Sendable {
+    func send(_ text: String) async throws
+    func receive() async throws -> String
+    func close(code: Int, reason: String)
+}
+
+/// RFC 4648 base32, lowercase, no padding: the label of a public key.
+public func base32(_ data: Data) -> String {
+    let alphabet = Array("abcdefghijklmnopqrstuvwxyz234567")
+    var out = "", buffer = 0, bits = 0
+    for byte in data {
+        buffer = (buffer << 8) | Int(byte)
+        bits += 8
+        while bits >= 5 {
+            out.append(alphabet[(buffer >> (bits - 5)) & 31])
+            bits -= 5
+        }
+        buffer &= (1 << bits) - 1
+    }
+    if bits > 0 { out.append(alphabet[(buffer << (5 - bits)) & 31]) }
+    return out
+}
 
 /// Local frames, v1 (docs/ios-core.md, "Local frames, v1"; issue #609): Poki Setup's poki-mcp on a
-/// computer talks to the phone without the relay, over the USB cable (usbmuxd forwards a TCP port, as
-/// iproxy does) or over Wi-Fi (the app's Bonjour service, `_poki._tcp`). The frames after the
-/// handshake are the relay's own (`req`, `res`, `cancel`, `ping`/`pong`), so one MCP server answers
-/// both ways. The phone is the listener here, so the handshake runs the other way round: the phone
-/// sends a challenge, the computer signs it with its own Ed25519 key (made once by Poki Setup), and
-/// the phone signs the computer's nonce back with its relay key, so each side knows the other.
+/// computer talks to the phone over the USB cable (usbmuxd forwards a TCP port, as iproxy does) or
+/// over Wi-Fi (the app's Bonjour service, `_poki._tcp`). The frames after the handshake are the MCP
+/// server's own (`req`, `res`, `cancel`, `ping`/`pong`). The phone is the listener here, so the
+/// handshake runs the other way round: the phone sends a challenge, the computer signs it with its
+/// own Ed25519 key (made once by Poki Setup), and the phone signs the computer's nonce back with its
+/// own key, so each side knows the other.
 ///
 /// A computer the owner has not allowed yet waits for their OK on the phone, once; after that its key
 /// is remembered and it connects without a prompt. Nothing is answered before the handshake ends.
@@ -26,7 +53,7 @@ public struct LocalClient: Sendable, Equatable {
     public var transport: LocalTransport
     /// What the owner sees when asked: "ZhehanZ's MacBook Pro over USB".
     public var describe: String { "\(name) over \(transport == .usb ? "USB" : "Wi-Fi")" }
-    /// The connector this computer's calls go through (where a relay request has its secret's hash).
+    /// The connector this computer's calls go through.
     public var connector: String { "local:\(id)" }
 }
 
@@ -192,7 +219,7 @@ final class LocalLink: @unchecked Sendable {
 }
 
 extension PokiCore {
-    /// Which way a request came: "usb" or "wifi" for a local link, absent for the relay.
+    /// Which way a request came: "usb" or "wifi" for a local link.
     public static let transportHeader = "x-poki-transport"
 
     /// Serves one connection the app's listener accepted (a TCP connection on the local port, framed

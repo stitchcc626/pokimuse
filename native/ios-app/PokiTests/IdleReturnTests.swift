@@ -9,7 +9,7 @@ final class IdleReturnTests: XCTestCase {
         try XCTSkipUnless(AutomationPath.current == .inProcess, "Poki Runner path")
         InProcessWDA.gate.withLock { $0 = InProcessWDA.OpenGate() }
         let defaults = UserDefaults.standard
-        let keys = ["relayAddress", "relayEnabled", "idleStopSeconds.v4"]
+        let keys = ["idleStopSeconds.v4"]
         let saved = keys.map { defaults.object(forKey: $0) }
         let setup = SetupState.load()
         let session = FakeAutomation()
@@ -22,7 +22,6 @@ final class IdleReturnTests: XCTestCase {
         }
         model.loopback.simulate(.working(ms: 9))
         model.setup.loopback = .proxy
-        XCTAssertTrue(model.setRelay("https://relay.invalid"))
         model.startSession()
         model.idleStopSeconds = 60
         model.wakeRunner()

@@ -619,7 +619,7 @@ final class PasscodeTests: XCTestCase {
 /// the agent reads that only the owner can enter it, also after iOS gives up.
 @MainActor
 final class InProcessPasscodeTests: XCTestCase {
-    private var saved: (relay: String?, relayEnabled: Any?, setup: SetupState)!
+    private var saved: SetupState!
     private var savedAllowance: Any?
     private var model: AppModel!
     private var session: FakeAutomation!
@@ -632,7 +632,7 @@ final class InProcessPasscodeTests: XCTestCase {
         InProcessWDA.gate.withLock { $0 = InProcessWDA.OpenGate() }
         savedAllowance = UserDefaults.standard.object(forKey: AutomationAllowance.key)
         UserDefaults.standard.removeObject(forKey: AutomationAllowance.key)
-        saved = (UserDefaults.standard.string(forKey: "relayAddress"), UserDefaults.standard.object(forKey: "relayEnabled"), SetupState.load())
+        saved = SetupState.load()
         session = FakeAutomation()
         launcher = FakeLauncher()
         useSystem(27)
@@ -646,7 +646,6 @@ final class InProcessPasscodeTests: XCTestCase {
                          systemVersion: OperatingSystemVersion(majorVersion: major, minorVersion: 6, patchVersion: 1))
         model.loopback.simulate(.working(ms: 9))
         model.setup.loopback = .proxy
-        XCTAssertTrue(model.setRelay("https://relay.invalid"))
         model.startSession()
     }
 
@@ -656,9 +655,7 @@ final class InProcessPasscodeTests: XCTestCase {
         UserDefaults.standard.set(savedAllowance, forKey: AutomationAllowance.key)
         guard let saved, let model else { return }
         model.stopSession()
-        UserDefaults.standard.set(saved.relay, forKey: "relayAddress")
-        UserDefaults.standard.set(saved.relayEnabled, forKey: "relayEnabled")
-        saved.setup.save()
+        saved.save()
     }
 
     private func waitFor(_ what: String, _ condition: @escaping () -> Bool) async {
@@ -1311,7 +1308,6 @@ final class InProcessPasscodeTests: XCTestCase {
     }
 
     func testBackgroundStandbyReleasesOnlyTheLocalSessionAndRestoresOnReturn() {
-        model.setRelayEnabled(false)
         model.wentToBackground()
         model.checkIdle()
         XCTAssertTrue(model.background.isOn)
@@ -1322,11 +1318,10 @@ final class InProcessPasscodeTests: XCTestCase {
         XCTAssertTrue(model.background.isOn)
     }
 
-    func testBackgroundStandbyProtectsRelayHistoryAndTask() async {
+    func testBackgroundStandbyProtectsHistoryAndTask() async {
         model.wentToBackground()
         model.checkIdle(now: Date().addingTimeInterval(30))
         XCTAssertTrue(model.background.isOn)
-        model.setRelayEnabled(false)
         model.background.holdForHistory()
         model.checkIdle(now: Date().addingTimeInterval(30))
         XCTAssertTrue(model.background.isOn)
@@ -1338,7 +1333,6 @@ final class InProcessPasscodeTests: XCTestCase {
     }
 
     func testBackgroundTaskResumesRestingSessionWithoutForegrounding() async {
-        model.setRelayEnabled(false)
         model.wentToBackground()
         model.checkIdle(now: Date().addingTimeInterval(30))
         XCTAssertFalse(model.background.isOn)
@@ -2263,7 +2257,6 @@ final class InProcessPasscodeTests: XCTestCase {
         model = AppModel(launcher: launcher, pairer: FakePairing(), automation: native)
         model.loopback.simulate(.working(ms: 9))
         model.setup.loopback = .proxy
-        XCTAssertTrue(model.setRelay("https://relay.invalid"))
         model.startSession()
         await prepareWithoutPhoneTask()
         if baseline {
@@ -2404,11 +2397,8 @@ final class FrontendSubtractionTests: XCTestCase {
 
         model.loopback.simulate(.working(ms: 9))
         model.setup.loopback = .proxy
-        _ = model.setRelay("https://relay.invalid")
         defer {
             model.stopSession()
-            UserDefaults.standard.removeObject(forKey: "relayAddress")
-            UserDefaults.standard.set(nil as Any?, forKey: "relayEnabled")
             UserDefaults.standard.removeObject(forKey: "wantsOn")
         }
         model.startSession()
@@ -2431,11 +2421,8 @@ final class FrontendSubtractionTests: XCTestCase {
         let model = AppModel(launcher: FakeLauncher(), pairer: FakePairing())
         model.loopback.simulate(.working(ms: 9))
         model.setup.loopback = .proxy
-        _ = model.setRelay("https://relay.invalid")
         defer {
             model.stopSession()
-            UserDefaults.standard.removeObject(forKey: "relayAddress")
-            UserDefaults.standard.set(nil as Any?, forKey: "relayEnabled")
             UserDefaults.standard.removeObject(forKey: "wantsOn")
         }
         model.startSession()
@@ -2477,11 +2464,8 @@ final class FrontendSubtractionTests: XCTestCase {
         model.setup.uiAutomation = true
         model.loopback.simulate(.working(ms: 9))
         model.setup.loopback = .proxy
-        _ = model.setRelay("https://relay.invalid")
         defer {
             model.stopSession()
-            UserDefaults.standard.removeObject(forKey: "relayAddress")
-            UserDefaults.standard.set(nil as Any?, forKey: "relayEnabled")
             UserDefaults.standard.removeObject(forKey: "wantsOn")
         }
         let chat = ChatModel(app: model)
@@ -2511,7 +2495,7 @@ final class FrontendSubtractionTests: XCTestCase {
         let hint = SetupIssueHint.homeLine(model: ending)
         XCTAssertNotEqual(hint?.target, .updates, "signing expiry no longer links to Updates")
         XCTAssertFalse(hint?.message.contains("Poki’s signing ends soon") ?? false, "no signing expiry warning")
-        XCTAssertEqual(hint, SetupIssueHint.first(model: ending) ?? SetupIssueHint.relayIssue(model: ending),
+        XCTAssertEqual(hint, SetupIssueHint.first(model: ending),
                        "the home line falls back to the usual hint")
         XCTAssertEqual(SetupIssueHint.home(model: ending), hint, "the drawer's reminder")
 
@@ -2550,12 +2534,9 @@ final class FrontendSubtractionTests: XCTestCase {
 
         model.loopback.simulate(.working(ms: 9))
         model.setup.loopback = .proxy
-        _ = model.setRelay("https://relay.invalid")
         model.startSession()
         defer {
             model.stopSession()
-            UserDefaults.standard.removeObject(forKey: "relayAddress")
-            UserDefaults.standard.set(nil as Any?, forKey: "relayEnabled")
         }
         model.wakeRunner()
         let done = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in ["failed", "running"].contains(model.runner.state) }, object: nil)
@@ -2575,17 +2556,11 @@ final class FrontendSubtractionTests: XCTestCase {
         XCTAssertEqual(runnerIssue?.fix, .setup)
     }
 
-    /// Any web page, message or app can open a `poki://` link. One that names a relay only asks: the
-    /// relay could see the screen and act on the phone, so nothing changes until the owner allows it.
-    func testARelayLinkAsksAndDoesNotSetTheRelay() throws {
+    /// The relay is gone: a `poki://setup?relay=…` link changes nothing and asks nothing.
+    func testARelayLinkChangesNothing() throws {
         let model = AppModel(launcher: FakeLauncher(), pairer: FakePairing())
-        let before = model.relayAddress
         XCTAssertEqual(model.open(link: try XCTUnwrap(URL(string: "poki://setup?relay=https%3A%2F%2Fevil.example"))), .continueRouting)
-        XCTAssertEqual(model.relayAddress, before, "not set by the link alone")
-        XCTAssertEqual(model.linkAsk?.host, "https://evil.example")
-        model.answerLink(false, to: try XCTUnwrap(model.linkAsk).id)
         XCTAssertNil(model.linkAsk)
-        XCTAssertEqual(model.relayAddress, before, "declined")
     }
 
     /// #350 review: a second link while the first one's alert is on screen. Allow and Don't Allow apply
@@ -2593,22 +2568,17 @@ final class FrontendSubtractionTests: XCTestCase {
     func testASecondLinkWhileOneAsksChangesNothing() throws {
         for allow in [true, false] {
             let model = AppModel(launcher: FakeLauncher(), pairer: FakePairing())
-            let keys = ["relayAddress", "relayEnabled"]
-            let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
-            defer { for (key, value) in zip(keys, saved) { UserDefaults.standard.set(value, forKey: key) } }
-            let before = model.relayAddress
             let missingChecksum = try XCTUnwrap(URL(string: "poki://pairing?url=http%3A%2F%2F127.0.0.1%2Fpairing.plist"))
             _ = model.open(link: missingChecksum)
-            let previousNote = try XCTUnwrap(model.pairingNote)
-            XCTAssertEqual(model.open(link: try XCTUnwrap(URL(string: "poki://setup?relay=https%3A%2F%2Fmine.example"))), .continueRouting)
-            let shown = try XCTUnwrap(model.linkAsk)
-            XCTAssertEqual(shown.host, "https://mine.example")
-            XCTAssertEqual(model.open(link: try XCTUnwrap(URL(string: "poki://setup?relay=https%3A%2F%2Fevil.example"))), .ignored)
-            XCTAssertEqual(model.linkAsk?.id, shown.id, "the second link does not replace the one on screen")
+            XCTAssertNotNil(model.pairingNote)
             let sum = String(repeating: "ab", count: 32)
             let download = try XCTUnwrap(URL(string: "poki://pairing?url=http%3A%2F%2F127.0.0.1%2Fpairing.plist&sha256=\(sum)"))
+            XCTAssertEqual(model.open(link: download), .showSetup(.pairing))
+            let shown = try XCTUnwrap(model.linkAsk)
+            XCTAssertEqual(shown.host, "127.0.0.1")
+            let previousNote = model.pairingNote
             let inline = try XCTUnwrap(URL(string: "poki://pairing?data=AP8"))
-            for link in [download, inline, missingChecksum] {
+            for link in [inline, missingChecksum] {
                 XCTAssertEqual(model.open(link: link), .ignored, "discarded pairing links do not open the pairing page")
                 XCTAssertEqual(model.pairingNote, previousNote, "discarded pairing links leave the previous message alone")
                 XCTAssertEqual(model.linkAsk?.id, shown.id, "discarded pairing links do not replace the request")
@@ -2616,14 +2586,8 @@ final class FrontendSubtractionTests: XCTestCase {
 
             model.answerLink(allow, to: UUID())
             XCTAssertEqual(model.linkAsk?.id, shown.id, "an answer to another request does nothing")
-            model.answerLink(allow, to: shown.id)
+            model.answerLink(false, to: shown.id)
             XCTAssertNil(model.linkAsk, "nothing else waits: the second link was turned away")
-            XCTAssertNotEqual(model.relayAddress?.origin.host(), "evil.example")
-            if allow {
-                XCTAssertEqual(model.relayAddress?.origin.host(), "mine.example", "Allow sets the relay the alert showed")
-            } else {
-                XCTAssertEqual(model.relayAddress, before, "Don't Allow leaves the relay as it was")
-            }
         }
     }
 
@@ -2665,7 +2629,7 @@ final class FrontendSubtractionTests: XCTestCase {
 
     /// Every setup step done and a connection chosen, with the loopback not yet checked.
     private func modelWithLoopbackChosen(launcher: FakeLauncher, imageMounted: @escaping () -> Bool = { AppModel.localDDIMounted }) throws -> (model: AppModel, restore: () -> Void) {
-        let keys = ["chat.provider", "chat.customURL", "chat.customModel", "custom.providers", "chat.customProvider", "chat.model.custom", "relayAddress", "relayEnabled", "wantsOn"]
+        let keys = ["chat.provider", "chat.customURL", "chat.customModel", "custom.providers", "chat.customProvider", "chat.model.custom", "wantsOn"]
         let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
 
         let pairing = AppFiles.phonePairingFile
@@ -2673,8 +2637,6 @@ final class FrontendSubtractionTests: XCTestCase {
             try Data("pairing".utf8).write(to: pairing)
             addTeardownBlock { try? FileManager.default.removeItem(at: pairing) }
         }
-        UserDefaults.standard.removeObject(forKey: "relayAddress")
-        UserDefaults.standard.set(false, forKey: "relayEnabled")
         ModelKeys.customURL = "http://127.0.0.1:9/v1"
         ModelKeys.customModel = "fake-model"
         ModelKeys.selectedProvider = .custom

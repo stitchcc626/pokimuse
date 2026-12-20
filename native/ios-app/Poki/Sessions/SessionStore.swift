@@ -22,10 +22,10 @@ struct SavedSession: Codable, Identifiable, Equatable {
     /// The owner's own name for it (Rename), and the short name Poki's chat model gave it.
     var customName: String? = nil
     var autoName: String? = nil
-    /// sha256 of the connector secret an outside agent's session came through (the relay says).
+    /// The connector an outside agent's session came through (a local link names it).
     var connector: String? = nil
     /// The computer an outside agent's session came from (Poki MCP on a Mac, issue #609); nil for an
-    /// agent through the relay alone.
+    /// agent that reached Poki without a computer hello.
     var computer: ClientComputer? = nil
     /// When it was archived: out of the conversations list, in Settings > Conversations, every line kept.
     var archived: Date? = nil
@@ -912,29 +912,6 @@ final class SessionStore {
         put(session)
     }
 
-    /// Outside agents' sessions that came through a connector, newest first. The relay names the
-    /// connector of each request (the sha256 of its secret); a hand-off belongs to the connector of
-    /// the agent session that asked. Sessions from before the relay said fall back to a name match
-    /// ("Claude" and "Claude Code"), or with a single connector, all of them.
-    func sessions(for connector: ConnectorSecret, among all: [ConnectorSecret]) -> [SavedSession] {
-        let outside = ordered.filter { $0.kind == .agent || $0.kind == .handoff }
-        let hash = connector.hash
-        let name = connector.name.lowercased()
-        return outside.filter { session in
-            if let known = connectorHash(of: session) { return known == hash }
-            if all.count <= 1 { return true }
-            let client = (session.client ?? "").lowercased()
-            return !client.isEmpty && (client.contains(name) || name.contains(client))
-        }
-    }
-
-    private func connectorHash(of session: SavedSession) -> String? {
-        if let connector = session.connector { return connector }
-        guard session.kind == .handoff, let range = session.id.range(of: "-ask-") else { return nil }
-        let agent = String(session.id[..<range.lowerBound])
-        return connectors[agent] ?? self.session(agent)?.connector
-    }
-
     /// The owner's name for a session; empty goes back to the automatic one.
     func rename(_ id: String, to name: String) {
         guard var session = session(id) else { return }
@@ -1079,7 +1056,7 @@ final class SessionStore {
             }
         case .sessionNote(let id?, let text):
             update(agent: id) { session in session.entries.append(ChatEntry(.poki(text))) }
-        case .stepIntent(nil, _), .sessionNote(nil, _), .relay, .handoffEnded: break
+        case .stepIntent(nil, _), .sessionNote(nil, _), .handoffEnded: break
         }
     }
 

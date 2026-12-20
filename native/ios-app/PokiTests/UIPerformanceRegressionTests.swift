@@ -187,36 +187,13 @@ final class UIPerformanceRegressionTests: XCTestCase {
         XCTAssertTrue(receivedOnMainThread, "ModelKeys.changed must post on the main thread")
     }
 
-    func testDeferredRelayIdentityLoadsOffMainThreadAndResolvesWaiters() async throws {
-        let fixture = try IsolatedTestStorage(prefix: "relay-deferred")
-        isolatedStorage = fixture
-        let store = fixture.storage
-
-        let eager = RelayIdentity(storage: store, deferLoad: false)
-        let added = eager.addSecret(name: "Test Client")
-        let expectedLabel = eager.label
-        XCTAssertFalse(expectedLabel.isEmpty)
-
-        // Wait briefly for the async Keychain save from addSecret to flush on RelayIdentity's serial queue.
-        let flushed = RelayIdentity(storage: store, deferLoad: true)
-        let loaded = expectation(description: "deferred RelayIdentity finished loading")
-        flushed.onLoaded = { loaded.fulfill() }
-        await flushed.waitUntilLoaded()
-        await fulfillment(of: [loaded], timeout: 2)
-
-        XCTAssertTrue(flushed.isLoaded)
-        XCTAssertEqual(flushed.label, expectedLabel)
-        XCTAssertNotNil(flushed.signingKey)
-        XCTAssertEqual(flushed.secrets.map(\.secret), [added.secret])
-    }
-
     func testSettingsVaultLaunchRestoreSkipsSyncKeychainOnWarmContainer() throws {
         let suite = "poki.vault.launch.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let savedPlist = try PropertyListSerialization.data(
-            fromPropertyList: ["relayEnabled": false],
+            fromPropertyList: ["wantsOn": false],
             format: .binary,
             options: 0
         )
@@ -230,7 +207,7 @@ final class UIPerformanceRegressionTests: XCTestCase {
             write: { _ in }
         )
         XCTAssertEqual(syncReads, 1, "Fresh container must restore synchronously before defaults are read")
-        XCTAssertEqual(defaults.object(forKey: "relayEnabled") as? Bool, false)
+        XCTAssertEqual(defaults.object(forKey: "wantsOn") as? Bool, false)
 
         let bgDone = expectation(description: "warm launch mirrors off the main thread")
         var warmSyncReads = 0
@@ -349,7 +326,7 @@ final class UIPerformanceRegressionTests: XCTestCase {
         let initialBackup = try PropertyListSerialization.data(
             fromPropertyList: [
                 "appearance": "light",
-                "relayEnabled": false,
+                "wantsOn": false,
                 "voice.mode": "fast"
             ],
             format: .binary,
@@ -385,7 +362,7 @@ final class UIPerformanceRegressionTests: XCTestCase {
         XCTAssertEqual(state.syncReads, 1)
         XCTAssertEqual(state.writeCount, 0, "Failed read must never overwrite Keychain backup")
         XCTAssertEqual(defaults.string(forKey: "appearance"), "dark", "Existing local value must be preserved")
-        XCTAssertNil(defaults.object(forKey: "relayEnabled"))
+        XCTAssertNil(defaults.object(forKey: "wantsOn"))
         XCTAssertEqual(state.storedBackup, initialBackup)
 
         // 2. Corrupt/unreadable bytes must also keep container unmarked and preserve original backup bytes.
@@ -400,12 +377,12 @@ final class UIPerformanceRegressionTests: XCTestCase {
         SettingsVault.restoreAtLaunch(defaults: defaults, read: read, write: write)
         XCTAssertEqual(state.syncReads, 3)
         XCTAssertEqual(defaults.string(forKey: "appearance"), "dark", "Local setting must win over backup")
-        XCTAssertEqual(defaults.object(forKey: "relayEnabled") as? Bool, false, "Missing Keychain setting must be restored on retry")
+        XCTAssertEqual(defaults.object(forKey: "wantsOn") as? Bool, false, "Missing Keychain setting must be restored on retry")
         XCTAssertEqual(defaults.string(forKey: "voice.mode"), "fast", "Missing prefixed Keychain setting must be restored on retry")
         XCTAssertEqual(state.writeCount, 1, "Merged settings must be backed up once after successful restore")
         let merged = try XCTUnwrap(PropertyListSerialization.propertyList(from: state.storedBackup, format: nil) as? [String: Any])
         XCTAssertEqual(merged["appearance"] as? String, "dark")
-        XCTAssertEqual(merged["relayEnabled"] as? Bool, false)
+        XCTAssertEqual(merged["wantsOn"] as? Bool, false)
         XCTAssertEqual(merged["voice.mode"] as? String, "fast")
 
         // 4. Subsequent launch sees completed flag and skips synchronous main-thread Keychain read.

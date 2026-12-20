@@ -287,7 +287,6 @@ final class LoopbackRecoveryTests: XCTestCase {
                              imageMounted: { false }, storage: storage.storage)
         defer { model.stopSession(); model.loopback.pause() }
         model.setup.loopback = .proxy
-        XCTAssertTrue(model.setRelay("https://relay.invalid"))
         model.startSession()
         model.prepareForTask()
         XCTAssertFalse(model.runnerPaused)

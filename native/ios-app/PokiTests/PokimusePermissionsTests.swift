@@ -141,7 +141,7 @@ final class PokimusePermissionsTests: XCTestCase {
             }
         }
         // Poki's own modes and the explanation rows are not four-state permissions.
-        for id in [PermissionsItemID.approvals, .automation, .screenHistory, .loopback, .relay, .filesSandbox] {
+        for id in [PermissionsItemID.approvals, .automation, .screenHistory, .loopback, .filesSandbox] {
             XCTAssertNil(try row(id, PermissionsSnapshot()).access, "\(id) should not claim a system access state")
         }
     }
@@ -216,7 +216,6 @@ final class PokimusePermissionsTests: XCTestCase {
         XCTAssertEqual(try row(.backgroundRefresh, snapshot).action, .systemSettings)
         XCTAssertEqual(try row(.localNetwork, snapshot).action, .appRoute(.mac))
         XCTAssertEqual(try row(.loopback, snapshot).action, .appRoute(.connection))
-        XCTAssertEqual(try row(.relay, snapshot).action, .appRoute(.agents))
         XCTAssertEqual(try row(.filesSandbox, snapshot).action, .none)
     }
 
@@ -242,22 +241,6 @@ final class PokimusePermissionsTests: XCTestCase {
         XCTAssertEqual(try row(.location, snapshot).access, .denied)
         snapshot.location = .authorizedAlways
         XCTAssertEqual(try row(.location, snapshot).access, .authorized)
-    }
-
-    func testRelayRowStates() throws {
-        var snapshot = PermissionsSnapshot()
-        snapshot.relay = .notSet
-        XCTAssertEqual(try row(.relay, snapshot).statusWord, AppLocalization.text(LocalizedStringResource("Not Set")))
-        snapshot.relay = .off
-        XCTAssertEqual(try row(.relay, snapshot).statusWord, AppLocalization.text(LocalizedStringResource("Off")))
-        snapshot.relay = .connecting
-        XCTAssertEqual(try row(.relay, snapshot).statusWord, AppLocalization.text(LocalizedStringResource("Connecting")))
-        snapshot.relay = .online
-        XCTAssertEqual(try row(.relay, snapshot).statusWord, AppLocalization.text(LocalizedStringResource("Online")))
-        XCTAssertEqual(try row(.relay, snapshot).tone, .ok)
-        snapshot.relay = .offline
-        XCTAssertEqual(try row(.relay, snapshot).statusWord, AppLocalization.text(LocalizedStringResource("Offline")))
-        XCTAssertEqual(try row(.relay, snapshot).tone, .blocked)
     }
 
     func testLoopbackRowStates() throws {

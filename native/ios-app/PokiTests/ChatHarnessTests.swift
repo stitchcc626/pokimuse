@@ -723,7 +723,6 @@ final class ChatHarnessTests: XCTestCase {
         let savedSetup = SetupState.load()
         let defaults = UserDefaults.standard
         let savedWantsOn = defaults.object(forKey: "wantsOn")
-        let savedRelayEnabled = defaults.object(forKey: "relayEnabled")
         let existingActivities = Set(Activity<PokiActivityAttributes>.activities.map(\.id))
         defer {
             server.release()
@@ -731,11 +730,9 @@ final class ChatHarnessTests: XCTestCase {
             app.stopSession()
             savedSetup.save()
             defaults.set(savedWantsOn, forKey: "wantsOn")
-            defaults.set(savedRelayEnabled, forKey: "relayEnabled")
         }
         app.loopback.simulate(.working(ms: 9))
         app.setup.loopback = .proxy
-        app.setRelayEnabled(false)
         app.startSession()
         XCTAssertTrue(app.sessionOn)
         chat.newConversation()
@@ -834,7 +831,6 @@ final class ChatHarnessTests: XCTestCase {
         let savedSetup = SetupState.load()
         let defaults = UserDefaults.standard
         let savedWantsOn = defaults.object(forKey: "wantsOn")
-        let savedRelayEnabled = defaults.object(forKey: "relayEnabled")
         let chat = chat(on: server, transport: transport, automation: FakeAutomation())
         let app = try XCTUnwrap(self.app)
         defer {
@@ -842,11 +838,9 @@ final class ChatHarnessTests: XCTestCase {
             app.stopSession()
             savedSetup.save()
             defaults.set(savedWantsOn, forKey: "wantsOn")
-            defaults.set(savedRelayEnabled, forKey: "relayEnabled")
         }
         app.loopback.simulate(.working(ms: 9))
         app.setup.loopback = .proxy
-        app.setRelayEnabled(false)
         app.startSession()
         XCTAssertTrue(app.sessionOn)
         // The in-process probe supplies the test transport, so no external runner needs to wake.

@@ -147,8 +147,7 @@ final class ModeRoutingTests: XCTestCase {
         let storage = try IsolatedTestStorage(prefix: "mode-routing")
         defer { try? storage.reset() }
         storage.defaults.set(PokiMode.auto.rawValue, forKey: ModeController.Keys.preference)
-        let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil },
-                                        relayProbe: { _ in RelayProbeOutcome(reachable: false, version: nil, detail: "offline") })
+        let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil })
         XCTAssertEqual(controller.preference, .auto)
         XCTAssertEqual(controller.active, .poki)
 
@@ -171,8 +170,7 @@ final class ModeRoutingTests: XCTestCase {
     func testApplyActiveIsIgnoredOutsideAuto() throws {
         let storage = try IsolatedTestStorage(prefix: "mode-routing-fixed")
         defer { try? storage.reset() }
-        let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil },
-                                        relayProbe: { _ in RelayProbeOutcome(reachable: false, version: nil, detail: "offline") })
+        let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil })
         controller.select(.muse)
         let logStart = AppLog.shared.lines.count
         controller.applyActive(.poki)

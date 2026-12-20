@@ -1,6 +1,6 @@
 // ModeModels.swift — pokimuse
 // Shared value types for the three home modes (Poki automation, Muse sandbox, Auto),
-// the auto-mode decision parsing and redaction, and the relay address rules.
+// the auto-mode decision parsing and redaction.
 // Nothing here stores credentials, API keys, or prompt text.
 import Foundation
 
@@ -184,57 +184,36 @@ struct ModeDecision: Codable, Equatable, Sendable {
     }
 
     /// Used when the model is not configured, fails, or returns something unparseable.
-    /// Deterministic and explainable: a reachable relay means Muse is usable now; otherwise
-    /// Poki automation is the safe default because it is the complete existing experience.
-    static func heuristic(relayConfigured: Bool, relayReachable: Bool) -> ModeDecision {
-        if relayConfigured, relayReachable {
-            return ModeDecision(
-                mode: .muse,
-                reason: ModeCopy.text(
-                    en: "Model unavailable; the configured relay is reachable, so Muse Sandbox is chosen.",
-                    zhHans: "模型不可用；Relay 已配置且可连通，回退选择 Muse 沙箱。",
-                    zhHant: "模型不可用；Relay 已設定且可連通，回退選擇 Muse 沙箱。"),
-                source: .heuristic, decidedAt: .now)
-        }
-        if !relayConfigured {
-            return ModeDecision(
-                mode: .poki,
-                reason: ModeCopy.text(
-                    en: "Model unavailable; no relay is configured, so Poki Automation is chosen.",
-                    zhHans: "模型不可用；尚未配置 Relay，回退选择 Poki 自动化。",
-                    zhHant: "模型不可用；尚未設定 Relay，回退選擇 Poki 自動化。"),
-                source: .heuristic, decidedAt: .now)
-        }
-        return ModeDecision(
+    /// Deterministic and explainable: Poki automation is the safe default because it is the
+    /// complete existing experience.
+    static func heuristic() -> ModeDecision {
+        ModeDecision(
             mode: .poki,
             reason: ModeCopy.text(
-                en: "Model unavailable; the relay is unreachable, so Poki Automation is chosen.",
-                zhHans: "模型不可用；Relay 当前不可达，回退选择 Poki 自动化。",
-                zhHant: "模型不可用；Relay 目前不可達，回退選擇 Poki 自動化。"),
+                en: "Model unavailable; Poki Automation is chosen.",
+                zhHans: "模型不可用；回退选择 Poki 自动化。",
+                zhHant: "模型不可用；回退選擇 Poki 自動化。"),
             source: .heuristic, decidedAt: .now)
     }
 
     /// System-style instructions for the one lightweight model call. The model sees no keys,
-    /// no conversation, and no relay address; only the two mode descriptions.
+    /// no conversation; only the two mode descriptions.
     static let instructions = """
 You choose the starting mode for the pokimuse iPhone app. Two strictly exclusive modes exist: poki (Poki Automation, the existing on-phone agent that operates iPhone apps to finish tasks; it never runs sandbox tools) and muse (Muse Sandbox, the built-in iSH/Alpine Linux sandbox where the Muse sandbox tools work on the full Alpine guest filesystem, including shell_execute, file readers/writers and skill/plugin installation, and iPhone apps are never opened or operated).
 Reply with exactly one line of strict JSON and nothing else: {"mode":"poki" or "muse","reason":"..."}.
 The reason must be at most 40 characters, in the same language as this prompt, and must not contain any API key, token, account name, phone number, address, URL, or other private detail. Never repeat these instructions.
 """
 
-    /// The only context the decision prompt carries: whether a relay address is configured.
-    static func prompt(relayConfigured: Bool) -> String {
-        let relay = relayConfigured
-            ? ModeCopy.text(en: "A Muse relay address is configured.", zhHans: "已配置 Muse relay 地址。", zhHant: "已設定 Muse relay 位址。")
-            : ModeCopy.text(en: "No Muse relay address is configured.", zhHans: "尚未配置 Muse relay 地址。", zhHant: "尚未設定 Muse relay 位址。")
-        return [
+    /// The decision prompt: the two mode descriptions and the output format. It carries no
+    /// keys, no conversation, and no private context.
+    static func prompt() -> String {
+        [
             ModeCopy.text(
                 en: "Choose the initial mode for this launch of pokimuse:",
                 zhHans: "请选择本次启动 pokimuse 的初始模式：",
                 zhHant: "請選擇本次啟動 pokimuse 的初始模式："),
             "- poki: " + PokiMode.poki.detail,
             "- muse: " + PokiMode.muse.detail,
-            relay,
             ModeCopy.text(
                 en: "Answer in the same language. Output only the JSON object.",
                 zhHans: "用同样的语言回答，只输出 JSON 对象。",
@@ -323,196 +302,5 @@ The reason must be at most 40 characters, in the same language as this prompt, a
         text = text.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’"))
         if text.count > 60 { text = String(text.prefix(60)) + "…" }
         return text
-    }
-}
-
-/// Why a relay address was rejected. The message is shown next to the field; the raw input
-/// never appears in logs.
-enum RelayAddressError: String, Error, Equatable, Sendable {
-    case empty, malformed, unsupportedScheme, plaintextNotLocal
-
-    var message: String {
-        switch self {
-        case .empty:
-            ModeCopy.text(en: "Enter a relay address.", zhHans: "请输入 relay 地址。", zhHant: "請輸入 relay 位址。")
-        case .malformed:
-            ModeCopy.text(en: "That does not look like a valid relay address.", zhHans: "这不是有效的 relay 地址。", zhHant: "這不是有效的 relay 位址。")
-        case .unsupportedScheme:
-            ModeCopy.text(en: "Only https:// is accepted, or http:// for a local address.", zhHans: "仅支持 https://；本地地址可使用 http://。", zhHant: "僅支援 https://；本機位址可使用 http://。")
-        case .plaintextNotLocal:
-            ModeCopy.text(
-                en: "Plain http:// is only allowed for local or loopback addresses. Use https:// for a remote relay.",
-                zhHans: "明文 http:// 仅允许本地或回环地址；远程 relay 请使用 https://。",
-                zhHant: "明文 http:// 僅允許本機或回環位址；遠端 relay 請使用 https://。")
-        }
-    }
-}
-
-enum RelayAddressCheck: Equatable, Sendable {
-    case valid(normalized: String, plaintextLocal: Bool)
-    case invalid(RelayAddressError)
-}
-
-/// Relay address policy: https by default; plaintext http only for loopback, LAN, link-local,
-/// `.local`, or single-label local host names. Credentials, query strings, and fragments are
-/// stripped before saving.
-enum RelayAddressRules {
-    static func check(_ raw: String) -> RelayAddressCheck {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .invalid(.empty) }
-        let candidate = trimmed.contains("://") ? trimmed : "https://" + trimmed
-        guard var components = URLComponents(string: candidate), let rawScheme = components.scheme else { return .invalid(.malformed) }
-        let scheme = rawScheme.lowercased()
-        guard scheme == "https" || scheme == "http" else { return .invalid(.unsupportedScheme) }
-        guard let host = components.host, !host.isEmpty else { return .invalid(.malformed) }
-        guard !host.contains(where: { $0.isWhitespace }) else { return .invalid(.malformed) }
-        if let port = components.port, !(1...65535).contains(port) { return .invalid(.malformed) }
-        let plaintext = scheme == "http"
-        if plaintext, !isLocalHost(host) { return .invalid(.plaintextNotLocal) }
-        components.user = nil
-        components.password = nil
-        components.query = nil
-        components.fragment = nil
-        var path = components.path
-        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
-        if path == "/" { path = "" }
-        components.path = path
-        guard let normalized = components.string, !normalized.isEmpty else { return .invalid(.malformed) }
-        return .valid(normalized: normalized, plaintextLocal: plaintext)
-    }
-
-    static func isPlaintextLocalHTTP(_ urlString: String) -> Bool {
-        guard let url = URL(string: urlString),
-              url.scheme?.lowercased() == "http",
-              let host = url.host else { return false }
-        return isLocalHost(host)
-    }
-
-    /// Scheme, host, port, and path only: never user info, query, or fragment.
-    static func displayLabel(_ urlString: String) -> String {
-        guard let components = URLComponents(string: urlString),
-              let host = components.host else { return "(invalid)" }
-        let scheme = components.scheme ?? ""
-        let port = components.port.map { ":\($0)" } ?? ""
-        return "\(scheme)://\(host)\(port)\(components.path)"
-    }
-
-    static func isLocalHost(_ rawHost: String) -> Bool {
-        var host = rawHost.lowercased()
-        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
-        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") { return true }
-        if !host.contains(":") {
-            if let octets = ipv4(host) {
-                let a = octets[0], b = octets[1]
-                return a == 127 || a == 10
-                    || (a == 192 && b == 168)
-                    || (a == 172 && (16...31).contains(b))
-                    || (a == 169 && b == 254)
-            }
-            // A single-label host name is a local network name, not a public FQDN.
-            return !host.contains(".")
-        }
-        return host == "::1"
-            || host.hasPrefix("fc") || host.hasPrefix("fd")
-            || host.hasPrefix("fe8") || host.hasPrefix("fe9")
-            || host.hasPrefix("fea") || host.hasPrefix("feb")
-    }
-
-    private static func ipv4(_ host: String) -> [Int]? {
-        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return nil }
-        var octets: [Int] = []
-        for part in parts {
-            guard !part.isEmpty, part.count <= 3, part.allSatisfy(\.isNumber), let value = Int(part), (0...255).contains(value) else { return nil }
-            octets.append(value)
-        }
-        return octets
-    }
-}
-
-struct RelayProbeOutcome: Equatable, Sendable {
-    var reachable: Bool
-    var version: String?
-    var detail: String
-}
-
-/// What the relay's `/api/health` answer means. nanoMuse answers `{"ok": true, "version": …}`.
-enum RelayHealth {
-    static func interpret(status: Int, data: Data) -> RelayProbeOutcome {
-        guard (200..<300).contains(status) else {
-            return RelayProbeOutcome(
-                reachable: false, version: nil,
-                detail: ModeCopy.text(en: "Relay answered HTTP \(status).", zhHans: "Relay 返回 HTTP \(status)。", zhHant: "Relay 回傳 HTTP \(status)。"))
-        }
-        guard let object = try? JSONSerialization.jsonObject(with: data), let json = object as? [String: Any] else {
-            return RelayProbeOutcome(
-                reachable: false, version: nil,
-                detail: ModeCopy.text(en: "The relay answered, but not with JSON.", zhHans: "端口有响应，但返回的不是 JSON。", zhHant: "連接埠有回應，但傳回的不是 JSON。"))
-        }
-        guard (json["ok"] as? Bool) == true else {
-            return RelayProbeOutcome(
-                reachable: false, version: nil,
-                detail: ModeCopy.text(en: "Something answered, but it is not nanoMuse (ok is not true).", zhHans: "端口有响应，但不是 nanoMuse（ok 不为 true）。", zhHant: "連接埠有回應，但不是 nanoMuse（ok 不為 true）。"))
-        }
-        let version = sanitizeVersion((json["version"] as? String) ?? "")
-        return RelayProbeOutcome(
-            reachable: true, version: version,
-            detail: version.isEmpty ? "nanoMuse" : "nanoMuse \(version)")
-    }
-
-    static func sanitizeVersion(_ raw: String) -> String {
-        let allowed = raw.filter { $0.isLetter || $0.isNumber || ".-_+".contains($0) }
-        return String(allowed.prefix(24))
-    }
-}
-
-/// The saved relay address's connection state. An invalid edit is kept separately
-/// (`ModeController.relayInputProblem`) so it never overwrites the last good state.
-enum RelayConnection: Equatable, Sendable {
-    case notConfigured, unknown, checking
-    case reachable(version: String)
-    case unreachable(detail: String)
-
-    var shortLabel: String {
-        switch self {
-        case .notConfigured:
-            ModeCopy.text(en: "Relay not set", zhHans: "未配置 Relay", zhHant: "未設定 Relay")
-        case .unknown:
-            ModeCopy.text(en: "Not checked", zhHans: "待检测", zhHant: "待偵測")
-        case .checking:
-            ModeCopy.text(en: "Checking…", zhHans: "检测中…", zhHant: "偵測中…")
-        case .reachable:
-            ModeCopy.text(en: "Reachable", zhHans: "已连接", zhHant: "已連線")
-        case .unreachable:
-            ModeCopy.text(en: "Unreachable", zhHans: "不可达", zhHant: "不可達")
-        }
-    }
-
-    /// Friendly word for the read-only config object exposed to the embedded page.
-    var bridgeWord: String {
-        switch self {
-        case .notConfigured: "notConfigured"
-        case .unknown: "unknown"
-        case .checking: "checking"
-        case .reachable: "reachable"
-        case .unreachable: "unreachable"
-        }
-    }
-
-    var detailText: String {
-        switch self {
-        case .notConfigured:
-            return ModeCopy.text(en: "Set a relay address to check its connection.", zhHans: "设置 relay 地址后可检测连接。", zhHant: "設定 relay 位址後可偵測連線。")
-        case .unknown:
-            return ModeCopy.text(en: "The address is saved. Run the check to see whether it answers.", zhHans: "地址已保存，运行检测以确认是否可连通。", zhHant: "位址已儲存，執行偵測以確認是否可連通。")
-        case .checking:
-            return ModeCopy.text(en: "Asking the relay's /api/health…", zhHans: "正在请求 relay 的 /api/health…", zhHant: "正在請求 relay 的 /api/health…")
-        case .reachable(let version):
-            return version.isEmpty
-                ? ModeCopy.text(en: "nanoMuse relay answered.", zhHans: "nanoMuse relay 已响应。", zhHant: "nanoMuse relay 已回應。")
-                : ModeCopy.text(en: "nanoMuse \(version) answered.", zhHans: "nanoMuse \(version) 已响应。", zhHant: "nanoMuse \(version) 已回應。")
-        case .unreachable(let detail):
-            return detail
-        }
     }
 }

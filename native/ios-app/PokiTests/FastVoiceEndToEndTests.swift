@@ -1763,7 +1763,6 @@ final class FastVoiceEndToEndTests: XCTestCase {
 
             model.loopback.simulate(.working(ms: 9))
             model.setup.loopback = .proxy
-            XCTAssertTrue(model.setRelay("https://relay.invalid"))
             model.startSession()
             model.idleStopSeconds = 60
 

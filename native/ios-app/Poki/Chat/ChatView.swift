@@ -477,7 +477,7 @@ struct SetupIssueHint: Equatable {
         case step(SetupStep)
         case model
         case setup
-        /// Agents and Relay (Home only).
+        /// External Connections (Home only).
         case agents
         /// Retained for source compatibility; no chat hint targets it.
         case updates
@@ -619,26 +619,14 @@ extension SetupIssueHint {
     /// The home page's line: what keeps the current task from running, ahead of open setup steps.
     @MainActor static func homeLine(model: AppModel) -> SetupIssueHint? {
         if let now = runnerIssue(model: model) ?? localSessionIssue(model: model) { return now }
-        return first(model: model) ?? relayIssue(model: model)
+        return first(model: model)
     }
 
     /// The conversations drawer's reminder row (ESP-321): what main's two tab dots said, one problem at
     /// a time, in the home line's order. A runner or pairing failure, then an open setup step (Setup's
-    /// dot), then no chat account, then the relay offline (the Agents dot). The chat doesn't show the
-    /// relay: it needs no relay to reply.
+    /// dot), then no chat account.
     @MainActor static func home(model: AppModel) -> SetupIssueHint? {
         homeLine(model: model)
-    }
-
-    /// The relay is offline, so agents can't reach this iPhone (main's Agents dot and its "Relay
-    /// offline" row). Not shown while the relay is off or connecting.
-    @MainActor static func relayIssue(model: AppModel) -> SetupIssueHint? {
-        guard model.relayStatus.isOffline else { return nil }
-        return SetupIssueHint(
-            message: AppLocalization.text(LocalizedStringResource("MCP Relay is offline: agents can’t reach this iPhone.")),
-            link: AppLocalization.text(LocalizedStringResource("External Connections ›")),
-            target: .agents
-        )
     }
 }
 

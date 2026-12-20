@@ -1,6 +1,6 @@
 // PokimuseModeCenterView.swift — pokimuse
-// The Mode tab: hosts the existing three-way HomeModePicker, shows the mode in effect and
-// the relay status, explains Auto, and offers a button into the Muse sandbox tab.
+// The Mode tab: hosts the existing three-way HomeModePicker, shows the mode in effect,
+// explains Auto, and offers a button into the Muse sandbox tab.
 import SwiftUI
 
 struct PokimuseModeCenterView: View {

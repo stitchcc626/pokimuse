@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import PokiCore
 
-/// Issue #609: Poki Setup's poki-mcp reaches the phone over USB or Wi-Fi without the relay.
+/// Issue #609: Poki Setup's poki-mcp reaches the phone over USB or Wi-Fi.
 final class LocalLinkTests: XCTestCase {
     /// Signatures in these tests are the message reversed (FakeKey's), so the fake checks that.
     final class Host: LocalLinkHost, @unchecked Sendable {

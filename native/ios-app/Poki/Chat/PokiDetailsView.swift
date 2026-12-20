@@ -137,9 +137,9 @@ struct PokiDetailsView: View {
                         .accessibilityIdentifier("security.autoUnlock")
                     }
                     NavigationLink(value: DetailsRoute.agents) {
-                        SettingsRow(title: "External Connections", symbol: "chevron.left.forwardslash.chevron.right", value: agentsValue)
+                        SettingsRow(title: "External Connections", symbol: "chevron.left.forwardslash.chevron.right")
                     }
-                    .accessibilityIdentifier("moreSettings.agentsAndRelay")
+                    .accessibilityIdentifier("moreSettings.externalConnections")
                 } header: {
                     Group {
                         SettingsHeader("Safety and Access")
@@ -286,7 +286,7 @@ struct PokiDetailsView: View {
                 case .advanced:
                     AdvancedSettingsView()
                 case .agents:
-                    AgentsAndRelayView(path: $path)
+                    ExternalConnectionsView(path: $path)
                 case .approvals:
                     ApprovalsSettingsView()
                 case .screenHistorySettings:
@@ -357,14 +357,6 @@ struct PokiDetailsView: View {
         }
         if !model.sessionOn { return AppLocalization.text(LocalizedStringResource("Off")) }
         return model.ownerPaused ? AppLocalization.text(LocalizedStringResource("Paused")) : AppLocalization.text(LocalizedStringResource("On"))
-    }
-
-    private var agentsValue: String {
-        if isSample { return AppLocalization.text(LocalizedStringResource("\(2) Connected")) }
-        if model.relayAddress == nil || !model.relayEnabled { return AppLocalization.text(LocalizedStringResource("Off")) }
-        if model.relayStatus.isOffline { return Health.relay(model).word }
-        let count = model.identity.secrets.count
-        return count == 0 ? AppLocalization.text(LocalizedStringResource("None yet")) : AppLocalization.text(LocalizedStringResource("\(count) Connected"))
     }
 
     private var archivedValue: String? {
@@ -1353,99 +1345,19 @@ struct SensitivitySlider: View {
     }
 }
 
-/// Agents: the MCP relay outside agents come through (its switch and address), then the agents that control
-/// this iPhone through Poki (list, add, revoke, each one's QR code and address).
-struct AgentsAndRelayView: View {
-    @Environment(AppModel.self) private var model
+/// External Connections: the computers running Poki MCP that came to this iPhone, each allowed or
+/// turned off here.
+struct ExternalConnectionsView: View {
     @Binding var path: NavigationPath
 
-    private var relayLine: String { Health.relaySummary(model) }
-
     var body: some View {
-        @Bindable var model = model
         List {
             // Computers with Poki MCP (issue #609) first, each allowed or turned off on its own (the
             // owner, Nov 21 2026: computer access lives in External Connections).
             ComputersSection()
-
-            Section {
-                Toggle(isOn: Binding(get: { model.relayEnabled && model.relayAddress != nil }, set: { model.setRelayEnabled($0) })) {
-                    SettingsLabel {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("MCP Relay")
-                            Text(relayLine)
-                                .font(.allo(.footnote, .regular)).foregroundStyle(Color(.secondaryLabel))
-                        }
-                    } icon: {
-                        Image(systemName: "antenna.radiowaves.left.and.right")
-                    }
-                }
-                .disabled(model.relayAddress == nil || !model.sessionOn)
-
-                NavigationLink(value: SettingsRoute.relay) {
-                    LabeledContent {
-                        Text(model.relayAddress.map { $0.origin.host() ?? $0.origin.absoluteString } ?? AppLocalization.text(LocalizedStringResource("Not Set")))
-                            .foregroundStyle(model.relayAddress == nil ? Color.orange : Color.secondary)
-                    } label: {
-                        SettingsLabel("Address", systemImage: "network")
-                    }
-                }
-            // No "MCP Relay" header: the switch under it already says it (the owner, Nov 20 2026).
-            } footer: {
-                Group {
-                    Text("The relay forwards agents’ requests to this iPhone while Poki is open or in the background. It stores nothing.")
-                }
-                .settingsFooter()
-            }
-
-            Section {
-                ForEach(model.identity.secrets) { secret in
-                    let last = SessionStore.shared.sessions(for: secret, among: model.identity.secrets).first
-                    NavigationLink(value: SettingsRoute.connector(secret)) {
-                        LabeledContent {
-                            Text(last.map { ChatTime.row($0.updated) } ?? AppLocalization.text(LocalizedStringResource("Not Used Yet")))
-                        } label: {
-                            // An agent's own badge is its picture; only the generic symbol takes the round ground.
-                            if let client = secret.agent ?? last?.client {
-                                HStack(spacing: 12) {
-                                    AgentBadge(name: client, size: 30)
-                                    Text(verbatim: secret.name)
-                                }
-                            } else {
-                                SettingsLabel { Text(verbatim: secret.name) } icon: { Image(systemName: "point.3.connected.trianglepath.dotted") }
-                            }
-                        }
-                    }
-                    .swipeActions { Button("Revoke", role: .destructive) { model.revoke(secret) } }
-                    // 752's Agents and Relay had it too: a long press revokes.
-                    .contextMenu { Button("Revoke Access", systemImage: "xmark.circle", role: .destructive) { model.revoke(secret) } }
-                }
-                Button(action: add) {
-                    SettingsLabel { Text("Add Agent") } icon: { Image(systemName: "plus") }
-                }
-                .disabled(model.relayAddress == nil)
-            } header: {
-                Group {
-                    SettingsHeader("Agents")
-                }
-                .settingsHeader()
-            } footer: {
-                Group {
-                    Text(model.relayAddress == nil
-                         ? "Set your relay first. Each agent gets its own MCP address on it."
-                         : "Add each agent as a remote MCP server in Claude, Codex or any MCP client.")
-                }
-                .settingsFooter()
-            }
         }
         .navigationTitle(AppLocalization.text("External Connections"))
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func add() {
-        guard model.relayAddress != nil else { return }
-        let secret = model.addConnector(name: "")
-        path.append(SettingsRoute.connector(secret))
     }
 }
 

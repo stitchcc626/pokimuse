@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The owner's answer to a `poki://` link that would change the relay or the pairing file
+/// The owner's answer to a `poki://` link that would change the pairing file
 /// (`AppModel.linkAsk`). On the root view, and on the first run's cover, which hides the root's alerts.
 struct LinkAskAlert: ViewModifier {
     @Environment(AppModel.self) private var model
@@ -9,7 +9,6 @@ struct LinkAskAlert: ViewModifier {
 
     private var title: String {
         guard let ask = model.linkAsk else { return "" }
-        if case .relay = ask.kind { return AppLocalization.text("Use This Relay?") }
         return AppLocalization.text("Use This Pairing File?")
     }
 
@@ -20,8 +19,6 @@ struct LinkAskAlert: ViewModifier {
             Button("Allow") { model.answerLink(true, to: ask.id) }
         } message: { ask in
             switch ask.kind {
-            case .relay:
-                Text("A link asks Poki to connect through \(ask.host). Whoever runs that relay can see your screen and act on this iPhone through Poki. Allow it only if you set up this relay yourself.")
             case .pairingData:
                 Text("A link carries a pairing file for Poki. It replaces the pairing this iPhone has now, and automation stops if the file is wrong. Allow it only if you made it yourself in Poki Setup.")
             case .pairingURL:

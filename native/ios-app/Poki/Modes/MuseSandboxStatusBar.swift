@@ -198,11 +198,19 @@ struct MuseSandboxStatusBar: View {
     }
 
     var body: some View {
-        if modes.active == .muse {
+        if showsStrip {
             strip
         } else {
             EmptyView()
         }
+    }
+
+    /// Fixed Muse always shows the strip. In Auto the sandbox tools can run while the routed
+    /// mode is Poki, so the strip appears there too while a sandbox tool is actually active;
+    /// it disappears as soon as the call ends instead of occupying the composer permanently.
+    private var showsStrip: Bool {
+        if modes.active == .muse { return true }
+        return modes.preference == .auto && live.activity != nil
     }
 
     private var strip: some View {
@@ -431,7 +439,7 @@ struct MuseSandboxStatusBar: View {
 
     @MainActor
     private func refreshReadinessIfMuse() async {
-        guard modes.active == .muse else { return }
+        guard modes.active == .muse || modes.preference == .auto else { return }
         await live.refreshReadiness()
     }
 }

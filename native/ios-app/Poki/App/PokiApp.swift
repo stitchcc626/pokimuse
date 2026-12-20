@@ -18,7 +18,7 @@ struct PokiApp: App {
 
     init() {
         startupLog = StartupLog.begin()
-        // PokiLauncher (Rust) and the relay write to sockets the other side may have closed. In an app,
+        // PokiLauncher (Rust) writes to sockets the other side may have closed. In an app,
         // unlike a Rust executable, nothing ignores SIGPIPE, and it would end the whole app.
         signal(SIGPIPE, SIG_IGN)
         // Settings an update, a reinstall or a re-sign lost come back from the Keychain, before anything
@@ -466,7 +466,7 @@ struct RootView: View {
         .task {
             LoopbackShortcut.shared.start(model: model)
             InProcessProbe.shared.startFromLaunchArguments(model: model)
-            // Probes a saved Muse relay once and runs the Auto-mode decision once per launch.
+            // Runs the Auto-mode decision once per launch.
             model.modes.start()
         }
         .alert(model.connectionAsk.map { AppLocalization.text(LocalizedStringResource("Allow \($0.client) to connect?")) } ?? "",
@@ -587,7 +587,7 @@ struct RootView: View {
                 tab = .chat
                 home = NavigationPath([step])
             }
-        } else if url.host() == "setup", !url.absoluteString.contains("relay=") {
+        } else if url.host() == "setup" {
             openDetails([DetailsRoute.connection])
         } else if url.host() == "reconnect" {
             // A shortcut's last resort when Poki was not running: it opens Poki, which reconnects.
@@ -777,12 +777,6 @@ struct RootView: View {
             openDetails([DetailsRoute.advanced, SettingsRoute.diagnostics])
         case "activity":
             openDetails([DetailsRoute.advanced, SettingsRoute.diagnostics, SettingsRoute.activityPreview])
-        case "connector":
-            if let first = model.identity.secrets.first {
-                openDetails([DetailsRoute.agents, SettingsRoute.connector(first)])
-            } else {
-                openDetails([DetailsRoute.agents])
-            }
         case "model":
             openDetails([DetailsRoute.model])
         case "memory":

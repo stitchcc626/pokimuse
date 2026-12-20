@@ -1,8 +1,9 @@
 # Poki on the phone: interfaces
 
-Poki runs entirely on the iPhone. Nothing at runtime depends on a server of ours. The only server is a
-relay that carries MCP requests to the phone and stores nothing, and each person deploys it to their own
-Cloudflare account (`deploy/cf-relay/DEPLOY.md`). Poki has no default relay.
+Poki runs entirely on the iPhone. Nothing at runtime depends on a server of ours. The MCP relay this
+document describes was removed from the app in 0.3.4-alpha, together with its identity and settings
+(migrated and cleaned on launch). The sections below are kept as a historical protocol record; they no
+longer describe the shipped app.
 
 ```
 MCP client ──HTTPS──▶ Cloudflare Worker (relay) ──WebSocket (phone dialed out)──▶ Poki app

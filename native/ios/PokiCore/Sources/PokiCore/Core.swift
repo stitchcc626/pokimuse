@@ -1,9 +1,6 @@
 import Foundation
 
 public struct CoreConfig: Sendable {
-    /// Host application version advertised in the relay hello. Hosts supply their installed build.
-    public var relayAppVersion = "1.0"
-
     public var runnerURL: URL
     public var sensitive: SensitivityRules
     /// The owner's way of asking (the app's Approvals page), which `sensitive` is narrowed by
@@ -17,7 +14,7 @@ public struct CoreConfig: Sendable {
     var rules: SensitivityRules { sensitive.asked(approvalMode()) }
     /// How long `do` holds for an approval before answering approval_required. Owners took 42 to 47 s
     /// to approve on the phone, so this is as long as a request lives (`Approvals.lifetime`, 120 s)
-    /// less a margin; a relay that gives up sooner shortens it for the call (`RelayRequest.answerBy`).
+    /// less a margin.
     public var approvalWait: Double
     /// The hard cap for one tool call, everything included.
     public var toolDeadline: Double
@@ -179,7 +176,7 @@ extension RunnerState {
     }
 }
 
-/// The relay's signing key: Ed25519, kept in the keychain on the phone.
+/// The phone's signing key for local links: Ed25519, kept in the keychain on the phone.
 public protocol RelayKey: Sendable {
     /// The raw 32-byte public key.
     var publicKey: Data { get }
@@ -208,8 +205,6 @@ public enum AutoUnlockOutcome: Sendable, Equatable {
 
 public protocol CoreHost: AnyObject, Sendable {
     func signingKey() throws -> RelayKey
-    /// sha256 (hex) of each connector secret.
-    func accessHashes() -> [String]
     /// A JPEG of the PNG screenshot, `width` pixels wide.
     func jpeg(fromPNG png: Data, width: Int, quality: Double) throws -> Data
     /// Encodes the screen JPEG and optional activity thumbnail in one image decode when supported.
@@ -237,10 +232,6 @@ public protocol CoreHost: AnyObject, Sendable {
     /// simctl on the simulator). Asked for only when the runner gives none (wedged, or restarting),
     /// so a hung app never blinds the model. Nil (the default) means there is no such path.
     func screenshotWithoutRunner() async -> Data?
-    /// The relay asks whether a client outside its known list may sign in through a connector: its
-    /// registered name, the host its sign-in returns to, and the connector's secret hash. Only the
-    /// owner answers (on the phone). The default says no.
-    func approveConnection(client: String, callback: String, connector: String) async -> Bool
 }
 
 extension CoreHost {
@@ -256,13 +247,6 @@ extension CoreHost {
     public func unlockForLocalTask(timeout: Double) async -> AutoUnlockOutcome { .skipped }
     public func unlockForFastVoice(timeout: Double) async -> AutoUnlockOutcome { await unlockForLocalTask(timeout: timeout) }
     public func screenshotWithoutRunner() async -> Data? { nil }
-    public func approveConnection(client: String, callback: String, connector: String) async -> Bool { false }
-}
-
-public enum RelayState: Sendable, Equatable {
-    case connecting
-    case ready(url: String)
-    case offline(String)
 }
 
 public struct ToolActivity: Sendable, Equatable {
@@ -279,13 +263,13 @@ public struct ToolActivity: Sendable, Equatable {
 
 /// A computer running Poki MCP (bundled in Poki Setup) that a session comes from, as its hello says
 /// (issue #609): `params._meta["poki/client"]` on initialize, `kind: "computer"`. A session without it
-/// is an agent through the relay. Until the signed hello lands the `id` is as the computer states it;
-/// the connector secret stays what lets anyone in.
+/// is an agent that reached Poki another way. Until the signed hello lands the `id` is as the computer
+/// states it; the local link's handshake is what proves it.
 public struct ClientComputer: Sendable, Equatable, Codable {
     /// The computer's key fingerprint (base32), the same across its sessions.
     public var id: String
     public var name: String
-    /// "usb", "wifi" or "relay".
+    /// "usb" or "wifi".
     public var transport: String?
     /// The MCP client on the computer (Claude Code, Codex), its `clientInfo.name`.
     public var agent: String?
@@ -309,7 +293,7 @@ public struct ClientComputer: Sendable, Equatable, Codable {
 /// goes away). The app lists them next to its own chats.
 public enum SessionSignal: Sendable, Equatable {
     /// `client` and `version` are the client's own `clientInfo` from initialize.
-    /// `connector` is the sha256 of the connector secret the session came through, when the relay says.
+    /// `connector` is the one the session came through (`local:<computer id>` for a local link).
     case started(id: String, client: String, version: String?, connector: String? = nil, computer: ClientComputer? = nil)
     case ended(id: String)
 }
@@ -319,9 +303,9 @@ public enum SessionSignal: Sendable, Equatable {
 /// calls. `schemaJSON` is the inputSchema as a JSON object. A name the core already uses (look, do,
 /// routines, status) is not taken.
 ///
-/// `timeLeft` is how many seconds the caller still waits for the answer (the relay's deadline less a
-/// margin), nil when nobody said; a tool that may take longer answers before then and lets the caller
-/// come back for the result. The catalog says `listChanged: false`: a client that read tools/list before
+/// `timeLeft` is how many seconds the caller still waits for the answer, nil when nobody said; a tool
+/// that may take longer answers before then and lets the caller come back for the result. The catalog
+/// says `listChanged: false`: a client that read tools/list before
 /// the app added its tools sees them only after it initializes again.
 public struct HostTool: Sendable {
     public var name: String
@@ -352,7 +336,6 @@ public struct ToolFacts: Sendable, Equatable {
 }
 
 public enum CoreEvent: Sendable, Equatable {
-    case relay(RelayState)
     case toolStarted(ToolActivity)
     case toolFinished(ToolActivity, ToolOutcome, ToolFacts)
     case approvalRequested(Approval)
@@ -391,16 +374,11 @@ public struct RelayRequest: Sendable {
     public var method: String
     public var headers: [String: String]
     public var body: String
-    /// When the relay stops waiting for this request and answers the caller itself (`now()`, monotonic
-    /// seconds): its `req_timeout_ms` after the request arrived. nil for a call that does not come
-    /// through a relay, or from a relay that did not say.
-    public var answerBy: Double?
-    public init(id: String, method: String, headers: [String: String], body: String, answerBy: Double? = nil) {
+    public init(id: String, method: String, headers: [String: String], body: String) {
         self.id = id
         self.method = method
         self.headers = headers
         self.body = body
-        self.answerBy = answerBy
     }
 }
 
@@ -411,7 +389,7 @@ public struct RelayResponse: Sendable, Equatable {
     public var body: String
 }
 
-/// Poki on the phone: the MCP server behind the relay.
+/// Poki on the phone: the MCP server agents and computers reach.
 public final class PokiCore: @unchecked Sendable {
     /// The original do action, its replay step if any, and its saved skill, after a successful driver receipt.
     public typealias ActionSucceeded = @MainActor @Sendable (Int, Int?, String?) -> Void
@@ -441,7 +419,6 @@ public final class PokiCore: @unchecked Sendable {
         case nil: return "This computer is new to the iPhone. Ask the owner to allow \(computer.name) in Poki › Settings › External Connections › Computers, then try again."
         }
     }
-    var relay: RelayClient?
     /// The app's tools, after look, do, skills and status in tools/list.
     private let hostTools = LockedBox<[HostTool]>([])
     private let sessionSignal = LockedBox<(@Sendable (SessionSignal) -> Void)?>(nil)
@@ -474,37 +451,6 @@ public final class PokiCore: @unchecked Sendable {
     }
 
     func emit(_ event: CoreEvent) { continuation.yield(event) }
-
-    /// Connects to the person's own relay and keeps it connected. There is no default relay: the app
-    /// passes the address the person entered.
-    public func start(relay address: RelayAddress, socketFactory: WebSocketFactory = URLSessionWebSocketFactory()) {
-        guard relay == nil, let host else { return }
-        let client = RelayClient(baseURL: address.phoneURL, host: host, factory: socketFactory, handler: { [weak self] request in
-            await self?.handle(request) ?? RelayResponse(id: request.id, status: 503, headers: [:], body: "")
-        }, emit: { [weak self] in self?.emit(.relay($0)) })
-        client.appVersion = config.relayAppVersion
-        client.undelivered = { [weak self] request, response in self?.keepLost(request, response) }
-        relay = client
-        client.start()
-    }
-
-    public func stop() {
-        relay?.stop()
-        relay = nil
-    }
-
-    /// Answers whose connection dropped before they could be sent; the next call carries them.
-    let lost = LockedBox<[String]>([])
-    func keepLost(_ request: RelayRequest, _ response: RelayResponse) {
-        guard let body = try? JSON.parse(response.body), let text = body["result"]?["content"]?[0]?["text"]?.string else { return }
-        let name = (try? JSON.parse(request.body))?["params"]?["name"]?.string ?? "call"
-        let stamp = clock.string(from: Date())
-        lost.update { $0 = Array(($0 + ["the \(name) call whose connection dropped (finished at \(stamp)): " + text]).suffix(3)) }
-    }
-    private let clock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
-
-    /// The connector secrets changed: tell the relay the new list.
-    public func accessChanged() { relay?.sendAccess() }
 
     public func resolveApproval(id: String, approved: Bool) { approvals.resolve(id: id, approved: approved) }
 
@@ -679,7 +625,7 @@ public final class PokiCore: @unchecked Sendable {
 
     static let protocolVersions = ["2025-06-18", "2025-03-26", "2024-11-05"]
 
-    /// The header Relay sets to the connector's secret hash, from the relay's own frame field.
+    /// The header the local link sets to the connector a request came through (`local:<computer id>`).
     public static let connectorHeader = "x-poki-connector"
 
     public func handle(_ request: RelayRequest) async -> RelayResponse {
@@ -708,10 +654,10 @@ public final class PokiCore: @unchecked Sendable {
         let session = request.headers["mcp-session-id"]
         if let batch = message.array {
             var replies: [JSON] = []
-            for item in batch { if let r = await rpc(item, session: session, answerBy: request.answerBy, connector: request.headers[Self.connectorHeader]).reply { replies.append(r) } }
+            for item in batch { if let r = await rpc(item, session: session, connector: request.headers[Self.connectorHeader]).reply { replies.append(r) } }
             return replies.isEmpty ? RelayResponse(id: request.id, status: 202, headers: [:], body: "") : answer(200, .array(replies), session: session)
         }
-        let (reply, newSession) = await rpc(message, session: session, answerBy: request.answerBy, connector: request.headers[Self.connectorHeader])
+        let (reply, newSession) = await rpc(message, session: session, connector: request.headers[Self.connectorHeader])
         guard let reply else { return RelayResponse(id: request.id, status: 202, headers: [:], body: "") }
         return answer(200, reply, session: newSession ?? session)
     }
@@ -720,7 +666,7 @@ public final class PokiCore: @unchecked Sendable {
         ["jsonrpc": "2.0", "id": id ?? .null, "error": ["code": .number(Double(code)), "message": .string(message)]]
     }
 
-    func rpc(_ message: JSON, session: String?, answerBy: Double? = nil, connector: String? = nil) async -> (reply: JSON?, session: String?) {
+    func rpc(_ message: JSON, session: String?, connector: String? = nil) async -> (reply: JSON?, session: String?) {
         let id = message["id"]
         guard let method = message["method"]?.string else { return (id == nil ? nil : rpcError(id, -32600, "Invalid Request"), nil) }
         let isNotification = id == nil
@@ -758,7 +704,7 @@ public final class PokiCore: @unchecked Sendable {
             if let session, let refusal = computerRefusal(sessionComputers.value[session]) {
                 return (result(["content": .array([["type": "text", "text": .string("error: \(refusal) Nothing was sent.")]]), "isError": true]), nil)
             }
-            let output = await call(name, args, session: session, answerBy: answerBy)
+            let output = await call(name, args, session: session)
             var content: [JSON] = [["type": "text", "text": .string(output.text)]]
             if let png = output.png { content.append(["type": "image", "data": .string(png.base64EncodedString()), "mimeType": "image/png"]) }
             else if let jpeg = output.jpeg { content.append(["type": "image", "data": .string(jpeg.base64EncodedString()), "mimeType": "image/jpeg"]) }
@@ -777,10 +723,10 @@ public final class PokiCore: @unchecked Sendable {
         ["name": "look", "description": "Read the screen now: the app in front, the numbered elements (role, \"label = value\", [x,y,w,h] in screen points; + marks elements new since the last read, ~ moved ones) and a screenshot that is one pixel per screen point, so a point on the picture is a point to tap. Repeated text, scroll bars and empty containers are left out and long labels are cut; full=true lists every element as the tree has it and adds the text read from the picture inside [collapsed] elements (an app showed a whole cell, buttons and all, as one element). Full mode skips Poki’s label shortening, but the app or iOS accessibility snapshot can supply partial text without a marker. Numbers stay the same while an element stays on screen.",
          "inputSchema": ["type": "object", "properties": ["full": ["type": "boolean"], "picture": ["description": "true (default): the screenshot at screen points. false: no picture, the elements only. \"full\": the phone's own PNG at full pixels, to save or to read small text.", "anyOf": [["type": "boolean"], ["type": "string", "enum": ["full"]]]], "pane": ["type": "string", "enum": ["left", "right", "auto"], "description": "On a supported Duo in landscape Split View with Poki in the background, select the visible left or right app. Subsequent look and do use that pane and pane-relative points. Select the other pane with a fresh look. Auto clears the selection."]], "additionalProperties": false],
          "annotations": ["readOnlyHint": true]],
-        ["name": "do", "description": "Run actions in order, then read the screen once. The answer says what each action did, screen_changed (true or false: whether the elements or the picture differ from the read before), and only the elements that are new (+) or moved (~); the others keep their numbers (full=true lists all and skips Poki’s label shortening; source text can still be partial without a marker). Actions: {run: \"skill name\"} or {run: {name, with: {text_1: \"…\"}}} (replays a saved skill in this one call: each step waits for its target and acts only on a single match, the end check is read, and it stops at the first screen that differs with the reason and the screen, from where you go on by hand; steps that need the owner's approval are handed back to you); {path: {goal: \"what this is for\", steps: [{tap: \"General\"}, {tap: {contains: \"Alex\", with: \"Acme\"}}, {choose: [{when: \"C\", tap: \"C\"}, {tap: \"AC\"}], optional: true}, {type: \"text\", into: \"Search\"}, {key: \"return\"}]}} (up to 20 steps written ahead when you know the way: a target is text, {label, type?, with?}, or {contains, with?} (row qualifier for duplicate items), never a number. {choose: [...]} picks the first matching visible branch once (up to 6 branches, 4 plain steps each, no nesting) and stops on ambiguity. Each step waits for its target and stops on the first mismatch; a step may carry expect: \"text\" or optional: true. On the path: dismiss: [\"Not Now\", \"Later\"] closes listed blockers; expect: [\"text\"] checks the last screen; read: [\"label\"] waits (wait_ms up to 10000) and returns label = value, or hands back the fresh screen with missing fields without guessing or repeating sent steps. None of this needs a model. With a fast decision model: target {find: \"what it is\"} and step check: \"what should be true\"); {tap: n} or {tap: [x, y]} (a numbered element is tapped at its centre, or at the nearest free point when the tree puts something over its centre, and the answer says so; only an element with no part on the screen is refused as not_hittable); {type: \"text\", ref?: n, clear?: true, via?: \"paste\"} (taps n first, then types the text as key presses and says what the field holds afterwards; via paste is the backup when typing comes out wrong: it pastes through the field's menu and puts the owner's clipboard back); {key: \"return\"|\"delete\"|\"tab\"|\"space\"|\"escape\"}; {scroll_to: \"text\"} or {scroll_to: {text or ref, in?: n, direction?: \"down\", max_swipes?: 12}} (the best way to bring something into view: it scrolls until the text is fully on screen and says where, up to 12 s; when it stops short it says so and a second call goes on from there); {swipe: \"up\"|\"down\"|\"left\"|\"right\"} or {swipe: {direction, in?: n, distance?: \"short\"|\"long\"|\"scroll\"}} (inside the biggest list or n, clear of bars; for page-by-page reading, use distance: \"scroll\" one step at a time and check overlap before continuing; other distances flick; direction is where the finger moves, so up shows what is further down); {drag: {from: n or [x, y], to: n or [x, y], ms?: 400, hold_ms?: 0}} or {drag: [x1, y1, x2, y2]} (the content follows the finger and stops where it stops; hold_ms first to pick something up. For a Split View drop, look at the destination, then select the source with look. Use {drag: {from: ref or [x,y], to: [x,y], to_pane: \"left\" or \"right\"}}, with destination-local points. Look at the destination again to verify); {long_press: n or [x, y] or {ref, ms?}}; {adjust: {ref, value, min?, max?, from?: [x, y]}} (sets a slider or other adjustable control: value from 0 to 1, a percentage such as \"40%\", or a number with the control's min and max; the thumb is dragged from where the control's value puts it, or from `from`, the answer says the value it landed on, and one correction is made when that is more than 3 % off); {pinch: {ref or x, y, scale}}; {button: \"home\"|\"lock\"|\"volume_up\"|\"volume_down\"}; {launch: \"bundle id or app name\"} or {launch: {bundle or name, fresh: true}} (with Apps by Name on, a launch string first matches an installed bundle ID exactly, then an installed app by name. If neither matches, no actions are sent. Use the bundle field to pass an ID directly to the runner); {wait_until: \"text\"} or {wait_until: {text, gone?: true, ms?: 3000}} or {wait_until: {settled: true, ms?}} (reads the screen until the text appears or goes, or the screen holds still; use it instead of fixed waits); {wait: ms} (nonnegative milliseconds, capped at 3000 ms and the remaining call time); {back: true} (the top-left back button if one is listed, else an edge swipe from the left); {handoff: {kind: \"passcode\"|\"password\"|\"verification\"|\"payment\"|\"other\", text: \"what the owner must do\"}} (when a step is the owner's to do, by your own judgement: it is shown on the phone with a Done button, no input is sent until they tap Done or you send {handoff: false}, and you keep polling with look or {wait_until: {handoff_done: true, ms?: 10000}} rather than ending your work). Any action may carry intent: \"why\" (a few words on what the step is for): it is kept with the step when the task is saved as a skill. When the owner has picked a fast decision model, a skill or a path that meets something unexpected (a prompt in the way, a button renamed or moved) is fixed on the way from the step's target and intent, and the answer says what was fixed; a fix is only made when it is clearly right and never where the owner's approval is needed. Points are screen points, like the frames and the screenshot's pixels. Chain in one do the steps you can foresee: after an action that could change the screen, each later press is checked on a fresh read of the screen it lands on, and it is held (not_sent, with the screen) only when what lies there now needs the owner's approval or the screen could not be read. For a task started by the owner in Poki, the phone checks Automatic Unlock before returning screen: locked. If it remains locked, only button actions can be sent and the owner can unlock it. Each action is reported as sent, not_sent or unknown; it stops at the first action that fails. A type that fails or times out is checked against the focused field first: the text already there counts as typed, an empty field (its placeholder counts as empty) gets one more try, and a field holding anything else, half the text or other text, is not typed into again unless clear is set; no other action that may have been delivered is ever re-sent. Payments, deleting, sending messages and passwords need the owner's approval on the phone: the plain actions before the first such action are sent, the rest are not. do holds for the owner's answer (up to about two minutes, less behind a relay that gives up sooner) and goes on in the same call once they approve; when that time runs out the answer says approval_required and which actions to send again, on their own, after they approve. A runner still finishing an earlier request answers not_sent and busy; call look again then. finish: true on the do that completes the owner's task (actions may be empty): after the actions and the read, the phone goes back to the app the task began in, where the owner asked, so they see your reply there; leave it off while more steps follow. app: \"name or bundle id\" beside actions names the app this work is in: it is brought to the front first when it is not there, and it stays the session's app for the calls after, so it is given once; when another app is in front later the answer says so, app again brings it back, and app: false or finish lets go of it. The screen still changes under a kept app: use the numbers of the latest read.",
+        ["name": "do", "description": "Run actions in order, then read the screen once. The answer says what each action did, screen_changed (true or false: whether the elements or the picture differ from the read before), and only the elements that are new (+) or moved (~); the others keep their numbers (full=true lists all and skips Poki’s label shortening; source text can still be partial without a marker). Actions: {run: \"skill name\"} or {run: {name, with: {text_1: \"…\"}}} (replays a saved skill in this one call: each step waits for its target and acts only on a single match, the end check is read, and it stops at the first screen that differs with the reason and the screen, from where you go on by hand; steps that need the owner's approval are handed back to you); {path: {goal: \"what this is for\", steps: [{tap: \"General\"}, {tap: {contains: \"Alex\", with: \"Acme\"}}, {choose: [{when: \"C\", tap: \"C\"}, {tap: \"AC\"}], optional: true}, {type: \"text\", into: \"Search\"}, {key: \"return\"}]}} (up to 20 steps written ahead when you know the way: a target is text, {label, type?, with?}, or {contains, with?} (row qualifier for duplicate items), never a number. {choose: [...]} picks the first matching visible branch once (up to 6 branches, 4 plain steps each, no nesting) and stops on ambiguity. Each step waits for its target and stops on the first mismatch; a step may carry expect: \"text\" or optional: true. On the path: dismiss: [\"Not Now\", \"Later\"] closes listed blockers; expect: [\"text\"] checks the last screen; read: [\"label\"] waits (wait_ms up to 10000) and returns label = value, or hands back the fresh screen with missing fields without guessing or repeating sent steps. None of this needs a model. With a fast decision model: target {find: \"what it is\"} and step check: \"what should be true\"); {tap: n} or {tap: [x, y]} (a numbered element is tapped at its centre, or at the nearest free point when the tree puts something over its centre, and the answer says so; only an element with no part on the screen is refused as not_hittable); {type: \"text\", ref?: n, clear?: true, via?: \"paste\"} (taps n first, then types the text as key presses and says what the field holds afterwards; via paste is the backup when typing comes out wrong: it pastes through the field's menu and puts the owner's clipboard back); {key: \"return\"|\"delete\"|\"tab\"|\"space\"|\"escape\"}; {scroll_to: \"text\"} or {scroll_to: {text or ref, in?: n, direction?: \"down\", max_swipes?: 12}} (the best way to bring something into view: it scrolls until the text is fully on screen and says where, up to 12 s; when it stops short it says so and a second call goes on from there); {swipe: \"up\"|\"down\"|\"left\"|\"right\"} or {swipe: {direction, in?: n, distance?: \"short\"|\"long\"|\"scroll\"}} (inside the biggest list or n, clear of bars; for page-by-page reading, use distance: \"scroll\" one step at a time and check overlap before continuing; other distances flick; direction is where the finger moves, so up shows what is further down); {drag: {from: n or [x, y], to: n or [x, y], ms?: 400, hold_ms?: 0}} or {drag: [x1, y1, x2, y2]} (the content follows the finger and stops where it stops; hold_ms first to pick something up. For a Split View drop, look at the destination, then select the source with look. Use {drag: {from: ref or [x,y], to: [x,y], to_pane: \"left\" or \"right\"}}, with destination-local points. Look at the destination again to verify); {long_press: n or [x, y] or {ref, ms?}}; {adjust: {ref, value, min?, max?, from?: [x, y]}} (sets a slider or other adjustable control: value from 0 to 1, a percentage such as \"40%\", or a number with the control's min and max; the thumb is dragged from where the control's value puts it, or from `from`, the answer says the value it landed on, and one correction is made when that is more than 3 % off); {pinch: {ref or x, y, scale}}; {button: \"home\"|\"lock\"|\"volume_up\"|\"volume_down\"}; {launch: \"bundle id or app name\"} or {launch: {bundle or name, fresh: true}} (with Apps by Name on, a launch string first matches an installed bundle ID exactly, then an installed app by name. If neither matches, no actions are sent. Use the bundle field to pass an ID directly to the runner); {wait_until: \"text\"} or {wait_until: {text, gone?: true, ms?: 3000}} or {wait_until: {settled: true, ms?}} (reads the screen until the text appears or goes, or the screen holds still; use it instead of fixed waits); {wait: ms} (nonnegative milliseconds, capped at 3000 ms and the remaining call time); {back: true} (the top-left back button if one is listed, else an edge swipe from the left); {handoff: {kind: \"passcode\"|\"password\"|\"verification\"|\"payment\"|\"other\", text: \"what the owner must do\"}} (when a step is the owner's to do, by your own judgement: it is shown on the phone with a Done button, no input is sent until they tap Done or you send {handoff: false}, and you keep polling with look or {wait_until: {handoff_done: true, ms?: 10000}} rather than ending your work). Any action may carry intent: \"why\" (a few words on what the step is for): it is kept with the step when the task is saved as a skill. When the owner has picked a fast decision model, a skill or a path that meets something unexpected (a prompt in the way, a button renamed or moved) is fixed on the way from the step's target and intent, and the answer says what was fixed; a fix is only made when it is clearly right and never where the owner's approval is needed. Points are screen points, like the frames and the screenshot's pixels. Chain in one do the steps you can foresee: after an action that could change the screen, each later press is checked on a fresh read of the screen it lands on, and it is held (not_sent, with the screen) only when what lies there now needs the owner's approval or the screen could not be read. For a task started by the owner in Poki, the phone checks Automatic Unlock before returning screen: locked. If it remains locked, only button actions can be sent and the owner can unlock it. Each action is reported as sent, not_sent or unknown; it stops at the first action that fails. A type that fails or times out is checked against the focused field first: the text already there counts as typed, an empty field (its placeholder counts as empty) gets one more try, and a field holding anything else, half the text or other text, is not typed into again unless clear is set; no other action that may have been delivered is ever re-sent. Payments, deleting, sending messages and passwords need the owner's approval on the phone: the plain actions before the first such action are sent, the rest are not. do holds for the owner's answer (up to about two minutes) and goes on in the same call once they approve; when that time runs out the answer says approval_required and which actions to send again, on their own, after they approve. A runner still finishing an earlier request answers not_sent and busy; call look again then. finish: true on the do that completes the owner's task (actions may be empty): after the actions and the read, the phone goes back to the app the task began in, where the owner asked, so they see your reply there; leave it off while more steps follow. app: \"name or bundle id\" beside actions names the app this work is in: it is brought to the front first when it is not there, and it stays the session's app for the calls after, so it is given once; when another app is in front later the answer says so, app again brings it back, and app: false or finish lets go of it. The screen still changes under a kept app: use the numbers of the latest read.",
          "inputSchema": ["type": "object", "properties": ["actions": ["type": "array", "items": ["type": "object"], "minItems": 0, "maxItems": 20], "full": ["type": "boolean"], "picture": ["description": "true (default): the screenshot at screen points. false: no picture, the elements only. \"full\": the phone's own PNG at full pixels, to save or to read small text.", "anyOf": [["type": "boolean"], ["type": "string", "enum": ["full"]]]], "finish": ["type": "boolean"], "app": ["description": "The app to work in, by name or bundle id; kept for the session. false lets go of it."], "intent": ["type": "string", "description": "Required on every do with actions: one short sentence, in the owner's language, on what these actions are for (\"Open the Wi-Fi settings to check the network\"). The owner reads it beside the steps afterwards, and a sensitive step is judged against it: a step it does not cover, or a do without it, goes to the owner."], "note": ["type": "string", "description": "A line for the owner's record of this session: what you found, decided or are about to do (\"The booking needs a passport number, asking the user\"). With no actions, nothing is sent and the screen is not read."]], "required": ["actions"], "additionalProperties": false]],
         skillsTool,
-        ["name": "status", "description": "Poki's state without touching the phone: the runner, the relay, and any approval waiting on the phone.",
+        ["name": "status", "description": "Poki's state without touching the phone: the runner and any approval waiting on the phone.",
          "inputSchema": ["type": "object", "properties": .object([:]), "additionalProperties": false],
          "annotations": ["readOnlyHint": true]],
     ]
@@ -938,23 +884,23 @@ public final class PokiCore: @unchecked Sendable {
         return String(line.prefix(limit))
     }
 
-    func call(_ name: String, _ args: JSON, session: String? = nil, answerBy: Double? = nil, local: Bool = false, expectedApps: Set<String>? = nil, conversation: String? = nil, byOwnersVoice: Bool = false, localTask: String? = nil, offeredMemoryIDs: Set<String> = [], fastVoiceDirect: Bool = false, onActionSucceeded: ActionSucceeded? = nil) async -> ToolResult {
+    func call(_ name: String, _ args: JSON, session: String? = nil, local: Bool = false, expectedApps: Set<String>? = nil, conversation: String? = nil, byOwnersVoice: Bool = false, localTask: String? = nil, offeredMemoryIDs: Set<String> = [], fastVoiceDirect: Bool = false, onActionSucceeded: ActionSucceeded? = nil) async -> ToolResult {
         let cancellation = PhoneOperationCancellation.automation ?? host?.automationCancellation
         return await PhoneOperationCancellation.$automation.withValue(cancellation) {
-            await callInAutomationScope(name, args, session: session, answerBy: answerBy, local: local,
+            await callInAutomationScope(name, args, session: session, local: local,
                                         expectedApps: expectedApps, conversation: conversation, byOwnersVoice: byOwnersVoice,
                                         localTask: localTask, offeredMemoryIDs: offeredMemoryIDs,
                                         fastVoiceDirect: fastVoiceDirect, onActionSucceeded: onActionSucceeded)
         }
     }
 
-    private func callInAutomationScope(_ name: String, _ args: JSON, session: String?, answerBy: Double?, local: Bool, expectedApps: Set<String>?, conversation: String?, byOwnersVoice: Bool, localTask: String?, offeredMemoryIDs: Set<String>, fastVoiceDirect: Bool, onActionSucceeded: ActionSucceeded?) async -> ToolResult {
+    private func callInAutomationScope(_ name: String, _ args: JSON, session: String?, local: Bool, expectedApps: Set<String>?, conversation: String?, byOwnersVoice: Bool, localTask: String?, offeredMemoryIDs: Set<String>, fastVoiceDirect: Bool, onActionSucceeded: ActionSucceeded?) async -> ToolResult {
         if name == "status" { return status(includeOwnerDecisions: !fastVoiceDirect) }
         guard !PhoneOperationCancellation.stopped else { return Computer.stoppedResult }
         if fastVoiceDirect, name != "look", name != "do" {
             return ToolResult(text: "unknown tool \(name); fast voice supports look, do, and status", jpeg: nil, isError: true)
         }
-        if name == "screen_history" { return await screenHistoryCall(args, answerBy: answerBy) }
+        if name == "screen_history" { return await screenHistoryCall(args) }
         if name == "get_screenshot", local, !byOwnersVoice {
             guard let id = args["screenshot_id"]?.string, !id.isEmpty, let localTask else {
                 return ToolResult(text: "Use a screenshot_id from this task.", jpeg: nil, isError: true)
@@ -969,7 +915,7 @@ public final class PokiCore: @unchecked Sendable {
             return ToolResult(text: "Earlier screenshot \(id). Use a current screen read for taps.", jpeg: jpeg, isError: false)
         }
         if let tool = hostTools.value.first(where: { $0.name == name }) {
-            return await callHostTool(tool, args, session: session, answerBy: answerBy)
+            return await callHostTool(tool, args, session: session)
         }
         if name == "skills" || name == "routines" {
             // Memory only: no phone input, so it does not wait for a look or do in progress.
@@ -1046,7 +992,7 @@ public final class PokiCore: @unchecked Sendable {
                     }
                     return await computer.look(full: args["full"]?.bool ?? false, pane: args["pane"]?.string, session: session, local: local, expectedApps: expectedApps, localTask: localTask, wantPicture: wantPicture, fullPicture: fullPicture, preferLightTree: lightRead, lightLimits: lightLimits, fastVoiceDirect: fastVoiceDirect)
                 }
-                return await computer.act(actions: actions, full: args["full"]?.bool ?? false, finish: fastVoiceDirect ? false : (args["finish"]?.bool ?? false), session: session, answerBy: answerBy, app: fastVoiceDirect ? nil : args["app"], byOwnersVoice: byOwnersVoice, local: local, localTask: localTask, intent: intent, wantPicture: wantPicture, fullPicture: fullPicture, preferLightTree: lightRead, lightLimits: lightLimits, verifyLaunchOnly: verifyLaunchOnly, streamContinue: streamContinue, fastVoiceDirect: fastVoiceDirect, dispatchOnly: fastVoiceDirect && args["fast_voice_dispatch_only"]?.bool == true, priorTapRefs: fastVoiceDirect && args["fast_voice_prior_tap"]?.bool == true, onActionSucceeded: onActionSucceeded)
+                return await computer.act(actions: actions, full: args["full"]?.bool ?? false, finish: fastVoiceDirect ? false : (args["finish"]?.bool ?? false), session: session, app: fastVoiceDirect ? nil : args["app"], byOwnersVoice: byOwnersVoice, local: local, localTask: localTask, intent: intent, wantPicture: wantPicture, fullPicture: fullPicture, preferLightTree: lightRead, lightLimits: lightLimits, verifyLaunchOnly: verifyLaunchOnly, streamContinue: streamContinue, fastVoiceDirect: fastVoiceDirect, dispatchOnly: fastVoiceDirect && args["fast_voice_dispatch_only"]?.bool == true, priorTapRefs: fastVoiceDirect && args["fast_voice_prior_tap"]?.bool == true, onActionSucceeded: onActionSucceeded)
             }
         } catch {
             // Never reached in practice (every step has its own deadline), but a call always answers.
@@ -1085,10 +1031,6 @@ public final class PokiCore: @unchecked Sendable {
                 output.text += "\nat the MCP: \(Computer.seconds(now() - received)) s from the request to this answer, \(Computer.seconds(inside)) s of it the tool's own\(gateWaited > 0.5 ? ", \(Computer.seconds(gateWaited)) s waiting for the call before to finish" : "")\(after > 0.5 ? ", \(Computer.seconds(after)) s making the answer" : "")"
             }
         }
-        let earlier = fastVoiceDirect ? [] : lost.update { l -> [String] in defer { l = [] }; return l }
-        if !earlier.isEmpty {
-            output.text = "earlier, never delivered to you: " + earlier.joined(separator: "\n\n") + "\n\nnow:\n" + output.text
-        }
         let line = output.text.split(separator: "\n").first.map(String.init) ?? ""
         let thumbnail = fastVoiceDirect ? nil : (output.thumbnail ?? output.freshPNG.flatMap { try? host?.jpeg(fromPNG: $0, width: 96, quality: 0.5) })
         // The log keeps the error line too: the step's own wording (it names what a field held by case
@@ -1126,9 +1068,9 @@ public final class PokiCore: @unchecked Sendable {
         return output
     }
 
-    private func callHostTool(_ tool: HostTool, _ args: JSON, session: String?, answerBy: Double?) async -> ToolResult {
+    private func callHostTool(_ tool: HostTool, _ args: JSON, session: String?) async -> ToolResult {
         func run() async -> ToolResult {
-            let answer = await tool.run(args.serialized(), session, answerBy.map { max(0, $0 - now() - 3) })
+            let answer = await tool.run(args.serialized(), session, nil)
             return ToolResult(text: answer.text, jpeg: answer.jpeg, isError: answer.isError)
         }
         // A delegating tool makes its own look/do calls.
@@ -1151,7 +1093,6 @@ public final class PokiCore: @unchecked Sendable {
         var waitingForOwner = includeOwnerDecisions ? computer.handoffWaiting : false
         if state?.isStarting == true { waitingForOwner = true }
         var lines = ["runner: \(state?.describe ?? "unknown")"]
-        if let relay { lines.append("relay: \(relay.stateDescription)") }
         if let decider = config.decider() { lines.append("fast decisions: on (\(decider.name)); \(computer.fixesMade) steps fixed on the way since Poki started") }
         if includeOwnerDecisions {
             if let p = approvals.pending { lines.append("approval waiting on the phone: \(p.summary) (\(p.reason), id \(p.id))") }

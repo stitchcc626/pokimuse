@@ -1,13 +1,12 @@
 // ModeController.swift — pokimuse
-// Owns the persisted home-mode preference, the one-shot auto-mode decision, and the Muse relay
-// address plus its connection status. All user-facing mutations happen on the main actor; the
-// controller never stores or logs API keys, prompt text, or raw model replies.
+// Owns the persisted home-mode preference and the one-shot auto-mode decision. All
+// user-facing mutations happen on the main actor; the controller never stores or logs API
+// keys, prompt text, or raw model replies.
 import Foundation
 import Observation
 import SwiftUI
 
 typealias ModeModelAsk = (String) async -> String?
-typealias ModeRelayProbe = (URL) async -> RelayProbeOutcome
 
 @Observable
 final class ModeController {
@@ -16,16 +15,13 @@ final class ModeController {
     enum Keys {
         static let preference = "pokimuse.mode.preference"
         static let decision = "pokimuse.mode.decision"
-        static let relayURL = "pokimuse.muse.relayURL"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let modelAsk: ModeModelAsk
-    @ObservationIgnored private let relayProbe: ModeRelayProbe
     @ObservationIgnored private var started = false
     @ObservationIgnored private var autoTask: Task<Void, Never>?
     @ObservationIgnored private var autoGeneration = UUID()
-    @ObservationIgnored private var probeGeneration = UUID()
 
     /// The person's saved choice on the home page: Poki automation, Muse sandbox, or Auto.
     private(set) var preference: PokiMode
@@ -34,21 +30,13 @@ final class ModeController {
     private(set) var active: PokiMode
     /// The most recent auto-mode decision, persisted so the next launch starts in it at once.
     private(set) var decision: ModeDecision?
-    /// The saved, normalized relay/hub address (empty when unset).
-    private(set) var relayURL: String
-    /// Connection state of the saved relay address.
-    private(set) var relayStatus: RelayConnection
-    /// Why the last edited relay address was rejected. Never overwrites `relayStatus`.
-    private(set) var relayInputProblem: RelayAddressError?
     /// An auto-mode model decision is in flight.
     private(set) var isDeciding = false
 
     init(defaults: UserDefaults = .standard,
-         modelAsk: @escaping ModeModelAsk = ModeController.liveModelAsk,
-         relayProbe: @escaping ModeRelayProbe = ModeController.liveRelayProbe) {
+         modelAsk: @escaping ModeModelAsk = ModeController.liveModelAsk) {
         self.defaults = defaults
         self.modelAsk = modelAsk
-        self.relayProbe = relayProbe
         let savedPreference = defaults.string(forKey: Keys.preference).flatMap(PokiMode.init(rawValue:)) ?? .poki
         self.preference = savedPreference
         let storedDecision: ModeDecision? = {
@@ -56,33 +44,16 @@ final class ModeController {
             return try? JSONDecoder().decode(ModeDecision.self, from: data)
         }()
         self.decision = storedDecision
-        let storedRelay = (defaults.string(forKey: Keys.relayURL) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        self.relayURL = storedRelay
         switch savedPreference {
         case .poki: self.active = .poki
         case .muse: self.active = .muse
         case .auto: self.active = storedDecision?.mode ?? .poki
         }
-        self.relayStatus = storedRelay.isEmpty ? .notConfigured : .unknown
     }
 
     deinit { autoTask?.cancel() }
 
     // MARK: Derived state
-
-    /// True when the saved relay uses plaintext http on a local/loopback address.
-    var relayUsesPlaintextHTTP: Bool { RelayAddressRules.isPlaintextLocalHTTP(relayURL) }
-
-    /// The relay's own Web UI when it is configured, reachable, and an http(s) URL. `MuseWebView`
-    /// loads this same-origin page instead of the bundled preview; when nil it shows the bundled
-    /// nanoMuse UI and the relay stays a health-checked setting only.
-    var remoteWebURL: URL? {
-        guard case .reachable = relayStatus,
-              let url = URL(string: relayURL),
-              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
-              url.host?.isEmpty == false else { return nil }
-        return url
-    }
 
     /// What the Auto line under the picker says: in-flight, settled with reason, or waiting.
     var autoStatusText: String {
@@ -115,9 +86,6 @@ final class ModeController {
             "app": "pokimuse",
             "mode": "muse",
             "sandbox": "static-preview",
-            "relayURL": relayURL,
-            "relayStatus": relayStatus.bridgeWord,
-            "relayPlaintextLocal": relayUsesPlaintextHTTP,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
               let text = String(data: data, encoding: .utf8) else { return "{}" }
@@ -128,15 +96,13 @@ final class ModeController {
 
     // MARK: Lifecycle and selection
 
-    /// Called once by the root view when the app's UI appears: probes a saved relay and runs
-    /// the auto decision once per launch.
+    /// Called once by the root view when the app's UI appears: runs the auto decision once per launch.
     @MainActor
     func start() {
         guard !started else { return }
         started = true
-        if !relayURL.isEmpty { probeRelay() }
         if preference == .auto { runAutoDecision() }
-        appendLog("modes started preference=\(preference.rawValue) active=\(active.rawValue) relay=\(relayURL.isEmpty ? "not set" : RelayAddressRules.displayLabel(relayURL))")
+        appendLog("modes started preference=\(preference.rawValue) active=\(active.rawValue)")
     }
 
     /// The person tapped one of the three modes on the home page.
@@ -145,7 +111,6 @@ final class ModeController {
         invalidateAuto()
         preference = mode
         defaults.set(mode.rawValue, forKey: Keys.preference)
-        relayInputProblem = nil
         switch mode {
         case .poki:
             active = .poki
@@ -178,70 +143,6 @@ final class ModeController {
         appendLog("auto routed: active=\(mode.rawValue)\(changed ? " (changed)" : "")")
     }
 
-    // MARK: Relay configuration
-
-    /// Validates and saves a relay address, then probes `/api/health`. Returns false and sets
-    /// `relayInputProblem` when the address is rejected; the previously saved address stays.
-    @discardableResult
-    @MainActor
-    func setRelayURL(_ raw: String) -> Bool {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        relayInputProblem = nil
-        if trimmed.isEmpty {
-            relayURL = ""
-            defaults.removeObject(forKey: Keys.relayURL)
-            probeGeneration = UUID()
-            relayStatus = .notConfigured
-            appendLog("relay address cleared")
-            return true
-        }
-        switch RelayAddressRules.check(trimmed) {
-        case .invalid(let error):
-            relayInputProblem = error
-            appendLog("relay address rejected: \(error.rawValue)")
-            return false
-        case .valid(let normalized, let plaintextLocal):
-            relayURL = normalized
-            defaults.set(normalized, forKey: Keys.relayURL)
-            appendLog("relay address saved: \(RelayAddressRules.displayLabel(normalized))\(plaintextLocal ? " (plaintext http, local only)" : "")")
-            probeRelay()
-            return true
-        }
-    }
-
-    /// Checks the saved relay's `/api/health`. No other relay endpoint is contacted.
-    @MainActor
-    func probeRelay() {
-        guard !relayURL.isEmpty else {
-            relayStatus = .notConfigured
-            return
-        }
-        guard let health = Self.healthURL(for: relayURL) else {
-            relayStatus = .unreachable(detail: RelayAddressError.malformed.message)
-            return
-        }
-        let generation = UUID()
-        probeGeneration = generation
-        relayStatus = .checking
-        let probe = relayProbe
-        let label = RelayAddressRules.displayLabel(relayURL)
-        Task { @MainActor [weak self] in
-            let outcome = await probe(health)
-            guard let self, self.probeGeneration == generation else { return }
-            if outcome.reachable {
-                self.relayStatus = .reachable(version: outcome.version ?? "")
-            } else {
-                self.relayStatus = .unreachable(detail: outcome.detail)
-            }
-            self.appendLog("relay probe host=\(label): \(outcome.reachable ? "reachable" : "unreachable")")
-        }
-    }
-
-    nonisolated static func healthURL(for relay: String) -> URL? {
-        guard let base = URL(string: relay), base.scheme != nil, base.host != nil else { return nil }
-        return base.appendingPathComponent("api").appendingPathComponent("health")
-    }
-
     // MARK: Auto decision
 
     @MainActor
@@ -252,9 +153,9 @@ final class ModeController {
         isDeciding = false
     }
 
-    /// One lightweight model call per launch/selection. The prompt carries only whether a
-    /// relay is configured. On any failure (no model, timeout, unparseable reply) the choice
-    /// falls back to a deterministic heuristic after checking relay reachability.
+    /// One lightweight model call per launch/selection. The prompt carries only the two mode
+    /// descriptions. On any failure (no model, timeout, unparseable reply) the choice falls back
+    /// to a deterministic heuristic.
     @MainActor
     private func runAutoDecision() {
         autoTask?.cancel()
@@ -262,7 +163,7 @@ final class ModeController {
         autoGeneration = generation
         isDeciding = true
         let ask = modelAsk
-        let prompt = ModeDecision.prompt(relayConfigured: !relayURL.isEmpty)
+        let prompt = ModeDecision.prompt()
         autoTask = Task { @MainActor [weak self] in
             let reply = await ask(prompt)
             guard let self, self.autoGeneration == generation, self.preference == .auto else { return }
@@ -272,14 +173,7 @@ final class ModeController {
                 return
             }
             let note = reply == nil ? "model unavailable" : "reply unparseable"
-            var reachable = false
-            if !self.relayURL.isEmpty, let health = Self.healthURL(for: self.relayURL) {
-                let outcome = await self.relayProbe(health)
-                reachable = outcome.reachable
-            }
-            guard self.autoGeneration == generation, self.preference == .auto else { return }
-            let fallback = ModeDecision.heuristic(relayConfigured: !self.relayURL.isEmpty, relayReachable: reachable)
-            self.finishAutoDecision(fallback, note: note)
+            self.finishAutoDecision(ModeDecision.heuristic(), note: note)
         }
     }
 
@@ -298,7 +192,7 @@ final class ModeController {
     // MARK: Logging
 
     /// The only place this feature writes to the app log. Callers pass fixed wording, a mode
-    /// name, a sanitized reason, or a relay label without credentials/query.
+    /// name, or a sanitized reason.
     @MainActor
     private func appendLog(_ message: String) {
         AppLog.shared.add("modes", message)
@@ -320,35 +214,6 @@ final class ModeController {
         let model = ModelKeys.selectedModel
         guard !model.isEmpty else { return nil }
         return await AccountDecisions.ask(provider, model: model, prompt: prompt, instructions: ModeDecision.instructions)
-    }
-
-    /// GET the relay's `/api/health` with a short timeout. Only used when the user configured
-    /// a relay address (explicitly or via Auto fallback).
-    nonisolated static func liveRelayProbe(_ url: URL) async -> RelayProbeOutcome {
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = 5
-        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 5
-        config.timeoutIntervalForResource = 8
-        config.waitsForConnectivity = false
-        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
-        do {
-            let (data, response) = try await session.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            return RelayHealth.interpret(status: status, data: data)
-        } catch {
-            return RelayProbeOutcome(
-                reachable: false, version: nil,
-                detail: ModeCopy.text(
-                    en: "Could not reach the relay: \(error.localizedDescription)",
-                    zhHans: "无法连接 Relay：\(error.localizedDescription)",
-                    zhHant: "無法連線 Relay：\(error.localizedDescription)"))
-        }
     }
 }
 

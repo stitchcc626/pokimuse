@@ -46,19 +46,7 @@ enum PermissionsProbe {
         case .noAnswer: .noAnswer
         case .off: .off
         }
-        snapshot.relay = relay(model)
         return snapshot
-    }
-
-    private static func relay(_ model: AppModel) -> PermissionsRelay {
-        guard model.relayAddress != nil else { return .notSet }
-        guard model.relayEnabled else { return .off }
-        switch model.relayStatus {
-        case .off: return .off
-        case .connecting: return .connecting
-        case .ready: return .online
-        case .offline: return .offline
-        }
     }
 }
 

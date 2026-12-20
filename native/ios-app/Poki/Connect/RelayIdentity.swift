@@ -1,209 +1,72 @@
 import CryptoKit
 import Foundation
-import os
-import PokiCore
 import Security
+import os
 
-/// The phone's relay identity (docs/ios-core.md, section 1): an Ed25519 key made once and kept in the
-/// keychain, the label derived from it, and the connector secrets, one per MCP client, each revocable.
-/// The relay never sees a secret, only its sha256.
-struct ConnectorSecret: Codable, Identifiable, Hashable, Sendable {
-    var id: String { secret }
-    var name: String
-    var secret: String
-    var created: Date
-    /// The owner named it: an agent connecting later keeps that name.
-    var named = false
-    /// The first agent that connected through it ("Claude", "Cursor"): its name (unless the owner
-    /// named it) and its icon.
-    var agent: String?
-    var hash: String { SHA256.hash(data: Data(secret.utf8)).map { String(format: "%02x", $0) }.joined() }
+/// The phone's Ed25519 key for local links (USB or Wi-Fi), made once and kept in the keychain.
+/// The relay it was first made for is gone; RelayRemoval clears what that left behind.
+enum LocalLinkKey {
+    /// The Keychain account of the key the local link handshake signs with.
+    static let account = "localLink.ed25519"
+    /// The relay identity's key account, from the versions before the relay was removed.
+    static let legacyAccount = "relay.ed25519"
+    private static let lock = NSLock()
 
-    init(name: String, secret: String, created: Date, named: Bool = false, agent: String? = nil) {
-        self.name = name; self.secret = secret; self.created = created; self.named = named; self.agent = agent
+    static func load(storage: PokiStorage = .live) throws -> Curve25519.Signing.PrivateKey {
+        try lock.withLock {
+            if let raw = try Keychain.read(account, storage: storage) {
+                return try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
+            }
+            // The phone's old relay key is the same Ed25519 identity: keep it, so a computer that
+            // knew this phone still does.
+            if let raw = try Keychain.read(legacyAccount, storage: storage) {
+                try Keychain.write(raw, account: account, storage: storage)
+                return try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
+            }
+            let made = Curve25519.Signing.PrivateKey()
+            try Keychain.write(made.rawRepresentation, account: account, storage: storage)
+            return made
+        }
     }
-
-    // Connectors saved before these fields were added: a name other than "Connector N" was the owner's.
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = try c.decode(String.self, forKey: .name)
-        secret = try c.decode(String.self, forKey: .secret)
-        created = try c.decode(Date.self, forKey: .created)
-        agent = try c.decodeIfPresent(String.self, forKey: .agent)
-        named = try c.decodeIfPresent(Bool.self, forKey: .named) ?? !Self.isDefault(name)
-    }
-
-    static func isDefault(_ name: String) -> Bool { name.range(of: #"^Connector \d+$"#, options: .regularExpression) != nil }
 }
 
-@MainActor
-@Observable
-final class RelayIdentity {
-    private static let keyAccount = "relay.ed25519"
-    private static let secretsAccount = "relay.secrets"
-    private static let ioQueue = DispatchQueue(label: "nz.zheha.poki.relay-identity", qos: .userInitiated)
+/// Clears what the removed relay left on the phone: its address and switches (MCP relay and Muse
+/// hub), its signing key and the connector secrets. Chats, sessions and every other setting stay.
+/// Every step is a no-op once done, so it is safe to run again; it never throws, and the Keychain
+/// work runs off the main thread, so a launch is never held up or stopped by it.
+enum RelayRemoval {
+    static let doneKey = "relayRemoval.done"
+    /// The settings the two relays kept: the MCP relay's address and switch, the Muse hub's address.
+    static let defaultsKeys = ["relayAddress", "relayEnabled", "pokimuse.muse.relayURL"]
+    /// The relay identity's Keychain items: its Ed25519 key and the connector secrets.
+    static let keychainAccounts = ["relay.ed25519", "relay.secrets"]
+    private static let queue = DispatchQueue(label: "nz.zheha.poki.relay-removal", qos: .utility)
 
-    private(set) var label = ""
-    private(set) var secrets: [ConnectorSecret] = []
-    private(set) var error: String?
-    private(set) var isLoaded = false
-    private var key: Curve25519.Signing.PrivateKey?
-    private let storage: PokiStorage
-    @ObservationIgnored private var loadWaiters: [CheckedContinuation<Void, Never>] = []
-    @ObservationIgnored var onLoaded: (() -> Void)?
+    /// Runs in the background. Once everything is gone this is a no-op; a relay setting that an old
+    /// backup put back makes it run again.
+    static func run(storage: PokiStorage = .live) {
+        let defaults = storage.defaults
+        let hasSettings = defaultsKeys.contains { defaults.object(forKey: $0) != nil }
+        guard hasSettings || !defaults.bool(forKey: doneKey) else { return }
+        queue.async { _ = clean(storage: storage) }
+    }
 
-    init(storage: PokiStorage = .live, deferLoad: Bool = false) {
-        self.storage = storage
-        if deferLoad {
-            startBackgroundLoad()
-        } else {
-            load()
+    /// Does the cleanup now. Returns false when the Keychain could not be read or written; the next
+    /// launch tries again. The local-link key is kept, not the relay identity.
+    @discardableResult
+    static func clean(storage: PokiStorage = .live) -> Bool {
+        let defaults = storage.defaults
+        for key in defaultsKeys { defaults.removeObject(forKey: key) }
+        var complete = true
+        do { _ = try LocalLinkKey.load(storage: storage) } catch { complete = false }
+        for account in keychainAccounts where complete || account != LocalLinkKey.legacyAccount {
+            if !Keychain.delete(account, storage: storage) { complete = false }
         }
-    }
-
-    var publicKey: Data? { key?.publicKey.rawRepresentation }
-    var signingKey: Curve25519.Signing.PrivateKey? { key }
-    var accessHashes: [String] { secrets.map(\.hash) }
-
-    func waitUntilLoaded() async {
-        if isLoaded { return }
-        await withCheckedContinuation { continuation in
-            if isLoaded {
-                continuation.resume()
-            } else {
-                loadWaiters.append(continuation)
-            }
+        if complete {
+            defaults.set(true, forKey: doneKey)
+            NSLog("Poki: removed the relay settings and connector identity")
         }
-    }
-
-    func url(for secret: ConnectorSecret, relay: RelayAddress) -> URL {
-        relay.connectorBase.appendingPathComponent(label).appendingPathComponent(secret.secret).appendingPathComponent("mcp")
-    }
-
-    func sign(_ message: Data) throws -> Data {
-        if !isLoaded { load() }
-        guard let key else { throw NSError(domain: "Poki", code: 1, userInfo: [NSLocalizedDescriptionKey: "no relay key"]) }
-        return try key.signature(for: message)
-    }
-
-    func addSecret(name: String) -> ConnectorSecret {
-        if !isLoaded { load() }
-        var bytes = [UInt8](repeating: 0, count: 32)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        let taken = Set(secrets.map(\.name))
-        var next = 1
-        while taken.contains("Connector \(next)") { next += 1 }
-        let secret = ConnectorSecret(name: name.isEmpty ? "Connector \(next)" : name, secret: Data(bytes).base64URL, created: Date(), named: !name.isEmpty)
-        secrets.append(secret)
-        save()
-        return secret
-    }
-
-    /// The owner's own name for it; an agent connecting later does not change it.
-    func rename(_ secret: ConnectorSecret, to name: String) {
-        if !isLoaded { load() }
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, let i = secrets.firstIndex(where: { $0.secret == secret.secret }) else { return }
-        secrets[i].name = name
-        secrets[i].named = true
-        save()
-    }
-
-    /// An agent connected through the connector with this hash: the first one gives it its icon, and
-    /// its name unless the owner named it.
-    func noteAgent(hash: String, client: String) {
-        if !isLoaded { load() }
-        let client = client.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !client.isEmpty, let i = secrets.firstIndex(where: { $0.hash == hash }), secrets[i].agent == nil else { return }
-        secrets[i].agent = client
-        if !secrets[i].named {
-            let taken = Set(secrets.enumerated().filter { $0.offset != i }.map(\.element.name))
-            var name = client, n = 2
-            while taken.contains(name) { name = "\(client) \(n)"; n += 1 }
-            secrets[i].name = name
-        }
-        save()
-    }
-
-    func revoke(_ secret: ConnectorSecret) {
-        if !isLoaded { load() }
-        secrets.removeAll { $0 == secret }
-        save()
-    }
-
-    private struct LoadedPayload: Sendable {
-        let key: Curve25519.Signing.PrivateKey?
-        let secrets: [ConnectorSecret]
-        let label: String
-        let error: String?
-    }
-
-    private nonisolated static func readFromKeychain(storage: PokiStorage) -> LoadedPayload {
-        do {
-            let loaded: Curve25519.Signing.PrivateKey
-            if let raw = try Keychain.read(Self.keyAccount, storage: storage) {
-                loaded = try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
-            } else {
-                let made = Curve25519.Signing.PrivateKey()
-                try Keychain.write(made.rawRepresentation, account: Self.keyAccount, storage: storage)
-                loaded = made
-            }
-            let secrets: [ConnectorSecret]
-            if let data = try Keychain.read(Self.secretsAccount, storage: storage) {
-                secrets = (try? JSONDecoder().decode([ConnectorSecret].self, from: data)) ?? []
-            } else {
-                secrets = []
-            }
-            return LoadedPayload(key: loaded, secrets: secrets, label: base32(loaded.publicKey.rawRepresentation), error: nil)
-        } catch {
-            return LoadedPayload(key: nil, secrets: [], label: "", error: "\(error)")
-        }
-    }
-
-    private func startBackgroundLoad() {
-        let storage = self.storage
-        Self.ioQueue.async { [weak self] in
-            let payload = Self.readFromKeychain(storage: storage)
-            Task { @MainActor [weak self] in
-                guard let self, !self.isLoaded else { return }
-                self.apply(payload)
-            }
-        }
-    }
-
-    private func load() {
-        let storage = self.storage
-        apply(Self.ioQueue.sync { Self.readFromKeychain(storage: storage) })
-    }
-
-    private func apply(_ payload: LoadedPayload) {
-        key = payload.key
-        secrets = payload.secrets
-        label = payload.label
-        error = payload.error
-        isLoaded = true
-        let waiters = loadWaiters
-        loadWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
-        onLoaded?()
-    }
-
-    private func save() {
-        let storage = self.storage
-        let snapshot = secrets
-        do {
-            let encoded = try JSONEncoder().encode(snapshot)
-            Self.ioQueue.async { [weak self] in
-                do {
-                    try Keychain.write(encoded, account: Self.secretsAccount, storage: storage)
-                } catch {
-                    let message = "\(error)"
-                    Task { @MainActor [weak self] in self?.error = message }
-                }
-            }
-        } catch {
-            self.error = "\(error)"
-        }
+        return complete
     }
 }
 
@@ -249,7 +112,8 @@ enum Keychain {
         try write(data, account: account, service: storage.keychainService)
     }
 
-    static func delete(_ account: String, storage: PokiStorage) {
+    @discardableResult
+    static func delete(_ account: String, storage: PokiStorage) -> Bool {
         delete(account, service: storage.keychainService)
     }
 
@@ -374,8 +238,9 @@ enum Keychain {
         }
     }
 
-    static func delete(_ account: String, service name: String = defaultService) {
-        try? remove(account, service: name)
+    @discardableResult
+    static func delete(_ account: String, service name: String = defaultService) -> Bool {
+        do { try remove(account, service: name); return true } catch { return false }
     }
 
     static func remove(_ account: String, service name: String = defaultService) throws {
@@ -385,22 +250,6 @@ enum Keychain {
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
         }
-    }
-}
-
-extension RelayAddress {
-    /// The relay the person entered in Connect, kept across launches. Poki has no default relay.
-    static var saved: RelayAddress? {
-        get { saved(in: .live) }
-        set { setSaved(newValue, in: .live) }
-    }
-
-    static func saved(in storage: PokiStorage = .live) -> RelayAddress? {
-        storage.defaults.string(forKey: "relayAddress").flatMap { RelayAddress($0) }
-    }
-
-    static func setSaved(_ address: RelayAddress?, in storage: PokiStorage = .live) {
-        storage.defaults.set(address?.origin.absoluteString, forKey: "relayAddress")
     }
 }
 

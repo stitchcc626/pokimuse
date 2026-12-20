@@ -5,8 +5,8 @@ import ImageIO
 import PokiCore
 import UniformTypeIdentifiers
 
-/// PokiCore, linked: the on-phone MCP server behind the relay. This maps its events onto the shell's,
-/// and answers its host questions (signing key, connector hashes, JPEG encoding, the runner's state).
+/// PokiCore, linked: the on-phone MCP server. This maps its events onto the shell's, and answers its
+/// host questions (signing key, JPEG encoding, the runner's state).
 final class LiveCore: CoreSession {
     private let host: AppCoreHost
     private let core: PokiCore
@@ -16,10 +16,11 @@ final class LiveCore: CoreSession {
 
     init(host: AppCoreHost, transport: HTTPTransport, storage: PokiStorage = .live) {
         self.host = host
+        // The relay is gone: what it left is cleared in the background, and the local link keeps
+        // signing with the phone's key, from the storage this core was given.
+        RelayRemoval.run(storage: storage)
+        host.use(storage: storage)
         var config = CoreConfig()
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
-        config.relayAppVersion = "\(version) (\(build))"
         // Signing tools may rename the app; its own id is Poki too.
         if let own = Bundle.main.bundleIdentifier { config.ownApps.append(own) }
         // Read at each step, from the saved choice the Approvals page shows: Never Ask lets optional
@@ -65,13 +66,11 @@ final class LiveCore: CoreSession {
 
     deinit { pump?.cancel() }
 
-    func start(relay: RelayAddress) { core.start(relay: relay) }
     /// A computer's connection over USB or Wi-Fi (LocalListener): PokiCore proves both sides and
-    /// answers its requests as it answers the relay's (issue #609).
+    /// answers its requests (issue #609).
     func serveLocal(_ connection: WebSocketConnection, transport: LocalTransport, computers: LocalComputers) async {
         await core.serveLocal(connection, transport: transport, host: computers)
     }
-    func stop() { core.stop(); continuation.yield(.relay(.off)) }
     func resolveApproval(id: String, approved: Bool) { core.resolveApproval(id: id, approved: approved) }
     var hasPendingDecision: Bool { core.pendingApproval != nil || core.handoff != nil }
     var hasActiveDecision: Bool { core.hasActiveDecision }
@@ -83,7 +82,6 @@ final class LiveCore: CoreSession {
     func clearConnectorStep(connector: String, summary: String, always: Bool, waiting seconds: Double) async -> TapClearance {
         await core.clearConnectorStep(connector: connector, summary: summary, always: always, waiting: seconds)
     }
-    func accessChanged() { core.accessChanged() }
     /// The app's own MCP tools (ask_poki), after look, do and status.
     func setHostTools(_ tools: [HostTool]) { core.setHostTools(tools) }
     func saveTaskMemories(_ writes: [TaskMemoryWrite], conversation: String, task: String) -> [Int] {
@@ -125,9 +123,6 @@ final class LiveCore: CoreSession {
 
     private static func map(_ event: CoreEvent) -> ShellEvent {
         switch event {
-        case .relay(.connecting): return .relay(.connecting)
-        case .relay(.ready): return .relay(.ready)
-        case .relay(.offline(let why)): return .relay(.offline(why))
         case .toolStarted(let activity): return .toolStarted(name: activity.name, summary: activity.summary, session: activity.session)
         case .toolFinished(let activity, let outcome, let facts):
             let delivery: String
@@ -144,7 +139,7 @@ final class LiveCore: CoreSession {
     }
 }
 
-/// The relay key PokiCore signs with: the app's Ed25519 key from the keychain.
+/// The key PokiCore signs with for local links: the app's Ed25519 key from the keychain.
 struct DeviceKey: RelayKey {
     let key: Curve25519.Signing.PrivateKey
     var publicKey: Data { key.publicKey.rawRepresentation }
@@ -155,8 +150,9 @@ struct DeviceKey: RelayKey {
 /// its own tasks.
 final class AppCoreHost: CoreHost, @unchecked Sendable {
     private let lock = NSLock()
+    private let keyLock = NSLock()
     private var key: Curve25519.Signing.PrivateKey?
-    private var hashes: [String] = []
+    private var keyStorage: PokiStorage?
     private var runner: RunnerState = .starting("not started")
     private var restart: (@Sendable () -> Void)?
     private var paused = false
@@ -177,7 +173,8 @@ final class AppCoreHost: CoreHost, @unchecked Sendable {
         }
     }
 
-    func update(key: Curve25519.Signing.PrivateKey?, hashes: [String]) { lock.withLock { self.key = key; self.hashes = hashes } }
+    /// The storage the local link's key is read from: the app's, or a test's isolated one.
+    func use(storage: PokiStorage) { keyLock.withLock { keyStorage = storage } }
     func update(runner: RunnerState) { lock.withLock { self.runner = runner } }
     /// Status queries must not wake or retry automation.
     var currentRunner: RunnerState { lock.withLock { runner } }
@@ -227,16 +224,12 @@ final class AppCoreHost: CoreHost, @unchecked Sendable {
     func setPaused(_ value: Bool) { lock.withLock { paused = value } }
 
     func signingKey() throws -> RelayKey {
-        guard let key = lock.withLock({ self.key }) else { throw NSError(domain: "Poki", code: 1, userInfo: [NSLocalizedDescriptionKey: "no relay key in the keychain"]) }
-        return DeviceKey(key: key)
-    }
-    func accessHashes() -> [String] { lock.withLock { hashes } }
-    private var consent: (@Sendable (String, String, String) async -> Bool)?
-    /// The owner's OK for a client outside the relay's known list (AppModel.askToConnect).
-    func onConsent(_ action: @escaping @Sendable (String, String, String) async -> Bool) { lock.withLock { consent = action } }
-    func approveConnection(client: String, callback: String, connector: String) async -> Bool {
-        guard let ask = lock.withLock({ consent }) else { return false }
-        return await ask(client, callback, connector)
+        try keyLock.withLock {
+            if let key { return DeviceKey(key: key) }
+            let loaded = try LocalLinkKey.load(storage: keyStorage ?? .live)
+            key = loaded
+            return DeviceKey(key: loaded)
+        }
     }
     /// PokiCore asks as each device tool begins. A paused runner is started here, so the call answers
     /// "starting" and the next one finds it running. A failed session is opened again for this call,

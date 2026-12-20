@@ -1,6 +1,6 @@
 // MuseModeView.swift — pokimuse
 // The Muse sandbox screen: the real built-in Linux environment (iSH-ARM64 + Alpine rootfs).
-// The web/relay preview from the previous alpha is retired; the sandbox runs on this iPhone.
+// The web preview from the previous alpha is retired; the sandbox runs on this iPhone.
 import SwiftUI
 
 struct MuseModeView: View {

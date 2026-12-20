@@ -1,7 +1,7 @@
 // MuseAssets.swift — pokimuse
 // The bundled nanoMuse Web UI is served to WKWebView through a custom scheme handler that only
 // reads files listed in MuseStaticManifest.json from the app bundle. The web view never loads
-// file:// URLs and never proxies network requests to the relay.
+// file:// URLs and never proxies network requests.
 import Foundation
 import WebKit
 
@@ -120,10 +120,10 @@ struct MuseAssetResponder {
         }
         let decoded = path.removingPercentEncoding ?? path
         let trimmed = decoded.hasPrefix("/") ? String(decoded.dropFirst()) : decoded
-        // The static preview has no relay bridge: API calls answer an honest JSON error instead
+        // The static preview has no API bridge: API calls answer an honest JSON error instead
         // of falling back to the SPA shell. No request leaves the device from this handler.
         if trimmed == "api" || trimmed.hasPrefix("api/") || trimmed == "__pokimuse" || trimmed.hasPrefix("__pokimuse/") {
-            return json(503, ["ok": false, "error": "Muse relay bridge is not available in this bundled preview."])
+            return json(503, ["ok": false, "error": "The Muse API bridge is not available in this bundled preview."])
         }
         guard let relative = MuseStaticStore.sanitized(decoded) else { return text(404, "Not Found") }
         let target: String

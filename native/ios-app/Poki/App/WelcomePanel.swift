@@ -382,7 +382,7 @@ extension View {
                     switch route {
                     case .model, .voiceKey: ModelSettingsView()
                     case .screenHistory: HistoryPage()
-                    case .agents: AgentsAndRelayView(path: path)
+                    case .agents: ExternalConnectionsView(path: path)
                     default: EmptyView()
                     }
                 }

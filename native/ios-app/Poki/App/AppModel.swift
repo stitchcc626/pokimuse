@@ -15,27 +15,6 @@ final class AppModel {
     /// the root view and the home picker share one persisted state.
     let modes: ModeController
     var setup: SetupState { didSet { setup.save(storage: storage) } }
-    let identity: RelayIdentity
-    /// The person's own relay (Connect). Poki has no default relay and sends nothing until one is set.
-    private(set) var relayAddress: RelayAddress?
-    /// The relay on or off (Agents > MCP Relay). On by default, and turned on when an address is set;
-    /// off, Poki makes no relay connection and only its own chat agent can use the phone.
-    private(set) var relayEnabled: Bool
-    /// The relay Poki connects to: the address, while the relay is on.
-    var activeRelay: RelayAddress? { relayEnabled ? relayAddress : nil }
-
-    func setRelayEnabled(_ on: Bool) {
-        guard on != relayEnabled, relayAddress != nil || !on else { return }
-        relayEnabled = on
-        storage.defaults.set(on, forKey: "relayEnabled")
-        log.add("relay", on ? "turned on" : "turned off")
-        if !on { relayStatus = .off }
-        guard sessionOn else { return }
-        if on, let relayAddress {
-            resumeRestingSession()
-            core.start(relay: relayAddress)
-        } else { core.stop() }
-    }
     let loopback: LoopbackMonitor
     @ObservationIgnored lazy var loopbackRecovery = LoopbackRecovery(
         active: { UIApplication.shared.applicationState == .active },
@@ -68,7 +47,6 @@ final class AppModel {
     let signer = SelfSigner()
     let voice: VoiceModel
     private(set) var runner = RunnerStatus.idle
-    private(set) var relayStatus = RelayStatus.off
     private(set) var sessionOn = false
     private(set) var activityText = "Idle"
     private(set) var lastAction: String?
@@ -265,7 +243,7 @@ final class AppModel {
     /// Poki Runner or Poki's own process, fixed for this launch (Debug tab).
     let automationPath = AutomationPath.current
     private let core: LiveCore
-    /// Poki Setup's poki-mcp over the USB cable or the same Wi-Fi, beside the relay (issue #609).
+    /// Poki Setup's poki-mcp over the USB cable or the same Wi-Fi (issue #609).
     private var localListener: LocalListener?
     private let launcher: RunnerLauncher
     private let pairer: DevicePairing
@@ -381,7 +359,7 @@ final class AppModel {
         loopbackRecovery.dismissFailure()
     }
 
-    /// look, do or status run here as a relay call would be (the Debug probe's end-to-end check).
+    /// look, do or status run here as an agent call would be (the Debug probe's end-to-end check).
     /// The probe opened the in-process session itself (on the simulator there is no launcher), so
     /// PokiCore may act now.
     func inProcessReadyForProbe() {
@@ -507,9 +485,6 @@ final class AppModel {
         self.modes = modes
         self.loopback = monitor ?? LoopbackMonitor()
         self.setup = SetupState.load(storage: resolvedStorage)
-        self.identity = RelayIdentity(storage: resolvedStorage, deferLoad: storage == nil)
-        self.relayAddress = RelayAddress.saved(in: resolvedStorage)
-        self.relayEnabled = resolvedStorage.defaults.object(forKey: "relayEnabled") as? Bool ?? true
         self.classifierLevel = ApprovalClassifier.Level.saved(in: resolvedStorage)
         self.askPokiTool = resolvedStorage.defaults.bool(forKey: AskPoki.onKey)
         self.idleStopSeconds = resolvedStorage.defaults.object(forKey: Self.idleStopDefaultsName) as? Int ?? 60
@@ -577,15 +552,6 @@ final class AppModel {
         }
         // inFront starts true before the first scene callback, including a background launch.
         self.activity.canStart = { [weak self] in self?.inFront == true && UIApplication.shared.applicationState == .active }
-        host.update(key: identity.signingKey, hashes: identity.accessHashes)
-        identity.onLoaded = { [weak self] in
-            guard let self else { return }
-            self.host.update(key: self.identity.signingKey, hashes: self.identity.accessHashes)
-            if self.sessionOn { self.core.accessChanged() }
-        }
-        host.onConsent { [weak self] client, callback, connector in
-            await self?.askToConnect(client: client, callback: callback, connector: connector) ?? false
-        }
         if transport == nil, UIDevice.current.userInterfaceIdiom == .phone {
             host.onAutoUnlock { [weak self] timeout in
                 await self?.unlockForLocalTask(timeout: timeout) ?? .skipped
@@ -598,7 +564,7 @@ final class AppModel {
             log.add("auto-unlock", transport != nil ? "handler not registered for custom transport" : "handler not registered on this device")
         }
         let computers = LocalComputers(host: host) { [weak self] computer in
-            // The owner's OK, as for a connector sign-in from a client the relay does not know.
+            // The owner's OK, as for a connector sign-in from an unknown client.
             await self?.askToConnect(client: computer.describe, callback: computer.agent.isEmpty ? computer.app : "\(computer.app), \(computer.agent)", connector: computer.connector) ?? false
         }
         let log = self.log
@@ -660,7 +626,7 @@ final class AppModel {
         voice.onFastVoicePrepare = { [weak self] in self?.warmUpForFastVoice() }
         // One pump for the app's whole life. Cancelling a task that reads an AsyncStream ends the
         // stream for good, so a pump per session would go silent after the first Turn off (no steps,
-        // no approvals, no relay state in the log, which is what happened on the phone).
+        // no approvals, no connection state in the log, which is what happened on the phone).
         eventsTask = Task { [weak self, core] in
             for await event in core.events { self?.handle(event) }
         }
@@ -716,10 +682,6 @@ final class AppModel {
                 guard now.timeIntervalSince(self.lastHandoffTickAt) >= interval else { return }
                 self.scheduleHandoffTick()
             }
-        }
-        // An agent whose session began before this launch is named from its connector.
-        SessionStore.shared.connectorAgent = { [identity] hash in
-            identity.secrets.first { $0.hash == hash }.map { $0.named ? $0.name : ($0.agent ?? $0.name) }
         }
         if resolvedStorage.defaults.string(forKey: "pokiSample") != nil { loadSample() }
         terminationObserver = NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
@@ -1227,7 +1189,6 @@ final class AppModel {
     /// Turns on when Poki was on (or Poki Setup just installed it) and the pairing and disk image are there.
     private func turnOnIfWanted() {
         Task {
-            await identity.waitUntilLoaded()
             await tunnel.refresh()
             await diskImage.ensureChecked()
             if wantsOn, !sessionOn, pairingPath != nil, diskImage.hasFiles { startSession(reconnectLocal: false) }
@@ -1318,25 +1279,16 @@ final class AppModel {
     /// `-pokiSample B` (YES is B), `C` or `PIN`: the home screen states of ESP-139 board 01 with sample
     /// steps and an approval, only for the build's screenshots. Nothing is started: B and D look like a
     /// session at work, C like one standing by (the loopback check stays live, so a simulator shows it
-    /// off). A sample relay address (not saved) and, on a simulator, two agents are added when there are none.
+    /// off).
     private func loadSample() {
         let scene = storage.defaults.string(forKey: "pokiSample")?.uppercased() ?? "B"
         // PIN: setup's pairing page with a sample code, as if Settings had asked for one.
         if scene == "PIN" { pairing = .pin("482913"); return }
         let now = Date()
         let messages = AppLocalization.text(LocalizedStringResource("Messages"))
-        // The sample relay is not saved. Sample agents go into the keychain, so only a simulator gets them.
-        if relayAddress == nil { relayAddress = RelayAddress("https://your-relay.example") }
-        #if targetEnvironment(simulator)
-        if identity.secrets.isEmpty {
-            _ = addConnector(name: "")
-            _ = addConnector(name: "")
-        }
-        #endif
         Thumbnail.previewImage = ActivityPreview.sampleScreen()
         AppIconFile.preview = { AppIconStore.shared.icon($0) }
         sessionOn = true
-        relayStatus = .ready
         currentApp = messages
         if scene == "C" {
             runnerPaused = true
@@ -1369,8 +1321,8 @@ final class AppModel {
         loopback.check()
     }
 
-    /// A sign-in from a client outside the relay's known list, waiting for the owner (an alert in the
-    /// app and a notification). The relay gives up after 90 s, and so does this.
+    /// A sign-in from an unknown client, waiting for the owner (an alert in the app and a
+    /// notification). It gives up after 90 s, and so does this.
     struct ConnectionAsk: Identifiable {
         let id = UUID()
         let client: String
@@ -1382,9 +1334,9 @@ final class AppModel {
 
     func askToConnect(client: String, callback: String, connector: String) async -> Bool {
         answerConnection(false) // one at a time: an older ask is declined
-        let name = identity.secrets.first { $0.hash == connector }?.name ?? AppLocalization.text(LocalizedStringResource("a connector"))
+        let name = AppLocalization.text(LocalizedStringResource("a connector"))
         let ask = ConnectionAsk(client: client, callback: callback, connector: name)
-        log.add("relay", "\(client) at \(callback) asks to sign in through \(name): waiting for the owner")
+        log.add("connect", "\(client) at \(callback) asks to sign in through \(name): waiting for the owner")
         ConnectionNotice.post(ask)
         let ok = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
             connectionAsk = ask
@@ -1394,7 +1346,7 @@ final class AppModel {
                 if self?.connectionAsk?.id == ask.id { self?.answerConnection(false) }
             }
         }
-        log.add("relay", ok ? "the owner allowed \(client) at \(callback)" : "\(client) at \(callback) was not allowed")
+        log.add("connect", ok ? "the owner allowed \(client) at \(callback)" : "\(client) at \(callback) was not allowed")
         return ok
     }
 
@@ -1547,20 +1499,17 @@ final class AppModel {
         } else { beginSession() }
     }
 
-    private func checkSessionStartPreconditions() -> (pairing: String, relay: RelayAddress?)? {
+    private func checkSessionStartPreconditions() -> String? {
         guard !sessionOn else { return nil }
         problem = nil
         #if targetEnvironment(simulator)
         // A simulator has no pairing, disk image or launcher: the runner is WebDriverAgent started on
         // the Mac (see `launchRunner`).
-        let pairing = pairingPath ?? ""
+        return pairingPath ?? ""
         #else
         guard let pairing = pairingPath else { problem = "Pair this iPhone first (Setup)."; return nil }
+        return pairing
         #endif
-        // The chat's own model loop needs no relay; agents on a computer do.
-        let relay = activeRelay
-        guard relay != nil || ModelKeys.hasUsableKey(in: storage) else { problem = Self.noRelay; return nil }
-        return (pairing, relay)
     }
 
     private func ensureDiskImageForSession() async -> Bool {
@@ -1582,7 +1531,7 @@ final class AppModel {
     }
 
     private func beginSession() {
-        guard let (pairing, relay) = checkSessionStartPreconditions() else { return }
+        guard let pairing = checkSessionStartPreconditions() else { return }
         log.add("session", "turned on")
         startSessionServices()
         ApprovalNotice.requestPermission()
@@ -1605,18 +1554,6 @@ final class AppModel {
             host.setPaused(false)
             launchRunner()
         }
-        if let relay {
-            if identity.isLoaded {
-                core.start(relay: relay)
-            } else {
-                Task { [weak self] in
-                    guard let self else { return }
-                    await self.identity.waitUntilLoaded()
-                    guard self.sessionOn, let currentRelay = self.activeRelay else { return }
-                    self.core.start(relay: currentRelay)
-                }
-            }
-        }
         openWhileInFront("turned on with Poki in front")
     }
 
@@ -1637,7 +1574,7 @@ final class AppModel {
 
     private func restIfUnused(now: Date) {
         guard sessionOn, !inFront, !resting, runnerPaused, now.timeIntervalSince(lastAgentActivity) >= 10,
-              activeRelay == nil, LocalComputers.trusted.isEmpty, connectionAsk == nil, !pairingUnderWay,
+              LocalComputers.trusted.isEmpty, connectionAsk == nil, !pairingUnderWay,
               !background.historyHold, !HistoryCapture.isEnabled, inProcessOpensInFlight == 0, !inProcessWarming,
               !chatTaskActive, !(AskPoki.app === self && AskPoki.chat?.running == true), !voice.isOn,
               stepUnderWay == nil, outsideAgentsAtWork.isEmpty, endingTasks == 0, !preparingCellularImage,
@@ -1731,7 +1668,6 @@ final class AppModel {
         } else if !Self.onSimulator {
             await RunnerProbe.shutdown()
         }
-        core.stop()
         launcher.stop()
         await activity.end(dismissalPolicy: .immediate)?.value
         AttentionNotice.clear()
@@ -1772,7 +1708,6 @@ final class AppModel {
         // The session closes and Poki stays: the next turn-on opens a new one in this same launch.
         if automationPath == .inProcess { closeInProcess("turned off") }
         for approval in approvals { ApprovalNotice.clear(approval.id) }
-        core.stop()
         localListener?.stop()
         launcher.stop()
         if setup.loopback == .builtIn, !historyReads { tunnel.disconnect() }
@@ -1791,7 +1726,6 @@ final class AppModel {
         endLiveActivityTaskGeneration()
         stepUnderWay = nil
         runner = .idle
-        relayStatus = .off
         activityText = "Idle"
     }
 
@@ -1850,8 +1784,8 @@ final class AppModel {
         #endif
     }
 
-    /// Stops the runner, and with it iOS's automation banner, while the relay stays connected; the
-    /// next agent request starts it again. From the Stop runner button, the Live Activity, or idle.
+    /// Stops the runner, and with it iOS's automation banner, while the session stays on; the next
+    /// agent request starts it again. From the Stop runner button, the Live Activity, or idle.
     static let liveActivityStop = "Stopped from the Live Activity"
     static let liveActivityEnd = "Ended from the Live Activity"
 
@@ -2490,10 +2424,6 @@ final class AppModel {
         if case .approvalRequested(let approval) = event, let probe = onProbeApproval { probe(approval) }
         // Every outside agent's session and step goes into the Sessions list, on or off.
         SessionStore.shared.observe(event, approvals: approvals)
-        // The first agent through a connector names it (unless the owner did) and gives it its icon.
-        if case .session(.started(_, let client, _, let connector?, _)) = event {
-            identity.noteAgent(hash: connector, client: AgentName.pretty(client))
-        }
         // A computer running Poki MCP is listed on External Connections › Computers; a new one waits for the owner.
         if case .session(.started(_, _, _, _, let computer?)) = event { ComputerAccess.shared.seen(computer) }
         // Events after Turn off (the core's own "stopped") are not for the screen. An approval is
@@ -2524,10 +2454,6 @@ final class AppModel {
                     if let agent { self.tellOwner(agentWasHere: agent) }
                 }
             }
-        case .relay(let status):
-            let effective: RelayStatus = relayEnabled ? status : .off
-            if effective != relayStatus { log.add("relay", "\(effective)") }
-            relayStatus = effective
         case .toolStarted(_, let summary, let session):
             // A step of an outside agent's own session (not the chat's): the owner is told when it is through.
             if let session, let client = SessionStore.shared.outsideClient(ofMCPSession: session) { outsideAgentsAtWork[session] = client }
@@ -2940,13 +2866,20 @@ final class AppModel {
     static let phoneFreeToolNames: Set<String> = ["status", "skills", "routines", "screen_history"]
 
     /// The one mode gate every phone path goes through (chat tools, Split View planning, voice,
-    /// MacForward, AskPoki, an outside agent). Muse Sandbox never opens or operates an iPhone
-    /// app, so only the tools that touch no phone are let through.
-    static func museRefusal(for name: String, museActive: Bool) -> PokiCore.ToolAnswer? {
-        guard museActive, !phoneFreeToolNames.contains(name) else { return nil }
+    /// MacForward, AskPoki, an outside agent). A fixed Muse preference never opens or operates an
+    /// iPhone app, so only the tools that touch no phone are let through; Auto keeps the phone
+    /// domain open even while the turn is routed to Muse.
+    static func museRefusal(for name: String, access: CrossModeAccess) -> PokiCore.ToolAnswer? {
+        guard !access.allowsPhoneTools, !phoneFreeToolNames.contains(name) else { return nil }
         return PokiCore.ToolAnswer(
             text: "Muse Sandbox mode is active: Poki does not open or operate iPhone apps in this mode. Use the Muse sandbox tools in the chat instead.",
             jpeg: nil, isError: true)
+    }
+
+    /// The same gate for a caller that still describes the turn as Muse-active.
+    static func museRefusal(for name: String, museActive: Bool) -> PokiCore.ToolAnswer? {
+        museRefusal(for: name, access: CrossModeAccess(preference: museActive ? .muse : .poki,
+                                                      active: museActive ? .muse : .poki))
     }
 
     /// `conversation`: the chat a `skills` call comes from (a note keeps it as where it was heard).
@@ -2961,7 +2894,7 @@ final class AppModel {
 
     private func runToolInAutomationScope(_ name: String, arguments: String, localSession: String?, expectedApps: Set<String>?, conversation: String?, localTask: String?, offeredMemoryIDs: Set<String>, onActionSucceeded: PokiCore.ActionSucceeded?) async -> PokiCore.ToolAnswer {
         // One mode gate for every caller, in or out of the chat: Muse never operates the phone.
-        if let refusal = Self.museRefusal(for: name, museActive: modes.active == .muse) { return refusal }
+        if let refusal = Self.museRefusal(for: name, access: CrossModeAccess(preference: modes.preference, active: modes.active)) { return refusal }
         guard !PhoneOperationCancellation.stopped else { return PokiCore.ToolAnswer(text: "Task stopped. Nothing was sent.", jpeg: nil, isError: true) }
         if name == "status" || name == "skills" || name == "routines" || name == "screen_history" { return await core.callTool(name, arguments: arguments, localSession: localSession, conversation: conversation) }
         if name == "get_screenshot" { return await core.callTool(name, arguments: arguments, localTask: localTask) }
@@ -3253,17 +3186,16 @@ final class AppModel {
     /// What the last pairing link or file did, for the pairing page.
     var pairingNote: String?
 
-    /// A link that would change the relay or the pairing file waits here for the owner's answer. Any web
-    /// page, message, code or app can open a `poki://` link, so such a link alone never changes either.
+    /// A link that would replace the pairing file waits here for the owner's answer. Any web page,
+    /// message, code or app can open a `poki://` link, so such a link alone never changes it.
     struct LinkAsk: Identifiable {
         enum Kind {
-            case relay(RelayAddress)
             case pairingData(Data)
             case pairingURL(URL, sha256: String)
         }
         let id = UUID()
         let kind: Kind
-        /// The relay's address, or the computer the pairing file comes from.
+        /// The computer the pairing file comes from.
         let host: String
     }
     private(set) var linkAsk: LinkAsk?
@@ -3280,11 +3212,7 @@ final class AppModel {
 
     private func ask(_ kind: LinkAsk.Kind, host: String) {
         linkAsk = LinkAsk(kind: kind, host: host)
-        if case .relay = kind {
-            log.add("app", "a link asks to change the relay to \(host), waiting for the owner")
-        } else {
-            log.add("app", "a link asks to replace the pairing file, waiting for the owner")
-        }
+        log.add("app", "a link asks to replace the pairing file, waiting for the owner")
     }
 
     /// The owner's answer to `linkAsk`. `id` is the request the alert showed: an answer to any other
@@ -3294,13 +3222,10 @@ final class AppModel {
         linkAsk = nil
         guard allow else {
             log.add("app", "the owner declined the link")
-            if case .relay = ask.kind { return }
             pairingNote = AppLocalization.text(LocalizedStringResource("The pairing link was not used."))
             return
         }
         switch ask.kind {
-        case .relay(let address):
-            log.add("relay", setRelay(address.origin.absoluteString) ? "set by link, allowed by the owner" : "link carried no relay address")
         case .pairingData(let data):
             do { try importPairingFile(data, how: "received by link") } catch { pairingNote = AppLocalization.text(LocalizedStringResource("Invalid Pairing File. \(error.localizedDescription)")) }
         case .pairingURL(let from, let sha256):
@@ -3329,13 +3254,13 @@ final class AppModel {
 
     /// A link Poki was opened with. `poki://pairing?url=…&sha256=…` fetches a pairing file (Poki
     /// Setup serves it on the local network and shows the link as a code); `poki://pairing?data=…`
-    /// carries one in base64url; `poki://setup?relay=…` sets the relay. A file URL is a pairing file
-    /// opened from AirDrop or Files. Ignored links leave the current page in place.
+    /// carries one in base64url. A file URL is a pairing file opened from AirDrop or Files. Ignored
+    /// links leave the current page in place.
     ///
-    /// A pairing or relay link from outside Poki only asks (`linkAsk`): nothing changes until the owner
-    /// allows it. `scanned` is Poki's own scanner on the pairing page, which the owner pointed at the
-    /// code: that is their answer already. The other links (`chat`, `log`, `voice`, a setup step) only
-    /// show a screen and need no answer.
+    /// A pairing link from outside Poki only asks (`linkAsk`): nothing changes until the owner allows
+    /// it. `scanned` is Poki's own scanner on the pairing page, which the owner pointed at the code:
+    /// that is their answer already. The other links (`chat`, `log`, `voice`, a setup step) only show
+    /// a screen and need no answer.
     func open(link url: URL, scanned: Bool = false) -> LinkOpening {
         if url.isFileURL {
             do { try importPairingFile(from: url) } catch { pairingNote = AppLocalization.text(LocalizedStringResource("Invalid Pairing File. \(error.localizedDescription)")) }
@@ -3384,17 +3309,6 @@ final class AppModel {
             // The Live Activity's link to a setup step (pairing).
             guard let step = item("step").flatMap(SetupStep.init(rawValue:)) else { return .continueRouting }
             return .showSetup(step)
-        case "setup":
-            // Poki Setup hands over the relay it configured (the Cloudflare proxy). The relay can see the
-            // screen and act on the phone, so the link only asks. The relay already in use needs no answer.
-            guard let text = item("relay") else { return .continueRouting }
-            guard canAskAboutLink() else { return .ignored }
-            guard let address = RelayAddress(text) else {
-                log.add("relay", "link carried no relay address")
-                return .continueRouting
-            }
-            if address != relayAddress { ask(.relay(address), host: address.origin.absoluteString) }
-            return .continueRouting
         default: return .continueRouting
         }
     }
@@ -3692,52 +3606,6 @@ final class AppModel {
 
     var activityProblem: String? { activity.lastError }
     var activitiesEnabled: Bool { activity.enabled }
-
-    // MARK: Relay and connectors
-
-    static let noRelay = "Enter your relay’s address first in Settings › External Connections › Address. Poki has no default relay."
-
-    /// Saves the relay address the person entered; false when it is not one. A running session moves
-    /// to the new relay at once.
-    func setRelay(_ text: String) -> Bool {
-        guard let address = RelayAddress(text) else { return false }
-        guard address != relayAddress else { return true }
-        RelayAddress.setSaved(address, in: storage)
-        let first = relayAddress == nil
-        relayAddress = address
-        log.add("relay", "address set to \(address.origin.host() ?? "?")")
-        if problem == Self.noRelay { problem = nil }
-        // A relay just set is on.
-        if first || !relayEnabled { relayEnabled = true; storage.defaults.set(true, forKey: "relayEnabled") }
-        if sessionOn {
-            resumeRestingSession()
-            core.stop()
-            core.start(relay: address)
-        }
-        return true
-    }
-
-    /// The MCP address for a connector, on the person's relay; nil until a relay is set.
-    func connectorURL(for secret: ConnectorSecret) -> URL? {
-        relayAddress.map { identity.url(for: secret, relay: $0) }
-    }
-
-    func addConnector(name: String) -> ConnectorSecret {
-        let secret = identity.addSecret(name: name)
-        accessChanged()
-        return secret
-    }
-    func revoke(_ secret: ConnectorSecret) { identity.revoke(secret); accessChanged() }
-    func rename(_ secret: ConnectorSecret, to name: String) { identity.rename(secret, to: name) }
-    private func accessChanged() {
-        host.update(key: identity.signingKey, hashes: identity.accessHashes)
-        identity.onLoaded = { [weak self] in
-            guard let self else { return }
-            self.host.update(key: self.identity.signingKey, hashes: self.identity.accessHashes)
-            if self.sessionOn { self.core.accessChanged() }
-        }
-        core.accessChanged()
-    }
 }
 
 /// Whether WebDriverAgent answers /status right now (2 s at most).

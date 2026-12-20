@@ -7,7 +7,6 @@ import PokiCore
 /// What the shell shows. One-to-one with PokiCore's CoreEvent, plus the screenshot thumbnail the Live
 /// Activity draws.
 enum ShellEvent: Sendable {
-    case relay(RelayStatus)
     /// `session` is the MCP client's session that made the call; nil for the app's own callers (the chat).
     case toolStarted(name: String, summary: String, session: String?)
     case toolFinished(summary: String, delivery: String, app: String?, thumbnail: Data?, error: String?, session: String?)
@@ -25,24 +24,7 @@ enum ShellEvent: Sendable {
     case sessionNote(session: String?, text: String)
 }
 
-enum RelayStatus: Sendable, Equatable {
-    case off, connecting, ready, offline(String)
-    var text: String {
-        switch self {
-        case .off: "Off"
-        case .connecting: "Connecting"
-        case .ready: "Online"
-        case .offline(let why): "Offline: \(why)"
-        }
-    }
-    var isOffline: Bool {
-        if case .offline = self { true } else { false }
-    }
-}
-
 protocol CoreSession: AnyObject {
-    func start(relay: RelayAddress)
-    func stop()
     var events: AsyncStream<ShellEvent> { get }
     func resolveApproval(id: String, approved: Bool)
 }
