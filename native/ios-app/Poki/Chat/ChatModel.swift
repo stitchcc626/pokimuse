@@ -129,6 +129,11 @@ struct ChatEntry: Identifiable, Equatable, Codable {
     var continuationChoices: [String]?
     var continuedTask: String?
     var countedScrollRequestID: UUID?
+    /// The Muse sandbox model round (turn) this assistant bubble belongs to: equal to the
+    /// `turnToken` shared by that round's thinking and command cards in
+    /// `MuseSandboxRuntime.shared.timeline`. Nil for messages outside a sandbox-capable round
+    /// and in conversations saved before this existed.
+    var museTurnToken: UUID?
     /// The item you selected on a result card; nil while it is the one Poki suggested.
     var chosen: String?
     init(_ kind: Kind) { id = UUID(); self.kind = kind }
@@ -476,6 +481,20 @@ final class ChatModel {
     /// This task touched the Muse runtime (its thinking timeline or a sandbox tool): only then
     /// does Stop clear its cards.
     private var museRuntimeUsed = false
+    /// Turn token of the Muse sandbox round under way: thinking and command cards of this round
+    /// carry it, and assistant bubbles added during the round are stamped with it. Nil outside a
+    /// sandbox-capable round; cleared after the round ends (and reset when a new one begins).
+    private var activeMuseTurnToken: UUID?
+    /// The ChatModel run token (`runToken`) that owns `activeMuseTurnToken`. Only that run's
+    /// deferred cleanup may clear the binding, so a late finish from an older round can never
+    /// clear a newer round's token or end its runtime turn.
+    private var activeMuseTurnRunToken: Int?
+
+    /// Clears the round token binding (does not touch the runtime turn; `endTurn` does that).
+    private func resetMuseTurn() {
+        activeMuseTurnToken = nil
+        activeMuseTurnRunToken = nil
+    }
 
     /// The sandbox owner of one chat: distinct from another chat's and from
     /// `LinuxSandbox.terminalOwner`, so one Stop never cancels another conversation's command.
@@ -595,6 +614,7 @@ final class ChatModel {
     func newConversation() {
         userChoseConversation = true
         stop()
+        resetMuseTurn()
         if isDemo { entries = [ChatEntry(.time(Date()))] + greeting.dropFirst(); return }
         loop = nil
         client = nil
@@ -626,6 +646,7 @@ final class ChatModel {
 
     private func applyRestoredSession(_ session: SavedSession) {
         userChoseConversation = true
+        resetMuseTurn()
         loop = nil
         client = nil
         pendingCountedScroll = nil
@@ -863,6 +884,9 @@ final class ChatModel {
     private func prepareSend(_ text: String, again: Bool, thumbnails: [Data], documents: [ChatTextDocument],
                              inSplitView: Bool, chooseWorkspace: Bool, replyingTo: UUID?,
                              asking: Bool = true, voiceModel: (provider: ModelProvider, model: String)? = nil) -> PreparedSend? {
+        // A new send starts a new round: no stale token from a stopped round that is still winding
+        // down may tag this send's messages (the new round's token is set in `runModel`).
+        resetMuseTurn()
         expireAskingQuestions()
         // Route this turn before anything branches on the mode. Tags are stripped from the body
         // the model sees; in Auto the resolved mode becomes active for this turn only (the saved
@@ -1035,6 +1059,7 @@ final class ChatModel {
         pendingCountedScroll = (original, messageScroll)
         var question = ChatEntry(.poki(text))
         question.countedScrollRequestID = original
+        question.museTurnToken = activeMuseTurnToken
         if running { Haptics.received() }
         entries.append(question)
         return text
@@ -1047,6 +1072,17 @@ final class ChatModel {
     }
 
     private func executePreparedSendInAutomationScope(_ prepared: PreparedSend, token: Int) async {
+        defer {
+            // Runs after `ended()` and after a synchronous stop() has added its Stopped bubble:
+            // only the run that still owns the binding may clear it, so a late finish from an
+            // older round never clears a newer round's token or ends its runtime turn.
+            if activeMuseTurnRunToken == token {
+                if let turn = activeMuseTurnToken {
+                    MuseSandboxRuntime.shared.endTurn(token: turn)
+                }
+                resetMuseTurn()
+            }
+        }
         persist()
         store.flush(sessionID: sessionID)
         let localTask = "\(prepared.runSession)#\(token)"
@@ -1055,12 +1091,25 @@ final class ChatModel {
             let captureTaskID = await began("direct", prepared.provider, prepared.model, task: prepared.text, countedScroll: prepared.countedScroll, isRetry: prepared.isRetry)
             defer { app.chatCaptureTaskEnded(captureTaskID) }
             guard runToken == token, !Task.isCancelled else { app.finishTask(switching: false, localTask: localTask); return }
+            // A direct-engine round may still run Muse sandbox tools (Auto, fixed Muse): give it
+            // its own timeline turn so command cards never inherit a previous round's token.
+            let museTimeline = prepared.access.allowsSandboxTools
+            let thinkingToken: UUID?
+            if museTimeline {
+                museRuntimeUsed = true
+                thinkingToken = MuseSandboxRuntime.shared.startThinking()
+                activeMuseTurnToken = MuseSandboxRuntime.shared.currentTurnToken
+                activeMuseTurnRunToken = token
+            } else {
+                thinkingToken = nil
+            }
             offeredMemories = notes
             taskAsks = prepared.asking
             awaitingModel = true
             client.say(prepared.message)
             taskResultCardMode = Harness.resultCardMode(for: taskRequest, rendersCards: kind == .poki)
             let completed = await run(client, instructions: instructions, delivered: prepared.you.id, token: token)
+            if let thinkingToken { MuseSandboxRuntime.shared.endThinking(token: thinkingToken) }
             let current = runToken == token
             finishTaskSaves(completed: completed, stopped: stopAsked || countedScrollReplyQuestion != nil, token: token)
             if current { finishPlan(stopped: stopAsked) }
@@ -1235,9 +1284,15 @@ final class ChatModel {
         let loopText = ChatTurnText.loopPrompt(for: prepared.message, picturesOnly: Self.picturesOnly)
         // Muse timeline: thinking segments are interleaved with tool command cards in real order.
         // The run token isolates this model run from stale callbacks of an earlier/restarted run.
-        let museTimeline = prepared.access.isSandboxOnly
+        // Any round that may run Muse sandbox tools (fixed Muse and Auto) starts its own timeline
+        // turn, so Auto command cards share the round's turn token instead of a stale one.
+        let museTimeline = prepared.access.allowsSandboxTools
         if museTimeline { museRuntimeUsed = true }
         let thinkingToken = museTimeline ? MuseSandboxRuntime.shared.startThinking() : nil
+        if museTimeline {
+            activeMuseTurnToken = MuseSandboxRuntime.shared.currentTurnToken
+            activeMuseTurnRunToken = token
+        }
         let onThinkingDelta: (@MainActor (String) -> Void)?
         let onThinkingEnded: (@MainActor () -> Void)?
         if let thinkingToken {
@@ -1596,6 +1651,7 @@ final class ChatModel {
                        countedScroll: MessageScroll?, isRetry: Bool, splitViewSession: String? = nil) async -> UUID {
         let taskID = UUID()
         captureTaskID = taskID
+        resetMuseTurn()
         taskStart = Date(); toolCalls = 0; taskResult = nil; taskText = task; museRuntimeUsed = false
         countedScrollReplyQuestion = nil
         pendingCountedScroll = nil
@@ -1892,7 +1948,8 @@ final class ChatModel {
         if endingAutomation { app.pauseRunner(fromOutside: true) }
         let stoppedText = finishMessageScroll(.stopped) ?? AppLocalization.text(LocalizedStringResource("Stopped."))
         guard phoneStepUnderWay else { add(.poki(stoppedText)); return }
-        let stopping = ChatEntry(.poki(AppLocalization.text(LocalizedStringResource("Stopping…"))))
+        var stopping = ChatEntry(.poki(AppLocalization.text(LocalizedStringResource("Stopping…"))))
+        stopping.museTurnToken = activeMuseTurnToken
         entries.append(stopping)
         let session = sessionID
         let stopped = task
@@ -2665,7 +2722,9 @@ final class ChatModel {
 
     private func add(_ kind: ChatEntry.Kind) {
         if case .poki = kind, self.kind == .poki, running { Haptics.received() }
-        entries.append(ChatEntry(kind))
+        var entry = ChatEntry(kind)
+        if case .poki = kind { entry.museTurnToken = activeMuseTurnToken }
+        entries.append(entry)
     }
 
     private func markDelivered(_ id: UUID) {

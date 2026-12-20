@@ -15,6 +15,9 @@ struct MuseSandboxExecutionChainView: View {
     var autoScroll: Bool = true
     var emptyText: String? = nil
     var showsBulkActions: Bool = true
+    /// Optional live-terminal action shown in the header (used by the per-message chain under a
+    /// chat bubble). Kept separate from the group row buttons so no Button is nested inside another.
+    var terminalAction: (() -> Void)? = nil
     var expansionDefaults: UserDefaults = .standard
     /// Chat panels shrink message text to three quarters; the full terminal screen keeps full size.
     var scalesMessageText: Bool = true
@@ -44,10 +47,14 @@ struct MuseSandboxExecutionChainView: View {
         MuseSandboxChainPresenter.visibleRowCount(groups: groups, expandedTokens: expandedGroups)
     }
 
+    private var showsHeader: Bool {
+        (showsBulkActions || terminalAction != nil) && !groups.isEmpty
+    }
+
     private var estimatedHeight: CGFloat {
         MuseSandboxChainPresenter.estimatedInlineHeight(
             rowCount: visibleRowCount,
-            includesBulkHeader: showsBulkActions && !groups.isEmpty,
+            includesBulkHeader: showsHeader,
             style: style)
     }
 
@@ -133,8 +140,8 @@ struct MuseSandboxExecutionChainView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 6)
         } else {
-            if showsBulkActions && !groups.isEmpty {
-                bulkActionsHeader
+            if showsHeader {
+                chainHeader
             }
             ForEach(groups) { group in
                 groupRow(group)
@@ -144,39 +151,62 @@ struct MuseSandboxExecutionChainView: View {
         Color.clear.frame(height: 1).id(bottomAnchor)
     }
 
-    // MARK: - Bulk actions
+    // MARK: - Header (chain title, optional terminal action, bulk actions)
 
-    private var bulkActionsHeader: some View {
+    private var chainHeader: some View {
         HStack(spacing: 10) {
             Text(verbatim: MuseSandboxChainPresenter.chainTitle())
                 .font(.allo(style == .compact ? .caption2 : .caption, .semibold))
                 .foregroundStyle(Color(.secondaryLabel))
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Button {
-                setAllExpanded(true)
-            } label: {
-                Text(verbatim: MuseSandboxChainPresenter.expandAllTitle())
-                    .font(.allo(style == .compact ? .caption2 : .caption, .semibold))
+            if let terminalAction {
+                Button(action: terminalAction) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "terminal")
+                            .font(.system(size: style == .compact ? 9 : 10, weight: .semibold))
+                            .accessibilityHidden(true)
+                        Text(verbatim: MuseSandboxChainPresenter.terminalTitle())
+                            .font(.allo(style == .compact ? .caption2 : .caption, .semibold))
+                            .lineLimit(1)
+                    }
                     .foregroundStyle(Tint.blueText)
                     .padding(.vertical, 4)
-                    .padding(.horizontal, 4)
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 6)
+                    .background(Capsule().fill(Color(.secondarySystemFill)))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(MuseSandboxChainPresenter.terminalButtonIdentifier(groupTokens))
+                .accessibilityLabel(Text(verbatim: MuseSandboxChainPresenter.terminalTitle()))
+                .accessibilityHint(Text(verbatim: MuseSandboxChainPresenter.terminalAccessibilityHint()))
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(MuseSandboxChainPresenter.expandAllIdentifier)
-            Button {
-                setAllExpanded(false)
-            } label: {
-                Text(verbatim: MuseSandboxChainPresenter.collapseAllTitle())
-                    .font(.allo(style == .compact ? .caption2 : .caption, .semibold))
-                    .foregroundStyle(Tint.blueText)
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 4)
-                    .contentShape(Rectangle())
+            if showsBulkActions {
+                Button {
+                    setAllExpanded(true)
+                } label: {
+                    Text(verbatim: MuseSandboxChainPresenter.expandAllTitle())
+                        .font(.allo(style == .compact ? .caption2 : .caption, .semibold))
+                        .foregroundStyle(Tint.blueText)
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(MuseSandboxChainPresenter.expandAllIdentifier)
+                Button {
+                    setAllExpanded(false)
+                } label: {
+                    Text(verbatim: MuseSandboxChainPresenter.collapseAllTitle())
+                        .font(.allo(style == .compact ? .caption2 : .caption, .semibold))
+                        .foregroundStyle(Tint.blueText)
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(MuseSandboxChainPresenter.collapseAllIdentifier)
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(MuseSandboxChainPresenter.collapseAllIdentifier)
         }
         .padding(.horizontal, style == .compact ? 4 : 2)
     }
@@ -229,7 +259,7 @@ struct MuseSandboxExecutionChainView: View {
                     .tint(Tint.green)
                     .accessibilityHidden(true)
             } else {
-                Image(systemName: group.hasFailed ? "exclamationmark.circle.fill" : "list.bullet.indent")
+                Image(systemName: group.hasFailed ? "xmark.circle.fill" : "checkmark.circle.fill")
                     .font(.system(size: style == .compact ? 10 : 11, weight: .semibold))
                     .foregroundStyle(group.hasFailed ? Tint.red : Tint.green)
                     .accessibilityHidden(true)
@@ -239,6 +269,16 @@ struct MuseSandboxExecutionChainView: View {
                 .foregroundStyle(Color(.label))
                 .lineLimit(1)
                 .truncationMode(.tail)
+            if group.isRunning, !isExpanded,
+               let runningItem = group.items.first(where: { $0.endedAt == nil }) {
+                Text(verbatim: "· \(MuseSandboxChainPresenter.itemTitle(runningItem))")
+                    .font(allo(isCompact ? .caption2 : .caption, .semibold))
+                    .foregroundStyle(Tint.green)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+                    .accessibilityHidden(true)
+            }
             Spacer(minLength: 4)
             Image(systemName: "chevron.right")
                 .font(.system(size: style == .compact ? 9 : 10, weight: .semibold))
@@ -256,6 +296,7 @@ struct MuseSandboxExecutionChainView: View {
     @ViewBuilder
     private func itemRow(_ item: MuseSandboxTimelineItem) -> some View {
         let isExpanded = expandedItems.contains(item.id)
+        let itemStatus = MuseSandboxChainPresenter.status(item)
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) { toggleItem(item.id) }
@@ -276,21 +317,20 @@ struct MuseSandboxExecutionChainView: View {
         }
         .background(
             RoundedRectangle(cornerRadius: style == .compact ? 9 : 11, style: .continuous)
-                .fill(itemBackground(item.kind))
+                .fill(itemBackground(item, status: itemStatus))
         )
         .overlay(
             RoundedRectangle(cornerRadius: style == .compact ? 9 : 11, style: .continuous)
-                .strokeBorder(Color(.separator).opacity(0.16), lineWidth: 0.5)
+                .strokeBorder(
+                    itemStatus == .running ? Tint.green.opacity(0.5) : Color(.separator).opacity(0.16),
+                    lineWidth: itemStatus == .running ? 1 : 0.5)
         )
         .accessibilityElement(children: .contain)
     }
 
     private func itemHeader(_ item: MuseSandboxTimelineItem, isExpanded: Bool) -> some View {
         HStack(spacing: style == .compact ? 5 : 7) {
-            Image(systemName: item.kind == .thinking ? "lightbulb.fill" : "terminal")
-                .font(.system(size: style == .compact ? 10 : 11, weight: .semibold))
-                .foregroundStyle(itemIconColor(item))
-                .accessibilityHidden(true)
+            itemLeadingIcon(item)
             Text(verbatim: MuseSandboxChainPresenter.itemTitle(item))
                 .font(allo(isCompact ? .caption2 : .caption, .semibold))
                 .foregroundStyle(Color(.label))
@@ -317,19 +357,56 @@ struct MuseSandboxExecutionChainView: View {
     }
 
     @ViewBuilder
-    private func itemTrailing(_ item: MuseSandboxTimelineItem) -> some View {
+    private func itemLeadingIcon(_ item: MuseSandboxTimelineItem) -> some View {
+        let itemStatus = MuseSandboxChainPresenter.status(item)
+        let iconSize: CGFloat = style == .compact ? 10 : 11
         if item.kind == .thinking {
-            Text(verbatim: item.countLabel)
-                .font(allo(isCompact ? .caption2 : .caption, .medium).monospacedDigit())
-                .foregroundStyle(Color(.secondaryLabel))
-                .lineLimit(1)
+            Image(systemName: "lightbulb.fill")
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundStyle(Color(.systemOrange))
+                .accessibilityHidden(true)
         } else {
-            let itemStatus = MuseSandboxChainPresenter.status(item)
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(statusColor(itemStatus))
-                    .frame(width: 6, height: 6)
+            switch itemStatus {
+            case .running:
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(Tint.green)
                     .accessibilityHidden(true)
+            case .succeeded:
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: iconSize + 1, weight: .semibold))
+                    .foregroundStyle(Tint.green)
+                    .accessibilityHidden(true)
+            case .failed:
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: iconSize + 1, weight: .semibold))
+                    .foregroundStyle(Tint.red)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func itemTrailing(_ item: MuseSandboxTimelineItem) -> some View {
+        let itemStatus = MuseSandboxChainPresenter.status(item)
+        if item.kind == .thinking {
+            HStack(spacing: 4) {
+                if itemStatus == .running {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(Tint.green)
+                        .accessibilityHidden(true)
+                }
+                Text(verbatim: item.countLabel)
+                    .font(allo(isCompact ? .caption2 : .caption, .medium).monospacedDigit())
+                    .foregroundStyle(Color(.secondaryLabel))
+                    .lineLimit(1)
+                if itemStatus == .running {
+                    statusBadge(itemStatus)
+                }
+            }
+        } else {
+            HStack(spacing: 4) {
                 if item.isRunning {
                     TimelineView(.periodic(from: item.startedAt, by: 1)) { context in
                         durationLabel(item.displayDuration(now: context.date), color: statusColor(itemStatus))
@@ -337,8 +414,18 @@ struct MuseSandboxExecutionChainView: View {
                 } else {
                     durationLabel(item.displayDuration, color: statusColor(itemStatus))
                 }
+                if itemStatus != .succeeded {
+                    statusBadge(itemStatus)
+                }
             }
         }
+    }
+
+    private func statusBadge(_ status: MuseSandboxChainItemStatus) -> some View {
+        Text(verbatim: MuseSandboxChainPresenter.statusText(status))
+            .font(allo(isCompact ? .caption2 : .caption, .semibold))
+            .foregroundStyle(statusColor(status))
+            .lineLimit(1)
     }
 
     private func durationLabel(_ text: String, color: Color) -> some View {
@@ -384,17 +471,13 @@ struct MuseSandboxExecutionChainView: View {
         switch status {
         case .failed: return Tint.red
         case .succeeded: return Tint.green
-        case .running: return Color(.secondaryLabel)
+        case .running: return Tint.green
         }
     }
 
-    private func itemIconColor(_ item: MuseSandboxTimelineItem) -> Color {
-        guard item.kind == .command else { return Color(.systemOrange) }
-        return item.failed ? Tint.red : Tint.green
-    }
-
-    private func itemBackground(_ kind: MuseSandboxTimelineItem.Kind) -> Color {
-        kind == .thinking ? Color(.systemBlue).opacity(0.08) : Color(.systemBackground).opacity(0.55)
+    private func itemBackground(_ item: MuseSandboxTimelineItem, status: MuseSandboxChainItemStatus) -> Color {
+        if status == .running { return Tint.green.opacity(0.14) }
+        return item.kind == .thinking ? Color(.systemBlue).opacity(0.08) : Color(.systemBackground).opacity(0.55)
     }
 
     // MARK: - Expansion

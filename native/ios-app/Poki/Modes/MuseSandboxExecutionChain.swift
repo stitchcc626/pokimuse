@@ -69,6 +69,8 @@ enum MuseSandboxChainPresenter {
     static let itemDetailIdentifierPrefix = "muse.chain.itemDetail"
     static let expandAllIdentifier = "muse.chain.expandAll"
     static let collapseAllIdentifier = "muse.chain.collapseAll"
+    static let messageChainIdentifier = "muse.chain.message"
+    static let terminalIdentifier = "muse.chain.terminal"
     static let compactInlineHeight: CGFloat = 150
     static let expandedTextMaxHeightCompact: CGFloat = 120
     static let expandedTextMaxHeightFull: CGFloat = 200
@@ -172,6 +174,27 @@ enum MuseSandboxChainPresenter {
         ModeCopy.text(en: "Collapse detail", zhHans: "收起详情", zhHant: "收起詳情")
     }
 
+    static func terminalTitle() -> String {
+        ModeCopy.text(en: "Terminal", zhHans: "终端", zhHant: "終端")
+    }
+
+    static func terminalAccessibilityHint() -> String {
+        ModeCopy.text(en: "Opens the Muse live terminal",
+                      zhHans: "打开 Muse 实时终端",
+                      zhHant: "開啟 Muse 即時終端")
+    }
+
+    /// Unique accessibility identifier for the per-message terminal button (first turn token of
+    /// the chain shown), so several message chains in one conversation stay distinguishable.
+    static func terminalButtonIdentifier(_ turnTokens: [UUID]) -> String {
+        "\(terminalIdentifier).\(turnTokens.first?.uuidString ?? "shared")"
+    }
+
+    /// Unique accessibility identifier for the per-message chain wrapper of `turnToken`.
+    static func messageChainElementIdentifier(_ turnToken: UUID) -> String {
+        "\(messageChainIdentifier).\(turnToken.uuidString)"
+    }
+
     // MARK: - Identifiers
 
     static func groupIdentifier(_ group: MuseSandboxExecutionGroup) -> String {
@@ -259,6 +282,28 @@ enum MuseSandboxChainPresenter {
     /// (plus arguments for non-shell tools) and streamed output.
     static func expandedDetail(_ item: MuseSandboxTimelineItem) -> String {
         MuseSandboxTimelinePresenter.expandedDetail(item)
+    }
+}
+
+/// Pure helpers for the per-message execution chain shown under an assistant bubble: which
+/// timeline items belong to one turn, and which assistant entries should render the chain once
+/// per turn (only the last `.poki` entry carrying that turn token).
+enum MuseSandboxMessageChain {
+    /// Timeline items belonging to `turnToken`, in their original chronological order.
+    static func items(in timeline: [MuseSandboxTimelineItem], for turnToken: UUID) -> [MuseSandboxTimelineItem] {
+        timeline.filter { $0.turnToken == turnToken }
+    }
+
+    /// IDs of the assistant entries that render their turn's chain: for every turn token with at
+    /// least one `.poki` entry, the last such entry's id. A turn split across several streaming
+    /// `.poki` entries therefore shows the chain only under its newest bubble.
+    static func lastAssistantEntryIDs(entries: [ChatEntry]) -> Set<UUID> {
+        var lastByToken: [UUID: UUID] = [:]
+        for entry in entries {
+            guard case .poki = entry.kind, let token = entry.museTurnToken else { continue }
+            lastByToken[token] = entry.id
+        }
+        return Set(lastByToken.values)
     }
 }
 

@@ -262,6 +262,14 @@ final class MuseSandboxRuntime {
         return token
     }
 
+    /// Ends the timeline turn started by `startThinking` once its model round is over. The token
+    /// is cleared only when it is still the current one, so a late finish from an older round
+    /// never clears a newer round's turn (stopped rounds already clear it via `resetForStop`).
+    func endTurn(token: UUID) {
+        guard currentTurnToken == token else { return }
+        currentTurnToken = nil
+    }
+
     /// Appends a non-empty reasoning delta. Consecutive deltas merge into the latest running
     /// thinking card of the same token; after a command card (or an ended segment) a new thinking
     /// card is inserted, preserving the true chronological order. Stale tokens are ignored.

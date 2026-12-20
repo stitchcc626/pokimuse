@@ -255,9 +255,6 @@ struct ChatView: View {
                         .accessibilityIdentifier("chat.counted-scroll.reply")
                     }
                 }
-                MuseSandboxStatusBar(activityTitle: chat.museToolTitle, sessionID: chat.sessionID)
-                    .frame(maxWidth: 720)
-                    .padding(.horizontal, 18)
                 ComposerInputView(input: draft, focused: $writing, adding: $adding,
                                   settingsPresented: $composerSettingsPresented, running: busy,
                                   answering: chat.waitingQuestion?.other == true,
@@ -864,13 +861,14 @@ struct ChatTranscript<Footer: View>: View {
 
     var body: some View {
         let layout = layoutCache.layout(for: entries)
+        let chainEntryIDs = MuseSandboxMessageChain.lastAssistantEntryIDs(entries: entries)
         ScrollView {
             // Keep LazyVStack full-width at x = 0 so `.scrollTargetLayout()` has zero leading inset;
             // each child applies the 16 pt horizontal padding and 720 pt centered reading column.
             LazyVStack(spacing: 4) {
                 Spacer(minLength: 0)
                 ForEach(layout.rows) { item in
-                    row(entries[item.index], item: item, layout: layout)
+                    row(entries[item.index], item: item, layout: layout, chainEntryIDs: chainEntryIDs)
                         .padding(.horizontal, entryHorizontalInset(entries[item.index]))
                         .frame(maxWidth: 720)
                         .frame(maxWidth: .infinity)
@@ -1011,7 +1009,8 @@ struct ChatTranscript<Footer: View>: View {
         }
     }
 
-    @ViewBuilder private func row(_ entry: ChatEntry, item: TranscriptLayout.Row, layout: TranscriptLayout) -> some View {
+    @ViewBuilder private func row(_ entry: ChatEntry, item: TranscriptLayout.Row, layout: TranscriptLayout,
+                                  chainEntryIDs: Set<UUID> = []) -> some View {
         let i = item.index
         switch entry.kind {
         case .time(let date):
@@ -1059,9 +1058,14 @@ struct ChatTranscript<Footer: View>: View {
             .padding(.top, item.startsRun ? 8 : 0)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         case .poki(let text):
-            MessageBubble(direction: .incoming, text: text, tail: item.id == layout.lastIncoming)
-                .padding(.top, item.startsRun ? 8 : 0)
-                .transition(PlanMotion.stepTransition)
+            VStack(alignment: .leading, spacing: 6) {
+                MessageBubble(direction: .incoming, text: text, tail: item.id == layout.lastIncoming)
+                if let token = entry.museTurnToken, chainEntryIDs.contains(entry.id) {
+                    MuseSandboxMessageChainView(turnToken: token, sessionID: session)
+                }
+            }
+            .padding(.top, item.startsRun ? 8 : 0)
+            .transition(PlanMotion.stepTransition)
         case .question(let question):
             // The options can be tapped only while this question is the active waiting question.
             let open = question.state == .asking && waitingQuestion == question.id
