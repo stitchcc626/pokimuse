@@ -57,3 +57,9 @@
 - 代码审计：docs/merge/SWEEP-2026-12-21/CODE-AUDIT-RELAY-INTEROP.md
 - 上一轮统一清单：docs/merge/SWEEP-2026-12-20/E11-global-audit.md
 - 发布说明：docs/releases/0.3.4-alpha.md；构建信息：dist/BUILD-INFO-0.3.4-alpha.json
+
+## 八、发布与更新送达（2026-12-21）
+
+- Release：GitHub 490276398（v0.3.4-alpha）、Gitee 1486101；两端均上传 PokiMuse-0.3.4-alpha.ipa（81,886,322 B）与 BUILD-INFO.json（522 B）。
+- GitHub 分支与标签已推送（4dc86be / v0.3.4-alpha）；Gitee git 推送被配额拒绝（1346MB > 1024MB），Gitee 分支仍为 f793231，但 Gitee Release 资产已上传。
+- 更新实测：SOURCE=gitee COUNT=8，LATEST=v0.3.4-alpha，BUILD=10；0.3.3(9)→updateAvailable，0.3.4(10)→upToDate（UPDATE_LIVE_OK）。
