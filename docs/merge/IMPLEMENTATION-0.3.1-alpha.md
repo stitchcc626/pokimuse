@@ -46,6 +46,7 @@
 - 构建：WSL Ubuntu-22.04 simbox/x86sim，`POKIMUSE_VERSION=0.3.1-alpha POKIMUSE_CHANNEL=alpha POKIMUSE_BUILD_NUMBER=7 bash tools/pokimuse-build/build-ipa.sh`；`BUILD SUCCEEDED`、`LM_SKIP_METADATA_EXTRACTION=0`。
 - 交付：`81982191` 字节，SHA-256 `e3a06d090e592599fa5e86f9a743526693c8c75387ab2aeafe342bb0fd2c265e`；`BUILD-INFO-0.3.1-alpha.json`（0.3.1-alpha / build 7）。
 - Release：GitHub 与 Gitee `v0.3.1-alpha`（prerelease），资产 IPA + `BUILD-INFO.json`。
+- 发布核验：GitHub Release id 489627905（prerelease，资产 `PokiMuse-0.3.1-alpha.ipa` 81,982,191 B + `BUILD-INFO.json` 528 B）；Gitee Release id 1481980（prerelease，同名资产）；两端 IPA 下载 HEAD 200 且 Content-Length=81,982,191；分支与标签 `v0.3.1-alpha` 在两端均指向提交 `e373e9c`（文档收尾提交在其后）。
 - 已执行：`tools/l10n/check_zh.py`（0 缺口 / 0 未解析 key）；改动 Swift 文件 `swiftc -parse` 全部通过；WSL `xcodebuild` 成功；IPA 校验（版本 0.3.1-alpha / build 7 / 图标真实）。
 - 未执行/未验证：iOS Simulator/真机上的 XCTest 与 PokiUITests；真机 UI（用量菜单入口、顶栏 66pt 观感、执行链高度动画、字体缩放）；iSH 实机恢复路径（exec 失败 → 探针 → 重装 → needsRelaunch → 重开 App 后恢复）；真实设备上的 `do_execve` errno 未捕获（需查看设备日志）。
 - 独立审计：`docs/merge/AUDIT-0.3.1-FIX-2026-12-20.md`。首轮 P0=0、P1=3、P2=9；复核终审 **P0=0、P1=0**，P2 余 6 项为已知限制/小项（见第 6 节）。
