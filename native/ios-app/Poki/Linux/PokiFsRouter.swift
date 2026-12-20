@@ -234,6 +234,11 @@ final class PokiFsRouter: @unchecked Sendable {
     /// spawning a command, never from a hook.
     @discardableResult
     func prepareDirectories(for session: String) -> URL? {
+        // Register the session directory here as well as in context(for:), so callers that
+        // prepare directories before allocating a context still get reversible session paths.
+        lock.lock()
+        knownSessionDirs.insert(directoryName(for: session))
+        lock.unlock()
         let fm = FileManager.default
         let sessionDir = baseURL.appendingPathComponent(directoryName(for: session), isDirectory: true)
         do {

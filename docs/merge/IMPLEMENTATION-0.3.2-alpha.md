@@ -1,7 +1,7 @@
 # pokimuse 0.3.2-alpha 实现、根因与验证记录
 
 - 基线：0.3.1-alpha（`0c9afd3`）；分支 `pokimuse`；版本 `0.3.2-alpha`（build 8）。
-- 交付：`dist/PokiMuse-0.3.2-alpha.ipa`（81981287 B，SHA-256 `a0a2fcc7d3bcbc820d49712e0305fe3951c91c3188a61f8554c5f8b3068263f7`）、`dist/BUILD-INFO-0.3.2-alpha.json`。
+- 交付：`dist/PokiMuse-0.3.2-alpha.ipa`（81982977 B，SHA-256 `43de3841bcd7e7d59aeb837d831813ee40770003f8f1b11c313475b2b3fcc5d2`）、`dist/BUILD-INFO-0.3.2-alpha.json`。
 - 多智能体：lead；`ws-forensics`（/var/poki/workspace 线索 + PokiFsRouter 修复）、`nanomuse-compare`（对照 nanoMuse 独立根因分析，报告 `docs/merge/SANDBOX-FORENSICS-NANOMUSE.md`）、`appname-fix`（应用名回归）、`auditor-031` 独立复核。
 
 ## 1. Muse 沙盒仍不可用：真正根因（历史引入点 0.2.4 `55f9516`）
@@ -43,8 +43,15 @@
 ## 4. 构建、发布与验证
 
 - 构建：WSL Ubuntu-22.04 simbox/x86sim，`POKIMUSE_VERSION=0.3.2-alpha POKIMUSE_CHANNEL=alpha POKIMUSE_BUILD_NUMBER=8 bash tools/pokimuse-build/build-ipa.sh`；`BUILD SUCCEEDED`、`LM_SKIP_METADATA_EXTRACTION=0`。
-- 交付：`81981287` 字节，SHA-256 `a0a2fcc7d3bcbc820d49712e0305fe3951c91c3188a61f8554c5f8b3068263f7`；`BUILD-INFO-0.3.2-alpha.json`（0.3.2-alpha / build 8）。
+- 交付：`81982977` 字节，SHA-256 `43de3841bcd7e7d59aeb837d831813ee40770003f8f1b11c313475b2b3fcc5d2`；`BUILD-INFO-0.3.2-alpha.json`（0.3.2-alpha / build 8）。
 - Release：GitHub 与 Gitee `v0.3.2-alpha`（prerelease），资产 IPA + `BUILD-INFO.json`。
 - 已执行：`tools/l10n/check_zh.py`（0 缺口/0 未解析 key）；改动 Swift `swiftc -parse` 全部通过；`InfoPlist.xcstrings` JSON 校验；WSL `xcodebuild` 成功；IPA 校验版本 0.3.2-alpha/build 8/图标真实；WSL 逻辑实跑 PokiFsRouter 修复前后对比（旧语义复现缺陷，修复后 ALL CHECKS PASSED）。
 - 未执行/未验证：iOS Simulator/真机 XCTest 与 PokiUITests；真机上修复后 Muse shell_execute 实际恢复的端到端验证（建议查看设备日志 `ISHShellExecutor: do_execve failed` 是否消失）；CFBundleDisplayName 在主屏的实际显示需真机确认。
 - 独立审计：`docs/merge/AUDIT-0.3.2-FIX-2026-12-20.md`（复核结论见该报告）。
+
+## 5. 独立审计复核（AUDIT-0.3.2-FIX-2026-12-20.md）
+
+- 复核结论：P0=0；P1=1（新增测试 `testSessionStoreFallbackDoesNotLeakIntoAppBucket` 只调 prepareDirectories 未调 context(for:)，knownSessionDirs 未登记会失败）→ 已修：`prepareDirectories` 也登记 knownSessionDirs（语义一致，生产 run 先 context 后 prepareDirectories 本不触发）；P2=6（前向守卫为词法比较、elevated system 桶未排除 rootfs、部分非应用名的 ‘Poki’ 残留、AppNameTests 覆盖有限、repairFakefsMetadata 在 booted 重试路径的推断风险、缺 do_execve errno 可观测性）。
+- 审计独立核实：WSL `~/projects/ish-pinned @ 3f6384c` 的 libish.a/libfakefs.a/libish_emu.a sha256 与 native/ish/libs 一致；realfs_getpath → fakefs_bind_mount_resolve_path → reverse hook 无 self-containment 守卫；reverse 返回 nil 后 generic_getpath(root) 恢复 "/"；55f9516 引入 /var/poki/app 桶。
+- 审计对“上一轮为何未发现”的复盘：范围锚定本轮 diff（未二分历史提交）；只读 Swift 未读 iSH C 契约；未对照 nanoMuse；沿用 rootfs 损坏假说导致不可证伪；无运行证据却给静态可发布口径、未把“沙盒首次可执行”列为阻断门槛；未检查本地化 CFBundleDisplayName。
+- 修复后仍如实声明：XCTest/PokiUITests 未跑；真机端到端（shell_execute、/etc/motd、probeGuest、do_execve failed 日志消失、主屏名 PokiMuse）需用户安装验证。
