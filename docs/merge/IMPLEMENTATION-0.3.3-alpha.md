@@ -61,3 +61,11 @@
 - 专家报告与统一清单：docs/merge/SWEEP-2026-12-20/
 - 发布说明：docs/releases/0.3.3-alpha.md
 - 构建信息：dist/BUILD-INFO-0.3.3-alpha.json
+
+## 八、更新送达补齐（2026-12-20 晚）
+
+- 现象：手机端收不到 0.3.3-alpha 更新。
+- 根因：更新中心读取的是 GitHub/Gitee 的 Releases，本轮此前只推送了 pokimuse 分支与 v0.3.3-alpha 标签，没有 Release 与 IPA/BUILD-INFO 资产，因此应用内无版本可发现。
+- 处理：创建 GitHub Release 490129050 与 Gitee Release 1485524（均 prerelease），上传 PokiMuse-0.3.3-alpha.ipa（82,049,837 B）与 BUILD-INFO.json（521 B）；按用户要求删除 Gitee 最旧的 v0.2.1-alpha（release 1481425，附件 IPA 81,482,312 B + BUILD-INFO），Gitee 版本数保持 7。
+- 验证：两端资产已核对（GitHub uploaded、Gitee attach_files 可读）；WSL 编译运行真实 PokimuseUpdateService：SOURCE=gitee COUNT=7 LATEST=v0.3.3-alpha BUILD=9，0.3.2-alpha(8) → updateAvailable，0.3.3-alpha(9) → upToDate（UPDATE_LIVE_OK）；真实 PokimuseUpdatesModel：RELATION=updateAvailable HAS_UPDATE=true ERRORS=0（MODEL_UPDATE_OK）。
+- 限制：Gitee 仓库体积仍超配额（1267MB > 1024MB），后续 git 推送次数受限；版本发现走 Gitee 主通道，GitHub 作为回退。
