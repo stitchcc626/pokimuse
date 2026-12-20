@@ -60,6 +60,8 @@ struct ChatView: View {
     /// The message field has the keyboard.
     @State private var writing = false
     @State private var contextSheet = false
+    /// Height of the conversation's top bar as laid out, for the transcript's top inset.
+    @State private var topBarHeight: CGFloat?
     @State private var prepareTask: Task<Void, Never>?
     @State private var composerSettingsPresented = false
     /// Plus's sheet is up: apps, photos, files and connectors.
@@ -130,11 +132,15 @@ struct ChatView: View {
     /// `-pokiChat backdrop`: the home page's ground alone, to lay beside the design's rendering of it.
     private var bare: Bool { sampleScene == "backdrop" }
 
-    /// Top padding inside the transcript. On iOS 26 the floating top bar (56 pt avatar + 24 pt name
-    /// pill + spacing) sits over the scrolling content, so the first line starts below it instead of
-    /// being covered; earlier systems already inset the bar in the safe area.
+    /// Top padding inside the transcript. On iOS 26 the floating top bar sits over the scrolling
+    /// content, so the first line starts below the bar's measured height instead of being covered.
+    /// Before the bar reports its height (and on earlier systems) a compact bar's height is assumed;
+    /// earlier systems already inset the bar in the safe area.
     private var transcriptTopInset: CGFloat {
-        if #available(iOS 26.0, *) { return 96 }
+        if #available(iOS 26.0, *) {
+            let bar = topBarHeight ?? HomeMotion.chatTopBarHeight
+            return max(12, bar + 4)
+        }
         return 12
     }
 
@@ -201,7 +207,19 @@ struct ChatView: View {
             if !bare {
                 ChatTopBar(status: status, home: home, busy: busy, openThreads: openThreads,
                            newConversation: { if home { restarts += 1 } else { chat.newConversation() } },
-                           openDetails: tapPoki, openModel: openModel, openCustomization: openCustomization)
+                           openDetails: tapPoki, openModel: openModel, openCustomization: openCustomization,
+                           contextSummary: home ? nil : ContextUsageText.menuTitle(
+                               usedTokens: chat.contextUsedTokens,
+                               budget: chat.contextBudget,
+                               usage: chat.tokenUsage
+                           ),
+                           openContext: home ? nil : { contextSheet = true },
+                           onHeightChange: { height in
+                               // The home page keeps the tall picture; only the conversation bar
+                               // determines the transcript inset. Ignore the first layout value on
+                               // the home page so the fallback covers the home-to-chat change.
+                               if !home { topBarHeight = height }
+                           })
                     .logStartupAppearance(.topBar)
                     .opacity(isScrolling ? 0 : 1)
                     .allowsHitTesting(!isScrolling)
@@ -211,12 +229,8 @@ struct ChatView: View {
         }
         .bottomBar(softEdge: true) {
             if !bare { VStack(spacing: 8) {
-                if !home {
-                    ContextUsageStrip(usage: chat.tokenUsage, usedTokens: chat.contextUsedTokens,
-                                      budget: chat.contextBudget, onTap: { contextSheet = true })
-                        .frame(maxWidth: 720)
-                        .padding(.horizontal, 18)
-                }
+                // Context usage is no longer pinned above the message field: it lives in the
+                // Quick Actions (⋯) menu and opens `PomimuseContextView` on demand.
                 asks
                 if chat.waitingForSplitView {
                     Label(ActivityWords.local("Waiting for Split View"), systemImage: "rectangle.split.2x1")
@@ -1471,17 +1485,17 @@ struct ApprovalNoteCard: View {
                     Text(at.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLocalization.locale))).font(.allo(.caption2)).foregroundStyle(Color(.secondaryLabel))
                 }
             }
-            Text(verbatim: ActivityWords.label(note.summary)).font(.allo(.subheadline)).foregroundStyle(Color(.label))
+            Text(verbatim: ActivityWords.label(note.summary)).font(.alloMessage(.subheadline)).foregroundStyle(Color(.label))
                 .fixedSize(horizontal: false, vertical: true)
             if !context.isEmpty {
-                Text(verbatim: context).font(.allo(.caption)).foregroundStyle(Color(.secondaryLabel))
+                Text(verbatim: context).font(.alloMessage(.caption)).foregroundStyle(Color(.secondaryLabel))
             }
             if !note.reason.isEmpty {
-                Text(verbatim: AppLocalization.bundle.localizedString(forKey: note.reason, value: note.reason, table: nil)).font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel))
+                Text(verbatim: AppLocalization.bundle.localizedString(forKey: note.reason, value: note.reason, table: nil)).font(.alloMessage(.footnote)).foregroundStyle(Color(.secondaryLabel))
                     .fixedSize(horizontal: false, vertical: true)
             }
             if note.state == .refused, note.reply {
-                Text("Say yes in the chat to allow it.").font(.allo(.caption)).foregroundStyle(Color(.secondaryLabel))
+                Text("Say yes in the chat to allow it.").font(.alloMessage(.caption)).foregroundStyle(Color(.secondaryLabel))
             }
         }
         .padding(.vertical, 10).padding(.horizontal, 13)

@@ -115,33 +115,45 @@ struct MuseSandboxTimelineView: View {
     var maxHeight: CGFloat? = nil
     var autoScroll: Bool = true
     var emptyText: String? = "思考与命令过程会显示在这里…"
+    /// Chat timelines shrink message text to three quarters; the full terminal keeps full size.
+    var scalesMessageText: Bool = true
 
     @State private var expandedIDs: Set<UUID> = []
+    @State private var measuredContentHeight: CGFloat? = nil
+    @State private var expandedDetailHeights: [UUID: CGFloat] = [:]
     private let bottomAnchor = "muse.timeline.bottom"
+
+    private var isCompact: Bool { style == .compact }
+
+    private var fittedHeight: CGFloat? {
+        guard let maxHeight else { return nil }
+        let rows = max(items.count, items.isEmpty && emptyText != nil ? 1 : 0)
+        let estimated = MuseSandboxChainPresenter.estimatedInlineHeight(
+            rowCount: rows, includesBulkHeader: false, style: style)
+        return MuseSandboxChainPresenter.fittedInlineHeight(
+            contentHeight: measuredContentHeight ?? estimated, maxHeight: maxHeight)
+    }
+
+    private func allo(_ textStyle: Font.TextStyle, _ weight: Font.Weight? = nil) -> Font {
+        if scalesMessageText { return Font.alloMessage(textStyle, weight) }
+        return Font.allo(textStyle, weight)
+    }
+
+    private func mono(_ textStyle: Font.TextStyle, _ weight: Font.Weight? = nil) -> Font {
+        if scalesMessageText { return .messageMonospaced(textStyle, weight ?? .regular) }
+        let font = Font.system(textStyle, design: .monospaced)
+        return weight.map { font.weight($0) } ?? font
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: style == .compact ? 4 : 6) {
-                    if items.isEmpty, let emptyText {
-                        Text(verbatim: emptyText)
-                            .font(.system(style == .compact ? .caption : .footnote, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 6)
-                    } else {
-                        ForEach(items) { item in
-                            card(item)
-                                .id(item.id)
-                                .accessibilityIdentifier(MuseSandboxTimelinePresenter.cardIdentifier(item))
-                        }
+                content
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                        if measuredContentHeight != height { measuredContentHeight = height }
                     }
-                    Color.clear.frame(height: 1).id(bottomAnchor)
-                }
-                .padding(.horizontal, style == .compact ? 4 : 12)
-                .padding(.vertical, style == .compact ? 4 : 10)
             }
-            .frame(maxHeight: maxHeight)
+            .frame(height: fittedHeight)
             .scrollDismissesKeyboard(.interactively)
             .onAppear {
                 guard autoScroll else { return }
@@ -153,6 +165,38 @@ struct MuseSandboxTimelineView: View {
             }
             .accessibilityIdentifier(MuseSandboxTimelinePresenter.containerIdentifier)
         }
+        .animation(.snappy(duration: 0.25), value: fittedHeight)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if maxHeight == nil {
+            LazyVStack(alignment: .leading, spacing: isCompact ? 4 : 6) { rows }
+                .padding(.horizontal, isCompact ? 4 : 12)
+                .padding(.vertical, isCompact ? 4 : 10)
+        } else {
+            VStack(alignment: .leading, spacing: isCompact ? 4 : 6) { rows }
+                .padding(.horizontal, isCompact ? 4 : 12)
+                .padding(.vertical, isCompact ? 4 : 10)
+        }
+    }
+
+    @ViewBuilder
+    private var rows: some View {
+        if items.isEmpty, let emptyText {
+            Text(verbatim: emptyText)
+                .font(mono(isCompact ? .caption : .footnote))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+        } else {
+            ForEach(items) { item in
+                card(item)
+                    .id(item.id)
+                    .accessibilityIdentifier(MuseSandboxTimelinePresenter.cardIdentifier(item))
+            }
+        }
+        Color.clear.frame(height: 1).id(bottomAnchor)
     }
 
     // MARK: - Card
@@ -195,14 +239,14 @@ struct MuseSandboxTimelineView: View {
                 .foregroundStyle(item.kind == .thinking ? Color(.systemOrange) : Tint.green)
                 .accessibilityHidden(true)
             Text(verbatim: item.title)
-                .font(.allo(style == .compact ? .caption : .subheadline, .semibold))
+                .font(allo(isCompact ? .caption : .subheadline, .semibold))
                 .foregroundStyle(Color(.label))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .help(item.title)
             if item.kind == .thinking {
                 Text(verbatim: item.countLabel)
-                    .font(.allo(style == .compact ? .caption2 : .caption, .medium).monospacedDigit())
+                    .font(allo(isCompact ? .caption2 : .caption, .medium).monospacedDigit())
                     .foregroundStyle(Color(.secondaryLabel))
                     .lineLimit(1)
             }
@@ -234,7 +278,7 @@ struct MuseSandboxTimelineView: View {
 
     private func durationText(_ text: String, failed: Bool) -> some View {
         Text(verbatim: text)
-            .font(.allo(style == .compact ? .caption2 : .caption, .semibold).monospacedDigit())
+            .font(allo(isCompact ? .caption2 : .caption, .semibold).monospacedDigit())
             .foregroundStyle(failed ? Tint.red : Color(.secondaryLabel))
             .lineLimit(1)
     }
@@ -242,17 +286,26 @@ struct MuseSandboxTimelineView: View {
     @ViewBuilder
     private func expandedContent(_ item: MuseSandboxTimelineItem) -> some View {
         let detail = MuseSandboxTimelinePresenter.expandedDetail(item)
+        let cap: CGFloat = isCompact ? 140 : 220
+        let fallback = isCompact
+            ? MuseSandboxChainPresenter.expandedDetailInitialHeightCompact
+            : MuseSandboxChainPresenter.expandedDetailInitialHeight
+        let height = MuseSandboxChainPresenter.fittedInlineHeight(
+            contentHeight: expandedDetailHeights[item.id] ?? fallback, maxHeight: cap)
         Divider().opacity(0.4)
         ScrollView(.vertical) {
             Text(verbatim: detail.isEmpty ? ModeCopy.text(en: "No output", zhHans: "无输出", zhHant: "無輸出") : detail)
-                .font(.system(style == .compact ? .caption2 : .caption, design: .monospaced))
+                .font(mono(isCompact ? .caption2 : .caption))
                 .foregroundStyle(Color(.label))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, style == .compact ? 8 : 11)
-                .padding(.vertical, style == .compact ? 6 : 8)
+                .padding(.horizontal, isCompact ? 8 : 11)
+                .padding(.vertical, isCompact ? 6 : 8)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { measured in
+                    if expandedDetailHeights[item.id] != measured { expandedDetailHeights[item.id] = measured }
+                }
         }
-        .frame(maxHeight: style == .compact ? 140 : 220)
+        .frame(height: height)
     }
 
     private func background(_ kind: MuseSandboxTimelineItem.Kind) -> Color {

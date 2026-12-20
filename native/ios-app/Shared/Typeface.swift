@@ -18,6 +18,10 @@ enum Typeface {
         var family: String { self == .text ? "Allo Text" : "Allo Rounded" }
     }
 
+    /// Chat transcript text renders at three quarters of its text style's size so more of the
+    /// conversation fits on screen. Dynamic Type still scales from the same text style.
+    static let messageScale: CGFloat = 0.75
+
     #if POKI_APP
     static var usesAllo: Bool { true }
     #else
@@ -59,6 +63,60 @@ enum Typeface {
         let weight = weight ?? defaultWeight(style)
         guard usesAllo else { return .system(style, weight: weight) }
         return Font.custom(face.family, size: baseSize(style.uiKit), relativeTo: style).weight(weight)
+    }
+
+    /// A chat message text style's point size at the default text size, scaled to the message size.
+    static func messageBaseSize(_ style: Font.TextStyle) -> CGFloat {
+        baseSize(style.uiKit) * messageScale
+    }
+
+    /// The message cut of a text style: Allo at 75% of the style's size, scaling with Dynamic Type
+    /// from the same style. The system-font fallback keeps the same 75% base size and scaling.
+    static func messageFont(_ style: Font.TextStyle, _ weight: Font.Weight? = nil, face: Face = .text) -> Font {
+        let weight = weight ?? defaultWeight(style)
+        let size = messageBaseSize(style)
+        guard usesAllo else {
+            let base = UIFont.systemFont(ofSize: size, weight: weight.uiKit)
+            return Font(UIFontMetrics(forTextStyle: style.uiKit).scaledFont(for: base))
+        }
+        return Font.custom(face.family, size: size, relativeTo: style).weight(weight)
+    }
+
+    /// The message cut at a size of its own, scaled by `messageScale` and growing with `style`.
+    static func messageFont(size: CGFloat, relativeTo style: Font.TextStyle, _ weight: Font.Weight = .regular, face: Face = .text) -> Font {
+        let scaled = size * messageScale
+        guard usesAllo else {
+            let base = UIFont.systemFont(ofSize: scaled, weight: weight.uiKit)
+            return Font(UIFontMetrics(forTextStyle: style.uiKit).scaledFont(for: base))
+        }
+        return Font.custom(face.family, size: scaled, relativeTo: style).weight(weight)
+    }
+
+    /// Monospaced message text (code blocks, inline code, command output) follows the same 75% size.
+    static func messageMonospacedUIFont(_ style: Font.TextStyle, _ weight: Font.Weight = .regular, compatibleWith traits: UITraitCollection? = nil) -> UIFont {
+        let base = UIFont.monospacedSystemFont(ofSize: messageBaseSize(style), weight: weight.uiKit)
+        return UIFontMetrics(forTextStyle: style.uiKit).scaledFont(for: base, compatibleWith: traits)
+    }
+
+    static func messageMonospacedFont(_ style: Font.TextStyle, _ weight: Font.Weight = .regular) -> Font {
+        Font(messageMonospacedUIFont(style, weight))
+    }
+
+    static func messageMonospacedFont(size: CGFloat, relativeTo style: Font.TextStyle = .body, _ weight: Font.Weight = .regular) -> Font {
+        let base = UIFont.monospacedSystemFont(ofSize: size * messageScale, weight: weight.uiKit)
+        return Font(UIFontMetrics(forTextStyle: style.uiKit).scaledFont(for: base))
+    }
+
+    /// UIKit message font for text rendered outside SwiftUI text (for example app capsules inside an
+    /// outgoing bubble), scaled to the message size and scaled for `traits`.
+    static func messageUIFont(_ style: UIFont.TextStyle, _ weight: Font.Weight? = nil, face: Face = .text, compatibleWith traits: UITraitCollection? = nil) -> UIFont? {
+        let weight = weight ?? (style == .headline ? .semibold : .regular)
+        let size = baseSize(style) * messageScale
+        let metrics = UIFontMetrics(forTextStyle: style)
+        if usesAllo, let base = uiFont(size: size, weight, face: face) {
+            return metrics.scaledFont(for: base, compatibleWith: traits)
+        }
+        return metrics.scaledFont(for: UIFont.systemFont(ofSize: size, weight: weight.uiKit), compatibleWith: traits)
     }
 
     /// Allo at a size of its own, growing with `style` under Dynamic Type.
@@ -133,6 +191,26 @@ extension Font {
     /// Allo Text at a size of its own, growing with `style` under Dynamic Type.
     static func allo(size: CGFloat, relativeTo style: Font.TextStyle = .body, _ weight: Font.Weight = .regular) -> Font {
         Typeface.font(size: size, relativeTo: style, weight)
+    }
+
+    /// Allo Text at 75% of a text style, for chat message content: `.font(.alloMessage(.body))`.
+    static func alloMessage(_ style: Font.TextStyle, _ weight: Font.Weight? = nil) -> Font {
+        Typeface.messageFont(style, weight)
+    }
+
+    /// Allo Text at 75% of a size of its own, growing with `style` under Dynamic Type.
+    static func alloMessage(size: CGFloat, relativeTo style: Font.TextStyle = .body, _ weight: Font.Weight = .regular) -> Font {
+        Typeface.messageFont(size: size, relativeTo: style, weight)
+    }
+
+    /// System monospaced message text at 75% of a text style, growing with `style`.
+    static func messageMonospaced(_ style: Font.TextStyle, _ weight: Font.Weight = .regular) -> Font {
+        Typeface.messageMonospacedFont(style, weight)
+    }
+
+    /// System monospaced message text at 75% of a size of its own.
+    static func messageMonospaced(size: CGFloat, relativeTo style: Font.TextStyle = .body, _ weight: Font.Weight = .regular) -> Font {
+        Typeface.messageMonospacedFont(size: size, relativeTo: style, weight)
     }
 }
 

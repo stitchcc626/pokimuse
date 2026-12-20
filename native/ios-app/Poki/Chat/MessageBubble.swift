@@ -42,7 +42,7 @@ struct MessageBubble: View {
                 switch block {
                 case .text(let words):
                     WrappedAnswerText(content: words)
-                        .font(.allo(.body))
+                        .font(.alloMessage(.body))
                         .tint(Tint.blueText)
                         .foregroundStyle(Color(.label))
                         .fixedSize(horizontal: false, vertical: true)
@@ -66,7 +66,7 @@ struct MessageBubble: View {
         HStack {
             Spacer(minLength: typeSize.isAccessibilitySize ? 16 : .messageInsetPadding)
             (direction == .outgoing ? withCapsules : Text(rendered))
-                .font(.allo(.body))
+                .font(.alloMessage(.body))
                 .accessibilityLabel(Text(verbatim: text))
                 .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(direction == .guest ? Tint.onSolid : Color.white)
@@ -95,7 +95,8 @@ struct MessageBubble: View {
     private var withCapsules: Text {
         let segments = CapsuleText.segments(text)
         guard segments.contains(where: { if case .app = $0 { true } else { false } }) else { return Text(rendered) }
-        let font = CapsuleTextView.textFont(compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize)))
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        let font = Typeface.messageUIFont(.body, compatibleWith: traits) ?? UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
         return segments.reduce(Text(verbatim: "")) { line, segment in
             switch segment {
             case .text(let words):
@@ -182,9 +183,9 @@ private enum AnswerMarkdown {
             for component in components {
                 switch component.kind {
                 case .header:
-                    piece.font = .body.weight(.semibold)
+                    piece.font = Font.alloMessage(.body, .semibold)
                 case .codeBlock:
-                    piece.font = .body.monospaced()
+                    piece.font = Font.messageMonospaced(.body)
                 case .blockQuote:
                     piece.foregroundColor = .secondary
                 case .thematicBreak:
@@ -193,7 +194,7 @@ private enum AnswerMarkdown {
                 default: break
                 }
             }
-            if run.inlinePresentationIntent?.contains(.code) == true { piece.font = .body.monospaced() }
+            if run.inlinePresentationIntent?.contains(.code) == true { piece.font = Font.messageMonospaced(.body) }
             if run.link == pendingLink {
                 piece.link = nil
                 piece.foregroundColor = Tint.blueText
@@ -340,7 +341,7 @@ private enum AnswerMarkdown {
         var result = AttributedString()
         for run in parsed.runs {
             var piece = AttributedString(parsed[run.range])
-            if run.inlinePresentationIntent?.contains(.code) == true { piece.font = .subheadline.monospaced() }
+            if run.inlinePresentationIntent?.contains(.code) == true { piece.font = Font.messageMonospaced(.subheadline) }
             if run.link == pendingLink {
                 piece.link = nil
                 piece.foregroundColor = Tint.blueText
@@ -592,7 +593,7 @@ private struct AnswerTable: View {
 
     private var table: some View {
         TableView(columnAlignments: alignments, rows: rows)
-            .font(.allo(.subheadline))
+            .font(.alloMessage(.subheadline))
             .markdownTableBorderStyle(.init(.insideBorders, color: Color(.separator)))
             .markdownTableBackgroundStyle(.alternatingRows(Color.clear, Color(.quaternarySystemFill), header: Color(.tertiarySystemFill)))
     }
@@ -617,7 +618,7 @@ private struct AnswerCodeBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Text(verbatim: languageLabel)
-                    .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                    .font(.messageMonospaced(.caption2, .semibold))
                     .foregroundStyle(Color(.secondaryLabel))
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -630,7 +631,7 @@ private struct AnswerCodeBlock: View {
                         } icon: {
                             Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         }
-                            .font(.caption.weight(.medium))
+                            .font(.alloMessage(.caption, .medium))
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Tint.blueText)
@@ -655,7 +656,7 @@ private struct AnswerCodeBlock: View {
             Divider().opacity(0.5)
             HorizontalScrollArea(fadeColor: Color(.secondarySystemGroupedBackground)) {
                 Text(verbatim: visible)
-                    .font(.system(.footnote, design: .monospaced))
+                    .font(.messageMonospaced(.footnote))
                     .foregroundStyle(Color(.label))
                     .fixedSize(horizontal: true, vertical: true)
                     .padding(.horizontal, 12)

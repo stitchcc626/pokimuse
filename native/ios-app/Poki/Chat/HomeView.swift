@@ -16,8 +16,21 @@ import SwiftUI
 /// one fact "the conversation has begun", so the change can be turned round at any moment. With
 /// Reduce Motion the page cross-fades in 200 ms.
 enum HomeMotion {
-    /// The side of Poki's picture in the top bar, and of the round buttons beside it.
+    /// The side kept for the bar's middle placeholder on the home page (the conversation uses
+    /// `chatAvatar`); the round buttons beside it are `button` points.
     static let avatar: CGFloat = 56
+    /// The side of Poki's picture in the conversation's top bar: smaller than the home page's so the
+    /// bar takes less height from the transcript above the messages.
+    static let chatAvatar: CGFloat = 36
+    /// Spacing between the conversation bar's picture and name pill.
+    static let chatHeadSpacing: CGFloat = 4
+    /// Height of the name pill in the conversation bar.
+    static let chatPillHeight: CGFloat = 20
+    /// Total vertical padding around the top bar (2 above, 4 below).
+    static let topBarPadding: CGFloat = 6
+    /// Unscaled height of the conversation top bar. `ChatView` uses it as the transcript's top inset
+    /// until the bar reports its measured height.
+    static let chatTopBarHeight: CGFloat = chatAvatar + chatHeadSpacing + chatPillHeight + topBarPadding
     /// The side of Poki's picture over the greeting on the home page (board 头像位置 丙), 16 points
     /// above the greeting.
     static let homeAvatar: CGFloat = 80
@@ -53,6 +66,7 @@ struct HomeSizes: DynamicProperty {
     @ScaledMetric(relativeTo: .body) private var factor = 1.0
     private var scale: CGFloat { min(1.2, max(0.9, factor)) }
     var avatar: CGFloat { HomeMotion.avatar * scale }
+    var chatAvatar: CGFloat { HomeMotion.chatAvatar * scale }
     var homeAvatar: CGFloat { HomeMotion.homeAvatar * scale }
     var button: CGFloat { max(44, HomeMotion.button * scale) }
 }
@@ -166,7 +180,7 @@ struct PokiFlight: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let side = home ? sizes.homeAvatar : sizes.avatar
+        let side = home ? sizes.homeAvatar : sizes.chatAvatar
         if let place = places[home ? .home : .top] {
             PokiPicture(mood: status.mood, side: side, pokes: pokes)
                 .accessibilityHidden(true)
@@ -225,9 +239,14 @@ struct PokiHead: View {
     var openCustomization: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// The home page keeps the large picture's place; the conversation bar is slimmer.
+    private var pictureSide: CGFloat { home ? sizes.avatar : sizes.chatAvatar }
+    private var headSpacing: CGFloat { home ? 6 : HomeMotion.chatHeadSpacing }
+    private var pillHeight: CGFloat { home ? 24 : HomeMotion.chatPillHeight }
+
     var body: some View {
-        VStack(spacing: 6) {
-            Color.clear.frame(width: sizes.avatar, height: sizes.avatar).picturePlace(.top)
+        VStack(spacing: headSpacing) {
+            Color.clear.frame(width: pictureSide, height: pictureSide).picturePlace(.top)
             // Glass in a group is drawn by the group, so the capsule comes and goes rather than fading;
             // its place stays, and the bar keeps its height on both pages.
             ZStack {
@@ -249,7 +268,7 @@ struct PokiHead: View {
                                 .font(.caption2.weight(.bold)).imageScale(.small)
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.horizontal, 12).frame(minHeight: 24)
+                        .padding(.horizontal, 12).frame(minHeight: pillHeight)
                         .contentShape(Capsule())
                     }
                     .glassSurface(in: Capsule())
@@ -257,7 +276,7 @@ struct PokiHead: View {
                     .accessibilityShowsLargeContentViewer { Text(verbatim: "Poki") }
                 }
             }
-            .frame(minHeight: 24)
+            .frame(minHeight: pillHeight)
             .animation(HomeMotion.landing(home, reduceMotion), value: home)
         }
     }
@@ -291,6 +310,12 @@ struct ChatTopBar: View {
     /// Settings › Models, for the menu's Add Model.
     var openModel: () -> Void = {}
     var openCustomization: (() -> Void)? = nil
+    /// Current context usage (percentage and source) for the Quick Actions menu's item; nil hides it.
+    var contextSummary: String? = nil
+    /// Opens the context usage sheet from the Quick Actions menu.
+    var openContext: (() -> Void)? = nil
+    /// Reports the bar's laid-out height so the conversation can keep its first line clear of it.
+    var onHeightChange: (CGFloat) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modeController) private var modes
     @Environment(\.openPokiSettings) private var openSettings
@@ -322,6 +347,17 @@ struct ChatTopBar: View {
                     }
                     .disabled(busy)
                     .accessibilityIdentifier("home.newChat")
+
+                    if let openContext, let contextSummary {
+                        Button(action: openContext) {
+                            Label {
+                                Text(verbatim: contextSummary)
+                            } icon: {
+                                Image(systemName: "gauge.with.dots.needle.33percent")
+                            }
+                        }
+                        .accessibilityIdentifier("home.contextUsage")
+                    }
 
                     Menu {
                         ForEach(PokiMode.allCases) { mode in
@@ -398,7 +434,7 @@ struct ChatTopBar: View {
                     }
                 }
             }
-            .padding(.top, (sizes.avatar - sizes.button) / 2)
+            .padding(.top, topBarPictureSide > sizes.button ? (topBarPictureSide - sizes.button) / 2 : 0)
             PokiHead(status: status, home: home, openModel: openModel, openDetails: openDetails,
                      openCustomization: openCustomization)
                 .allowsHitTesting(!home)
@@ -410,7 +446,13 @@ struct ChatTopBar: View {
         .frame(maxWidth: 720)
         // A bar's controls stop growing where the system's bars do.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            onHeightChange(height)
+        }
     }
+
+    /// The picture's side in this bar: large on the home page, compact in the conversation.
+    private var topBarPictureSide: CGFloat { home ? sizes.avatar : sizes.chatAvatar }
 
     private func glyph(_ symbol: String, dim: Bool = false) -> some View {
         Image(systemName: symbol)

@@ -12,11 +12,57 @@ enum ContextUsageVisibility {
     }
 }
 
+/// Pure formatting and percentage rules shared by the usage strip, the Quick Actions menu entry and
+/// the UI tests, so the displayed percentage and source stay identical in both places.
+enum ContextUsageText {
+    /// Occupancy fraction clamped to 0...1, as the strip has always shown it.
+    static func fraction(usedTokens: Int, budget: ContextBudget) -> Double {
+        min(max(budget.fraction(used: usedTokens), 0), 1)
+    }
+
+    static func percent(usedTokens: Int, budget: ContextBudget) -> Int {
+        Int((fraction(usedTokens: usedTokens, budget: budget) * 100).rounded())
+    }
+
+    static func percentText(usedTokens: Int, budget: ContextBudget) -> String {
+        "\(percent(usedTokens: usedTokens, budget: budget))%"
+    }
+
+    /// Names where the figures come from: the context source while the session has no usage yet,
+    /// otherwise every source that contributed to the cumulative total.
+    static func sourceLabel(usage: SessionUsage) -> String {
+        usage.isEmpty ? usage.contextSourceLabel : usage.sourceSummary
+    }
+
+    /// VoiceOver label for the usage strip and the menu entry.
+    static func accessibilityLabel(usedTokens: Int, budget: ContextBudget, usage: SessionUsage) -> String {
+        let percent = percent(usedTokens: usedTokens, budget: budget)
+        let source = sourceLabel(usage: usage)
+        return ModeCopy.text(
+            en: "Context usage \(percent) percent, \(source)",
+            zhHans: "上下文用量 \(percent)%，\(source)",
+            zhHant: "上下文用量 \(percent)%，\(source)"
+        )
+    }
+
+    /// Title of the Quick Actions menu's Context Usage item: name, percentage and source.
+    static func menuTitle(usedTokens: Int, budget: ContextBudget, usage: SessionUsage) -> String {
+        let percent = percentText(usedTokens: usedTokens, budget: budget)
+        let source = sourceLabel(usage: usage)
+        return ModeCopy.text(
+            en: "Context usage · \(percent) · \(source)",
+            zhHans: "上下文用量 · \(percent) · \(source)",
+            zhHant: "上下文用量 · \(percent) · \(source)"
+        )
+    }
+}
+
 struct ContextUsageStrip: View {
     let usage: SessionUsage
     let usedTokens: Int
     let budget: ContextBudget
-    let onTap: () -> Void
+    /// Opens the full context sheet; nil where the strip is already shown inside that sheet.
+    var onTap: (() -> Void)? = nil
 
     @AppStorage(ChatViewDensity.storageKey) private var densityRaw = ChatViewDensity.defaultValue.rawValue
     @State private var manuallyExpanded = false
@@ -24,10 +70,9 @@ struct ContextUsageStrip: View {
     /// Compact view shows only a thin bar; at or above this fraction it expands on its own.
     static let autoExpandFraction: Double = ContextUsageVisibility.autoExpandFraction
 
-    private var fraction: Double { min(max(budget.fraction(used: usedTokens), 0), 1) }
+    private var fraction: Double { ContextUsageText.fraction(usedTokens: usedTokens, budget: budget) }
     private var pressure: ContextPressure { budget.pressure(used: usedTokens) }
-    private var contextSourceLabel: String { usage.contextSourceLabel }
-    private var sourceLabel: String { usage.isEmpty ? contextSourceLabel : usage.sourceSummary }
+    private var sourceLabel: String { ContextUsageText.sourceLabel(usage: usage) }
     private var density: ChatViewDensity { ChatViewDensity(rawValue: densityRaw) ?? .defaultValue }
     private var isCompact: Bool { density.isCompact }
     private var autoExpanded: Bool { fraction >= Self.autoExpandFraction }
@@ -44,7 +89,7 @@ struct ContextUsageStrip: View {
         }
     }
 
-    private var percentText: String { "\(Int((fraction * 100).rounded()))%" }
+    private var percentText: String { ContextUsageText.percentText(usedTokens: usedTokens, budget: budget) }
 
     var body: some View {
         if showsExpanded {
@@ -78,63 +123,70 @@ struct ContextUsageStrip: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("context.usageStrip.compact")
-        .accessibilityLabel(Text(verbatim: ModeCopy.text(
-            en: "Context usage \(Int((fraction * 100).rounded())) percent, \(sourceLabel)",
-            zhHans: "上下文用量 \(Int((fraction * 100).rounded()))%，\(sourceLabel)",
-            zhHant: "上下文用量 \(Int((fraction * 100).rounded()))%，\(sourceLabel)"
+        .accessibilityLabel(Text(verbatim: ContextUsageText.accessibilityLabel(
+            usedTokens: usedTokens, budget: budget, usage: usage
         )))
     }
 
-    private var expanded: some View {
-        Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text("Context")
-                        .font(.caption2.weight(.semibold))
-                    Text(percentText)
-                        .font(.caption2.monospacedDigit())
-                    Text("· \(contextSourceLabel)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text("\(TokenCountFormat.short(usedTokens)) / \(TokenCountFormat.short(budget.contextWindow))")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                ProgressView(value: fraction)
-                    .progressViewStyle(.linear)
-                    .tint(tint)
-                if !usage.isEmpty {
-                    Text("Σ \(TokenCountFormat.short(usage.total.totalTokens)) tokens · \(sourceLabel)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .lineLimit(1)
-                }
-                if isCompact, autoExpanded {
-                    Text(verbatim: ModeCopy.text(
-                        en: "Context above \(Int(Self.autoExpandFraction * 100))% · compact the conversation to make room.",
-                        zhHans: "上下文已超过 \(Int(Self.autoExpandFraction * 100))%，建议压缩长对话以留出空间。",
-                        zhHant: "上下文已超過 \(Int(Self.autoExpandFraction * 100))%，建議壓縮長對話以留出空間。"))
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(tint)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contentShape(Rectangle())
+    @ViewBuilder private var expanded: some View {
+        if let onTap {
+            Button(action: onTap) { expandedContent }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("context.usageStrip")
+                .accessibilityLabel(Text(verbatim: ContextUsageText.accessibilityLabel(
+                    usedTokens: usedTokens, budget: budget, usage: usage
+                )))
+        } else {
+            expandedContent
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("context.usageStrip")
+                .accessibilityLabel(Text(verbatim: ContextUsageText.accessibilityLabel(
+                    usedTokens: usedTokens, budget: budget, usage: usage
+                )))
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("context.usageStrip")
-        .accessibilityLabel(Text(verbatim: ModeCopy.text(
-            en: "Context usage \(Int((fraction * 100).rounded())) percent, \(sourceLabel)",
-            zhHans: "上下文用量 \(Int((fraction * 100).rounded()))%，\(sourceLabel)",
-            zhHant: "上下文用量 \(Int((fraction * 100).rounded()))%，\(sourceLabel)"
-        )))
+    }
+
+    private var expandedContent: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("Context")
+                    .font(.caption2.weight(.semibold))
+                Text(percentText)
+                    .font(.caption2.monospacedDigit())
+                Text("· \(sourceLabel)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("\(TokenCountFormat.short(usedTokens)) / \(TokenCountFormat.short(budget.contextWindow))")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            ProgressView(value: fraction)
+                .progressViewStyle(.linear)
+                .tint(tint)
+            if !usage.isEmpty {
+                Text("Σ \(TokenCountFormat.short(usage.total.totalTokens)) tokens · \(sourceLabel)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(1)
+            }
+            if isCompact, autoExpanded {
+                Text(verbatim: ModeCopy.text(
+                    en: "Context above \(Int(Self.autoExpandFraction * 100))% · compact the conversation to make room.",
+                    zhHans: "上下文已超过 \(Int(Self.autoExpandFraction * 100))%，建议压缩长对话以留出空间。",
+                    zhHant: "上下文已超過 \(Int(Self.autoExpandFraction * 100))%，建議壓縮長對話以留出空間。"))
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(tint)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(Rectangle())
     }
 }
 
@@ -150,7 +202,7 @@ struct PokimuseContextView: View {
 
     private var budget: ContextBudget { chat.contextBudget }
     private var used: Int { chat.contextUsedTokens }
-    private var fraction: Double { min(max(budget.fraction(used: used), 0), 1) }
+    private var fraction: Double { ContextUsageText.fraction(usedTokens: used, budget: budget) }
 
     var body: some View {
         NavigationStack {
@@ -181,6 +233,10 @@ struct PokimuseContextView: View {
     private var overviewSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 8) {
+                // The same usage card the conversation no longer pins above the message field; it is
+                // shown only when context details are opened from the Quick Actions menu.
+                ContextUsageStrip(usage: chat.tokenUsage, usedTokens: used, budget: budget)
+                    .padding(.vertical, 2)
                 ProgressView(value: fraction)
                     .tint(pressureColor)
                 Text("\(TokenCountFormat.short(used)) / \(TokenCountFormat.short(budget.contextWindow)) tokens · \(Int((fraction * 100).rounded()))%")

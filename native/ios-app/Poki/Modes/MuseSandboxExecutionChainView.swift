@@ -16,9 +16,13 @@ struct MuseSandboxExecutionChainView: View {
     var emptyText: String? = nil
     var showsBulkActions: Bool = true
     var expansionDefaults: UserDefaults = .standard
+    /// Chat panels shrink message text to three quarters; the full terminal screen keeps full size.
+    var scalesMessageText: Bool = true
 
     @State private var expandedGroups: Set<UUID> = []
     @State private var expandedItems: Set<UUID> = []
+    @State private var measuredContentHeight: CGFloat? = nil
+    @State private var expandedDetailHeights: [UUID: CGFloat] = [:]
     private let bottomAnchor = "muse.chain.bottom"
 
     private var groups: [MuseSandboxExecutionGroup] {
@@ -31,31 +35,52 @@ struct MuseSandboxExecutionChainView: View {
         MuseSandboxChainExpansionStore(defaults: expansionDefaults)
     }
 
+    private var isCompact: Bool { style == .compact }
+    private var rowSpacing: CGFloat { isCompact ? 4 : 6 }
+    private var horizontalPadding: CGFloat { isCompact ? 4 : 12 }
+    private var verticalPadding: CGFloat { isCompact ? 4 : 10 }
+
+    private var visibleRowCount: Int {
+        MuseSandboxChainPresenter.visibleRowCount(groups: groups, expandedTokens: expandedGroups)
+    }
+
+    private var estimatedHeight: CGFloat {
+        MuseSandboxChainPresenter.estimatedInlineHeight(
+            rowCount: visibleRowCount,
+            includesBulkHeader: showsBulkActions && !groups.isEmpty,
+            style: style)
+    }
+
+    /// Inline panels take exactly their content height up to `maxHeight` (then scroll inside);
+    /// the full terminal view passes nil and fills the space it is given.
+    private var fittedHeight: CGFloat? {
+        guard let maxHeight else { return nil }
+        return MuseSandboxChainPresenter.fittedInlineHeight(
+            contentHeight: measuredContentHeight ?? estimatedHeight,
+            maxHeight: maxHeight)
+    }
+
+    /// Chat rows shrink with the message text; the full terminal screen keeps regular sizes.
+    private func allo(_ textStyle: Font.TextStyle, _ weight: Font.Weight? = nil) -> Font {
+        if scalesMessageText { return Font.alloMessage(textStyle, weight) }
+        return Font.allo(textStyle, weight)
+    }
+
+    private func mono(_ textStyle: Font.TextStyle, _ weight: Font.Weight? = nil) -> Font {
+        if scalesMessageText { return .messageMonospaced(textStyle, weight ?? .regular) }
+        let font = Font.system(textStyle, design: .monospaced)
+        return weight.map { font.weight($0) } ?? font
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: style == .compact ? 4 : 6) {
-                    if groups.isEmpty, let emptyText {
-                        Text(verbatim: emptyText)
-                            .font(.system(style == .compact ? .caption : .footnote, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 6)
-                    } else {
-                        if showsBulkActions && !groups.isEmpty {
-                            bulkActionsHeader
-                        }
-                        ForEach(groups) { group in
-                            groupRow(group)
-                                .id(group.turnToken)
-                        }
+                content
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                        if measuredContentHeight != height { measuredContentHeight = height }
                     }
-                    Color.clear.frame(height: 1).id(bottomAnchor)
-                }
-                .padding(.horizontal, style == .compact ? 4 : 12)
-                .padding(.vertical, style == .compact ? 4 : 10)
             }
-            .frame(maxHeight: maxHeight)
+            .frame(height: fittedHeight)
             .scrollDismissesKeyboard(.interactively)
             .onAppear {
                 syncExpansion()
@@ -77,6 +102,46 @@ struct MuseSandboxExecutionChainView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MuseSandboxChainPresenter.chainIdentifier)
+        .animation(.snappy(duration: 0.25), value: fittedHeight)
+    }
+
+    /// Inline panels lay out eagerly so the measured height covers every row; the full terminal
+    /// keeps the lazy stack for long histories.
+    @ViewBuilder
+    private var content: some View {
+        if maxHeight == nil {
+            LazyVStack(alignment: .leading, spacing: rowSpacing) {
+                rows
+            }
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+        } else {
+            VStack(alignment: .leading, spacing: rowSpacing) {
+                rows
+            }
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+        }
+    }
+
+    @ViewBuilder
+    private var rows: some View {
+        if groups.isEmpty, let emptyText {
+            Text(verbatim: emptyText)
+                .font(mono(isCompact ? .caption : .footnote))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+        } else {
+            if showsBulkActions && !groups.isEmpty {
+                bulkActionsHeader
+            }
+            ForEach(groups) { group in
+                groupRow(group)
+                    .id(group.turnToken)
+            }
+        }
+        Color.clear.frame(height: 1).id(bottomAnchor)
     }
 
     // MARK: - Bulk actions
@@ -170,7 +235,7 @@ struct MuseSandboxExecutionChainView: View {
                     .accessibilityHidden(true)
             }
             Text(verbatim: MuseSandboxChainPresenter.groupTitle(group))
-                .font(.allo(style == .compact ? .caption : .subheadline, .semibold))
+                .font(allo(isCompact ? .caption : .subheadline, .semibold))
                 .foregroundStyle(Color(.label))
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -227,13 +292,13 @@ struct MuseSandboxExecutionChainView: View {
                 .foregroundStyle(itemIconColor(item))
                 .accessibilityHidden(true)
             Text(verbatim: MuseSandboxChainPresenter.itemTitle(item))
-                .font(.allo(style == .compact ? .caption2 : .caption, .semibold))
+                .font(allo(isCompact ? .caption2 : .caption, .semibold))
                 .foregroundStyle(Color(.label))
                 .lineLimit(1)
                 .truncationMode(.tail)
             if item.kind == .command, !item.toolName.isEmpty, item.toolName != item.title {
                 Text(verbatim: item.toolName)
-                    .font(.system(style == .compact ? .caption2 : .caption, design: .monospaced))
+                    .font(mono(isCompact ? .caption2 : .caption))
                     .foregroundStyle(Color(.tertiaryLabel))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -255,7 +320,7 @@ struct MuseSandboxExecutionChainView: View {
     private func itemTrailing(_ item: MuseSandboxTimelineItem) -> some View {
         if item.kind == .thinking {
             Text(verbatim: item.countLabel)
-                .font(.allo(style == .compact ? .caption2 : .caption, .medium).monospacedDigit())
+                .font(allo(isCompact ? .caption2 : .caption, .medium).monospacedDigit())
                 .foregroundStyle(Color(.secondaryLabel))
                 .lineLimit(1)
         } else {
@@ -278,7 +343,7 @@ struct MuseSandboxExecutionChainView: View {
 
     private func durationLabel(_ text: String, color: Color) -> some View {
         Text(verbatim: text)
-            .font(.allo(style == .compact ? .caption2 : .caption, .semibold).monospacedDigit())
+            .font(allo(isCompact ? .caption2 : .caption, .semibold).monospacedDigit())
             .foregroundStyle(color)
             .lineLimit(1)
     }
@@ -286,21 +351,31 @@ struct MuseSandboxExecutionChainView: View {
     @ViewBuilder
     private func expandedContent(_ item: MuseSandboxTimelineItem) -> some View {
         let detail = MuseSandboxChainPresenter.expandedDetail(item)
+        let cap = isCompact
+            ? MuseSandboxChainPresenter.expandedTextMaxHeightCompact
+            : MuseSandboxChainPresenter.expandedTextMaxHeightFull
+        let fallback = isCompact
+            ? MuseSandboxChainPresenter.expandedDetailInitialHeightCompact
+            : MuseSandboxChainPresenter.expandedDetailInitialHeight
+        let height = MuseSandboxChainPresenter.fittedInlineHeight(
+            contentHeight: expandedDetailHeights[item.id] ?? fallback,
+            maxHeight: cap)
         Divider().opacity(0.4)
         ScrollView(.vertical) {
             Text(verbatim: detail.isEmpty
                  ? ModeCopy.text(en: "No output", zhHans: "无输出", zhHant: "無輸出")
                  : detail)
-                .font(.system(style == .compact ? .caption2 : .caption, design: .monospaced))
+                .font(mono(isCompact ? .caption2 : .caption))
                 .foregroundStyle(Color(.label))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, style == .compact ? 6 : 8)
-                .padding(.vertical, style == .compact ? 5 : 7)
+                .padding(.horizontal, isCompact ? 6 : 8)
+                .padding(.vertical, isCompact ? 5 : 7)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { measured in
+                    if expandedDetailHeights[item.id] != measured { expandedDetailHeights[item.id] = measured }
+                }
         }
-        .frame(maxHeight: style == .compact
-              ? MuseSandboxChainPresenter.expandedTextMaxHeightCompact
-              : MuseSandboxChainPresenter.expandedTextMaxHeightFull)
+        .frame(height: height)
     }
 
     // MARK: - Colors

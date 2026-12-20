@@ -72,6 +72,55 @@ enum MuseSandboxChainPresenter {
     static let compactInlineHeight: CGFloat = 150
     static let expandedTextMaxHeightCompact: CGFloat = 120
     static let expandedTextMaxHeightFull: CGFloat = 200
+    /// Inline panel row metrics used for the initial placeholder before layout measures content.
+    static let compactRowHeight: CGFloat = 28
+    static let fullRowHeight: CGFloat = 34
+    static let compactRowSpacing: CGFloat = 4
+    static let fullRowSpacing: CGFloat = 6
+    static let compactVerticalPadding: CGFloat = 8
+    static let fullVerticalPadding: CGFloat = 20
+    static let compactBulkHeaderHeight: CGFloat = 24
+    static let fullBulkHeaderHeight: CGFloat = 28
+    static let expandedDetailInitialHeightCompact: CGFloat = 36
+    static let expandedDetailInitialHeight: CGFloat = 44
+
+    // MARK: - Inline layout
+
+    /// The inline panel fits its measured content height and caps at `maxHeight`; content taller
+    /// than the cap scrolls inside the panel instead of the panel reserving the whole cap while
+    /// only one row is visible.
+    static func fittedInlineHeight(contentHeight: CGFloat, maxHeight: CGFloat) -> CGFloat {
+        let cap = maxHeight.isFinite ? max(0, maxHeight) : 0
+        guard contentHeight.isFinite else { return cap }
+        return min(max(0, contentHeight), cap)
+    }
+
+    static func inlinePanelScrolls(contentHeight: CGFloat, maxHeight: CGFloat) -> Bool {
+        contentHeight.isFinite && contentHeight > max(0, maxHeight)
+    }
+
+    /// Rows the inline panel draws: one group header per group plus one detail row per item of each
+    /// expanded group.
+    static func visibleRowCount(groups: [MuseSandboxExecutionGroup], expandedTokens: Set<UUID>) -> Int {
+        groups.reduce(0) { total, group in
+            total + 1 + (expandedTokens.contains(group.turnToken) ? group.items.count : 0)
+        }
+    }
+
+    /// Placeholder height before the first layout measurement: content rows, spacing, vertical
+    /// padding and the bulk-actions header. Once measured, `fittedInlineHeight` uses the real
+    /// content height.
+    static func estimatedInlineHeight(rowCount: Int, includesBulkHeader: Bool = true,
+                                      style: MuseSandboxTimelineView.Style = .compact) -> CGFloat {
+        let rows = max(0, rowCount)
+        let compact = style == .compact
+        let rowHeight = compact ? compactRowHeight : fullRowHeight
+        let spacing = compact ? compactRowSpacing : fullRowSpacing
+        let padding = compact ? compactVerticalPadding : fullVerticalPadding
+        let header = includesBulkHeader ? (compact ? compactBulkHeaderHeight : fullBulkHeaderHeight) : 0
+        let blocks = rows + (includesBulkHeader ? 1 : 0)
+        return padding + CGFloat(rows) * rowHeight + header + CGFloat(max(0, blocks - 1)) * spacing
+    }
 
     // MARK: - Copy
 

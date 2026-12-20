@@ -132,7 +132,7 @@ final class PokimuseURLSessionFetcher: PokimuseReleaseFetching, @unchecked Senda
         request.timeoutInterval = 20
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("PokiMuse-Updates/0.3.0-alpha (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("PokiMuse-Updates/0.3.1-alpha (iOS)", forHTTPHeaderField: "User-Agent")
         let guardDelegate = PokimuseRedirectGuard()
         let data: Data
         let response: URLResponse

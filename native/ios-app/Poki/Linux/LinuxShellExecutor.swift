@@ -182,7 +182,8 @@ enum LinuxShellExecutor {
                     }
                     continuation.resume(returning: LinuxCommandResult(output: output,
                                                                      exitCode: exitCode,
-                                                                     timedOut: false))
+                                                                     timedOut: false,
+                                                                     failure: nil))
                 }
             )
 
@@ -190,22 +191,29 @@ enum LinuxShellExecutor {
                 guard claimResume() else { return }
                 timeoutWork?.cancel()
                 let message: String
+                let failure: LinuxShellFailureKind
                 switch ISHShellExecutorError(rawValue: Int(pid)) {
                 case .processCreationFailed:
                     message = "Failed to create process"
+                    failure = .processCreationFailed
                 case .execFailed:
                     message = "Failed to execute command"
+                    failure = .execFailed
                 case .timeout:
                     message = "Command timed out"
+                    failure = .timeout
                 case .cancelled:
                     message = "Command cancelled"
+                    failure = .cancelled
                 default:
                     message = "Execution error (code: \(pid))"
+                    failure = .unknown
                 }
                 NSLog("[PokiLinux] ISHShellExecutor failed: %@ (pid=%d)", message, pid)
                 continuation.resume(returning: LinuxCommandResult(output: "Error: \(message)",
                                                                  exitCode: -1,
-                                                                 timedOut: false))
+                                                                 timedOut: false,
+                                                                 failure: failure))
                 return
             }
 
@@ -232,7 +240,8 @@ enum LinuxShellExecutor {
                       effectiveTimeout, pid)
                 continuation.resume(returning: LinuxCommandResult(output: output,
                                                                  exitCode: -1,
-                                                                 timedOut: true))
+                                                                 timedOut: true,
+                                                                 failure: .timeout))
             }
             timeoutWork = work
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + effectiveTimeout, execute: work)

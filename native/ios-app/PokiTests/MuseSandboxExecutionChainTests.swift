@@ -287,4 +287,59 @@ final class MuseSandboxExecutionChainTests: XCTestCase {
         XCTAssertNotEqual(MuseSandboxChainPresenter.itemIdentifier(item),
                           MuseSandboxChainPresenter.itemDetailIdentifier(item))
     }
+
+    // MARK: - Inline panel height fitting
+
+    func testFittedInlineHeightMatchesContentAndCapsAtMaximum() {
+        XCTAssertEqual(MuseSandboxChainPresenter.fittedInlineHeight(contentHeight: 36, maxHeight: 150),
+                       36, accuracy: 0.001,
+                       "A one-row panel must be one row tall, not the full inline cap")
+        XCTAssertEqual(MuseSandboxChainPresenter.fittedInlineHeight(contentHeight: 100, maxHeight: 150),
+                       100, accuracy: 0.001)
+        XCTAssertEqual(MuseSandboxChainPresenter.fittedInlineHeight(contentHeight: 150, maxHeight: 150),
+                       150, accuracy: 0.001)
+        XCTAssertEqual(MuseSandboxChainPresenter.fittedInlineHeight(contentHeight: 420, maxHeight: 150),
+                       150, accuracy: 0.001,
+                       "Content taller than the cap stops growing the panel and scrolls inside it")
+        XCTAssertEqual(MuseSandboxChainPresenter.fittedInlineHeight(contentHeight: -10, maxHeight: 150), 0)
+        XCTAssertEqual(MuseSandboxChainPresenter.fittedInlineHeight(contentHeight: 80, maxHeight: -1), 0)
+        XCTAssertEqual(MuseSandboxChainPresenter.fittedInlineHeight(contentHeight: .nan, maxHeight: 150), 150)
+
+        XCTAssertFalse(MuseSandboxChainPresenter.inlinePanelScrolls(contentHeight: 36, maxHeight: 150))
+        XCTAssertFalse(MuseSandboxChainPresenter.inlinePanelScrolls(contentHeight: 150, maxHeight: 150))
+        XCTAssertTrue(MuseSandboxChainPresenter.inlinePanelScrolls(contentHeight: 151, maxHeight: 150))
+    }
+
+    func testVisibleRowCountAndEstimatedHeightGrowAsGroupsExpand() {
+        let first = UUID()
+        let second = UUID()
+        let items = (0..<3).map { index in
+            MuseSandboxTimelineItem(token: UUID(), kind: index == 0 ? .thinking : .command, title: "row-\(index)")
+        }
+        let groups = [
+            MuseSandboxExecutionGroup(turnToken: first, items: Array(items.prefix(2))),
+            MuseSandboxExecutionGroup(turnToken: second, items: Array(items.suffix(1)))
+        ]
+
+        XCTAssertEqual(MuseSandboxChainPresenter.visibleRowCount(groups: groups, expandedTokens: []), 2,
+                       "Collapsed groups draw one header row each")
+        XCTAssertEqual(MuseSandboxChainPresenter.visibleRowCount(groups: groups, expandedTokens: [first]), 4,
+                       "An expanded group adds one row per item")
+        XCTAssertEqual(MuseSandboxChainPresenter.visibleRowCount(groups: groups, expandedTokens: [first, second]), 5)
+        XCTAssertEqual(MuseSandboxChainPresenter.visibleRowCount(groups: [], expandedTokens: [first]), 0)
+
+        let collapsed = MuseSandboxChainPresenter.estimatedInlineHeight(rowCount: 2, style: .compact)
+        let expanded = MuseSandboxChainPresenter.estimatedInlineHeight(rowCount: 4, style: .compact)
+        XCTAssertGreaterThan(expanded, collapsed)
+        XCTAssertEqual(collapsed, 96, accuracy: 0.001,
+                       "8 padding + 24 header + 2x28 rows + 2x4 spacing")
+        XCTAssertEqual(MuseSandboxChainPresenter.estimatedInlineHeight(rowCount: 2, includesBulkHeader: false, style: .compact),
+                       68, accuracy: 0.001)
+        XCTAssertEqual(MuseSandboxChainPresenter.estimatedInlineHeight(rowCount: 0, includesBulkHeader: false, style: .compact),
+                       8, accuracy: 0.001)
+        XCTAssertGreaterThan(
+            MuseSandboxChainPresenter.estimatedInlineHeight(rowCount: 2, style: .full),
+            MuseSandboxChainPresenter.estimatedInlineHeight(rowCount: 2, style: .compact),
+            "The full terminal rows are taller than the compact chat panel rows")
+    }
 }

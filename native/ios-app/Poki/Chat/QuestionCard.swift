@@ -29,7 +29,7 @@ struct QuestionCard: View {
                     if question.other {
                         Button(action: other) {
                             Label("Other answer", systemImage: "pencil")
-                                .font(.subheadline.weight(.medium))
+                                .font(.alloMessage(.subheadline, .medium))
                                 .foregroundStyle(Color(.secondaryLabel))
                                 .padding(.horizontal, 18).frame(minHeight: 34)
                         }
@@ -88,7 +88,7 @@ private struct OptionButton: View {
                 // under them; otherwise two lines at most, Suggested at the end.
                 VStack(alignment: .leading, spacing: 4) {
                     Text(option.label)
-                        .font(.callout.weight(.semibold))
+                        .font(.alloMessage(.callout, .semibold))
                         .lineLimit(large ? nil : 2).multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: large)
                     if suggested, large { tag }
@@ -119,7 +119,7 @@ private struct OptionButton: View {
 
     private var tag: some View {
         Text("Suggested")
-            .font(.caption.weight(.medium))
+            .font(.alloMessage(.caption, .medium))
             .padding(.horizontal, 9).frame(minHeight: 24)
             .background(.white.opacity(0.2), in: .capsule)
     }

@@ -73,8 +73,23 @@ enum MuseSandboxStatusPresenter {
 
     /// Readiness line shown under the title in every state; the shared workspace path is
     /// always present so the person knows where sandbox files live.
-    static func readinessDetail(_ readiness: MuseSandboxReadiness) -> String {
+    static func readinessDetail(_ readiness: MuseSandboxReadiness,
+                                health: LinuxSandboxHealth = LinuxSandbox.shared.health) -> String {
         let workspace = MuseSandboxRuntime.workspacePath
+        // The sandbox layer can repair its rootfs and then needs the app relaunched to boot a
+        // fresh guest; surface that here instead of claiming the sandbox is ready.
+        if health.needsAppRelaunch {
+            return ModeCopy.text(
+                en: "Sandbox repaired · reopen the app to continue · \(workspace)",
+                zhHans: "沙箱已自动修复 · 重新打开 App 即可继续 · \(workspace)",
+                zhHant: "沙箱已自動修復 · 重新開啟 App 即可繼續 · \(workspace)")
+        }
+        if health.isRecovering {
+            return ModeCopy.text(
+                en: "Recovering sandbox… · \(workspace)",
+                zhHans: "正在自动恢复沙箱… · \(workspace)",
+                zhHant: "正在自動恢復沙箱… · \(workspace)")
+        }
         switch readiness {
         case .ready:
             return ModeCopy.text(
@@ -193,11 +208,13 @@ struct MuseSandboxStatusBar: View {
     private var strip: some View {
         let summary = MuseSandboxStatusPresenter.summary(runtime: live, fallbackTitle: activityTitle)
         let showsFull = MuseSandboxStatusPresenter.showsFullStrip(isRunning: summary.isRunning, idleExpanded: idleExpanded)
+        let showsInline = MuseSandboxTimelinePresenter.showsInlinePanel(timeline: live.timeline,
+                                                                          isRunning: live.activity != nil,
+                                                                          density: density)
         return VStack(spacing: 6) {
-            if MuseSandboxTimelinePresenter.showsInlinePanel(timeline: live.timeline,
-                                                              isRunning: live.activity != nil,
-                                                              density: density) {
+            if showsInline {
                 timelinePanel
+                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .bottom)))
             }
             if showsFull {
                 fullCard(summary)
@@ -205,6 +222,7 @@ struct MuseSandboxStatusBar: View {
                 idleStrip(summary)
             }
         }
+        .animation(.snappy(duration: 0.25), value: showsInline)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .task(id: modes.active) { await refreshReadinessIfMuse() }
         .task(id: live.activity?.token) { await refreshReadinessIfMuse() }
@@ -314,8 +332,10 @@ struct MuseSandboxStatusBar: View {
     }
 
     /// Grouped execution-chain panel under the chat: one collapsed row per model run, expandable
-    /// per session, with Expand all / Collapse all. Compact density trims the height; while idle
-    /// in compact density the strip stays a single line (see showsInlinePanel).
+    /// per session, with Expand all / Collapse all. The panel fits its content height up to the
+    /// density's cap and scrolls internally past it, so one row never leaves a blank block under
+    /// the status strip. Compact density trims the cap; while idle in compact density the strip
+    /// stays a single line (see showsInlinePanel).
     private var timelinePanel: some View {
         let maxHeight = density.isCompact
             ? MuseSandboxChainPresenter.compactInlineHeight
@@ -328,7 +348,6 @@ struct MuseSandboxStatusBar: View {
             autoScroll: true,
             emptyText: nil
         )
-        .frame(maxHeight: maxHeight)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(Color(.secondarySystemBackground))

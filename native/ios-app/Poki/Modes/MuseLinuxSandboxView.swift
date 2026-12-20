@@ -68,7 +68,8 @@ struct MuseLinuxSandboxView: View {
             emptyText: runtime.lines.isEmpty && runtime.activity == nil && !manualRunning
                 ? "沙箱命令输出会实时显示在这里…"
                 : "思考与命令过程会显示在这里…",
-            showsBulkActions: true
+            showsBulkActions: true,
+            scalesMessageText: false
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
