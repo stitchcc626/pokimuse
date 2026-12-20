@@ -3,18 +3,27 @@ import XCTest
 @testable import Poki
 
 final class SandboxCapabilityAccessTests: XCTestCase {
-    private func makeRouter() throws -> (router: PokiFsRouter, root: URL, base: URL, app: URL, files: URL, shared: URL) {
+    private func makeRouter() throws -> (router: PokiFsRouter, root: URL, base: URL, app: URL, files: URL, shared: URL, rootfs: URL) {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("poki-router-\(UUID().uuidString)", isDirectory: true)
-        let base = root.appendingPathComponent("sessions", isDirectory: true)
         let app = root.appendingPathComponent("app", isDirectory: true)
+        // Mirror the production layout: the app container holds Documents, the
+        // per-session store and the fakefs rootfs under Library/Application Support/Poki.
+        let support = app.appendingPathComponent("Library/Application Support/Poki", isDirectory: true)
+        let base = support.appendingPathComponent("LinuxSessions", isDirectory: true)
+        let rootfs = support.appendingPathComponent("LinuxRootfs", isDirectory: true)
         let files = app.appendingPathComponent("Documents", isDirectory: true)
         let shared = root.appendingPathComponent("shared", isDirectory: true)
-        for url in [base, app, files, shared] {
+        for url in [base, app, files, shared, rootfs.appendingPathComponent("data/bin", isDirectory: true)] {
             try fm.createDirectory(at: url, withIntermediateDirectories: true)
         }
+        try "meta".write(to: rootfs.appendingPathComponent("meta.db"), atomically: true, encoding: .utf8)
+        try "busybox".write(to: rootfs.appendingPathComponent("data/bin/busybox"), atomically: true, encoding: .utf8)
+        try "/bin/busybox".write(to: rootfs.appendingPathComponent("data/bin/sh"), atomically: true, encoding: .utf8)
         addTeardownBlock { try? fm.removeItem(at: root) }
-        return (PokiFsRouter(baseURL: base, appContainerURL: app, filesURL: files, sharedURL: shared), root, base, app, files, shared)
+        let router = PokiFsRouter(baseURL: base, appContainerURL: app, filesURL: files, sharedURL: shared,
+                                  backingStoreRoots: [rootfs])
+        return (router, root, base, app, files, shared, rootfs)
     }
 
     private func samePath(_ lhs: String, _ rhs: String) -> Bool {
@@ -67,6 +76,58 @@ final class SandboxCapabilityAccessTests: XCTestCase {
         XCTAssertNil(router.hostPath(forGuest: "/var/poki/files/../../etc/passwd", session: "s"))
         XCTAssertNil(router.hostPath(forGuest: "/etc/hosts", session: "s"))
         XCTAssertEqual(router.hostPath(forGuest: "/var/poki/apple/x", session: "s"), nil)
+    }
+
+    func testFakefsBackingStoreIsNeverTranslatedThroughAppBucket() throws {
+        let env = try makeRouter()
+        let router = env.router
+
+        // iSH's generic_getpath("/") calls F_GETPATH on the fakefs root fd, which
+        // returns <rootfs>/data. Reverse translation must decline it so
+        // realfs_getpath strips mount->source instead of returning
+        // /var/poki/app/Library/.../LinuxRootfs/data (which made every absolute
+        // guest path resolve onto that bogus base and broke do_execve("/bin/sh")).
+        XCTAssertNil(router.guestPath(forHost: env.rootfs.appendingPathComponent("data").path))
+        XCTAssertNil(router.guestPath(forHost: env.rootfs.appendingPathComponent("data/bin/sh").path))
+        XCTAssertNil(router.guestPath(forHost: env.rootfs.appendingPathComponent("data/etc").path))
+        XCTAssertNil(router.guestPath(forHost: env.rootfs.appendingPathComponent("meta.db").path))
+
+        // Host paths in the app container outside the backing store still map back.
+        let prefsHost = env.app.appendingPathComponent("Library/prefs.plist").path
+        XCTAssertEqual(router.guestPath(forHost: prefsHost), "/var/poki/app/Library/prefs.plist")
+
+        // The guest cannot reach the fakefs backing store (or the session store)
+        // through the app container bucket either.
+        let supportTail = "Library/Application Support/Poki"
+        XCTAssertNil(router.hostPath(forGuest: "/var/poki/app/\(supportTail)/LinuxRootfs/data/bin/busybox", session: "s"))
+        XCTAssertNil(router.hostPath(forGuest: "/var/poki/app/\(supportTail)/LinuxRootfs/meta.db", session: "s"))
+        XCTAssertNil(router.hostPath(forGuest: "/var/poki/app/\(supportTail)/LinuxSessions/s/workspace/x", session: "s"))
+        let prefsGuest = try XCTUnwrap(router.hostPath(forGuest: "/var/poki/app/Library/prefs.plist", session: "s"))
+        XCTAssertTrue(samePath(prefsGuest, prefsHost))
+    }
+
+    func testSessionStoreFallbackDoesNotLeakIntoAppBucket() throws {
+        let env = try makeRouter()
+        let router = env.router
+        // Known session buckets reverse to /var/poki/workspace, not the app bucket.
+        router.prepareDirectories(for: "session-a")
+        let known = env.base.appendingPathComponent("session-a/workspace/note.txt").path
+        XCTAssertEqual(router.guestPath(forHost: known), "/var/poki/workspace/note.txt")
+        // An unknown directory under the session store must not fall through to
+        // the app container bucket (which would give /var/poki/app/...).
+        let unknown = env.base.appendingPathComponent("unknown-session/workspace/note.txt").path
+        XCTAssertNil(router.guestPath(forHost: unknown))
+    }
+
+    func testProductionRouterProtectsBundledFakefsRootfs() {
+        // The app's default router must protect the real rootfs location
+        // (Application Support/Poki/LinuxRootfs), not only an injected fixture.
+        let router = PokiFsRouter()
+        let rootfs = LinuxRootfsManager.shared.rootfsPath
+        XCTAssertNil(router.guestPath(forHost: rootfs.appendingPathComponent("data").path))
+        XCTAssertNil(router.guestPath(forHost: rootfs.appendingPathComponent("data/bin/sh").path))
+        let appHost = router.appContainerURL.appendingPathComponent("Library/prefs.plist").path
+        XCTAssertEqual(router.guestPath(forHost: appHost), "/var/poki/app/Library/prefs.plist")
     }
 
     func testSystemBucketOnlyWhileElevatedAndClearedOnFallback() async throws {

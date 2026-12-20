@@ -1339,7 +1339,7 @@ struct MessageListHeader: View {
     var dark: Bool
     /// The model answering, under the name (the chat); nil on the voice page.
     var subtitle: String? = nil
-    var title: String = "Poki"
+    var title: String = "PokiMuse"
     var back: (() -> Void)? = nil
     /// Settings › Models, for the menu's Add Model.
     var openModel: () -> Void = {}

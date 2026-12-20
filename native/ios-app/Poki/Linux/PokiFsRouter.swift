@@ -16,6 +16,16 @@
 //  (default "/"). It is always cleared on fallback so the basic profile never
 //  exposes system paths.
 //
+//  The app-container bucket never exposes the sandbox's own backing storage
+//  (Application Support/Poki/LinuxRootfs, whose data/ and meta.db back the
+//  iSH fakefs, and Application Support/Poki/LinuxSessions): forward
+//  translation refuses those subtrees, and the reverse hook never maps a
+//  host path inside them back to a guest path. The reverse rule is the iSH
+//  self-containing-mount rule -- F_GETPATH on the fakefs root fd returns
+//  <rootfs>/data, inside the app container, and mapping that to
+//  /var/poki/app/... would make generic_getpath("/") return a bogus base and
+//  break do_execve("/bin/sh").
+//
 //  Each session gets a stable, non-zero u64 fs_context token stamped on the
 //  guest task group (see ISHShellExecutor.executeExecutable:...fsContext:...).
 //  Every process forked by that command inherits the token, and the two hooks
@@ -79,6 +89,22 @@ final class PokiFsRouter: @unchecked Sendable {
     let filesURL: URL
     let sharedURL: URL
     private let realBuckets: [RealBucket]
+    /// Host trees that must never be translated through a real bucket: the
+    /// iSH fakefs rootfs (`LinuxRootfs`, whose `data/` is the fakefs mount
+    /// source and whose `meta.db` holds the paths/stats metadata). The rootfs
+    /// always lives inside the app container, so the `/var/poki/app` bundle
+    /// contains it. Forward translation into the backing store is refused,
+    /// and, more importantly, reverse translation (F_GETPATH) refuses host
+    /// paths inside it.
+    ///
+    /// Why the reverse side is load-bearing: F_GETPATH on the fakefs root fd
+    /// returns `<rootfs>/data`. If the reverse hook rewrites that to
+    /// `/var/poki/app/Library/.../LinuxRootfs/data`, iSH's generic_getpath("/")
+    /// returns a bogus base, every absolute guest path normalizes onto that
+    /// prefix, and do_execve("/bin/sh") fails. iSH's own self-containing
+    /// bind-mount guard only covers the static g_bind_mounts[] table, not this
+    /// hook; returning nil lets realfs_getpath strip mount->source instead.
+    private let backingStoreHostRoots: [String]
 
     /// Production router (app container, Documents, app group container).
     convenience init() {
@@ -91,12 +117,14 @@ final class PokiFsRouter: @unchecked Sendable {
         let container = docs.deletingLastPathComponent()
         let shared = SharedContainer.url
             ?? support.appendingPathComponent("Shared", isDirectory: true)
-        self.init(baseURL: sessions, appContainerURL: container, filesURL: docs, sharedURL: shared)
+        self.init(baseURL: sessions, appContainerURL: container, filesURL: docs, sharedURL: shared,
+                  backingStoreRoots: [LinuxRootfsManager.shared.rootfsPath])
     }
 
     /// Injectable initializer for tests: every host directory can point at a
     /// temporary directory, and nothing touches real app storage.
-    init(baseURL: URL, appContainerURL: URL, filesURL: URL, sharedURL: URL) {
+    init(baseURL: URL, appContainerURL: URL, filesURL: URL, sharedURL: URL,
+         backingStoreRoots: [URL] = []) {
         self.baseURL = baseURL
         self.basePath = Self.normalizedHostPath(baseURL.path)
         self.appContainerURL = appContainerURL
@@ -115,6 +143,11 @@ final class PokiFsRouter: @unchecked Sendable {
             RealBucket(guestPrefix: Self.filesGuestPrefix, hostBases: bases(filesURL)),
             RealBucket(guestPrefix: Self.sharedGuestPrefix, hostBases: bases(sharedURL))
         ]
+        var roots: [String] = []
+        for root in backingStoreRoots {
+            for base in bases(root) where !roots.contains(base) { roots.append(base) }
+        }
+        self.backingStoreHostRoots = roots
     }
 
     // MARK: - Session tokens
@@ -289,10 +322,27 @@ final class PokiFsRouter: @unchecked Sendable {
         for bucket in realBuckets {
             guard Self.matches(guestPath, prefix: bucket.guestPrefix), let hostBase = bucket.hostBases.first else { continue }
             let tail = Self.tail(of: guestPath, after: bucket.guestPrefix)
-            if hostBase == "/" { return tail.isEmpty ? "/" : tail }
-            return hostBase + tail
+            let candidate = hostBase == "/" ? (tail.isEmpty ? "/" : tail) : hostBase + tail
+            // Never expose the fakefs backing store or the session store
+            // through the app-container bucket; those paths belong to iSH
+            // and to the per-session (or plain fakefs) views.
+            if isBackingStoreHostPath(candidate) || isSessionStoreHostPath(candidate) { continue }
+            return candidate
         }
         return nil
+    }
+
+    /// True when `hostPath` lies inside the fakefs rootfs (the sandbox's own
+    /// backing store).
+    private func isBackingStoreHostPath(_ hostPath: String) -> Bool {
+        let normalized = Self.normalizedHostPath(hostPath)
+        return backingStoreHostRoots.contains { Self.matchesHost(normalized, prefix: $0) }
+    }
+
+    /// True when `hostPath` lies inside the per-session host store.
+    private func isSessionStoreHostPath(_ hostPath: String) -> Bool {
+        let normalized = Self.normalizedHostPath(hostPath)
+        return Self.matchesHost(normalized, prefix: Self.strippingTrailingSlash(Self.normalizedHostPath(basePath)))
     }
 
     private func systemHostPath(forGuest guestPath: String) -> String? {
@@ -306,10 +356,7 @@ final class PokiFsRouter: @unchecked Sendable {
 
     private func translate(guestPath: String, fsContext: UInt64) -> String? {
         guard fsContext != 0, let session = session(for: fsContext) else { return nil }
-        guard !Self.containsParentComponent(guestPath) else { return nil }
-        if let host = sessionHostPath(forGuest: guestPath, session: session) { return host }
-        if let host = realHostPath(forGuest: guestPath) { return host }
-        return systemHostPath(forGuest: guestPath)
+        return hostPath(forGuest: guestPath, session: session)
     }
 
     /// Reverse hook: host path -> guest path. Used by realfs_getpath after
@@ -317,6 +364,14 @@ final class PokiFsRouter: @unchecked Sendable {
     /// (longest base first), then the elevated system root.
     private func reverse(hostPath: String) -> String? {
         let stripped = Self.strippingTrailingSlash(Self.normalizedHostPath(hostPath))
+
+        // Never reverse-map the fakefs backing store through any bucket.
+        // F_GETPATH on the fakefs root fd returns `<rootfs>/data`, inside
+        // the app container; mapping it to
+        // /var/poki/app/Library/.../LinuxRootfs/data would poison
+        // generic_getpath("/") and break do_execve("/bin/sh"). Returning nil
+        // makes realfs_getpath strip mount->source instead.
+        if isBackingStoreHostPath(stripped) { return nil }
 
         // Session buckets: <base>/<dir>/<bucket>[/tail]
         let sessionBase = Self.strippingTrailingSlash(basePath)
@@ -335,6 +390,10 @@ final class PokiFsRouter: @unchecked Sendable {
                 }
             }
         }
+
+        // A host path under the session store that is not a known session
+        // bucket must not fall through to the app container bucket either.
+        if isSessionStoreHostPath(stripped) { return nil }
 
         // Real storage buckets: longest matching host base wins, so Documents
         // wins over the containing app container.
