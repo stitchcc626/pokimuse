@@ -614,11 +614,14 @@ struct ApprovalAskCard: View {
                 }
             }
             answers {
+                // Approved hierarchy: the brand-blue allow action is the larger primary on the left;
+                // declining is a white outlined secondary on the right. The hold-to-allow safeguard
+                // remains unchanged for safety and for existing accessibility activation.
+                HoldToAllowButton { answer(true) }
                 Button { answer(false) } label: {
-                    Text("Don’t Allow").font(.allo(.subheadline, .semibold)).frame(maxWidth: .infinity, minHeight: 50)
+                    Text("Don’t Allow").font(.system(size: 15, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 50)
                 }
                 .buttonStyle(QuietCapsuleButtonStyle())
-                HoldToAllowButton { answer(true) }
             }
             if let stopAsking {
                 // Allows this step and turns every approval off, so like Allow it takes a hold.
@@ -652,7 +655,7 @@ struct ApprovalAskCard: View {
 /// The two answers side by side, the second 1.35 times the first: the board's Don’t Allow and Hold to Allow.
 private struct AnswerRow: Layout {
     var spacing: CGFloat = 8
-    var weights: [CGFloat] = [1, 1.35]
+    var weights: [CGFloat] = [1.35, 1]
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 320
@@ -694,19 +697,20 @@ struct HoldToAllowButton: View {
 
     var body: some View {
         Text(title)
-            .font(.subheadline.weight(quiet ? .medium : .semibold)).foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(Tint.onSolid))
+            .font(.system(size: quiet ? 14 : 16, weight: quiet ? .medium : .semibold)).foregroundStyle(quiet ? AnyShapeStyle(PokiTheme.ink3) : AnyShapeStyle(PokiTheme.onBrand))
             .frame(maxWidth: .infinity, minHeight: quiet ? 36 : 50)
             .background {
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
-                        if !quiet { Tint.solid }
-                        (quiet ? Color.primary.opacity(0.14) : Tint.onSolid.opacity(0.32)).frame(width: geometry.size.width * filled)
+                        if !quiet { PokiTheme.brand }
+                        (quiet ? Color.primary.opacity(0.14) : PokiTheme.onBrand.opacity(0.34)).frame(width: geometry.size.width * filled)
                     }
                 }
                 .clipShape(.capsule)
             }
             .contentShape(.capsule)
             .scaleEffect(pressing && !reduceMotion ? 0.97 : 1)
+            .pokiShadow(.brand, cornerRadius: 25, enabled: !quiet)
             .animation(.snappy(duration: 0.2), value: pressing)
             .onLongPressGesture(minimumDuration: Self.hold, maximumDistance: 44) {
                 allowed += 1
@@ -775,9 +779,10 @@ struct TurnCard: View {
 struct SolidCapsuleButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.allo(.subheadline, .semibold)).foregroundStyle(Tint.onSolid)
+            .font(.system(size: 16, weight: .semibold)).foregroundStyle(PokiTheme.onBrand)
             .frame(maxWidth: .infinity, minHeight: 50)
-            .background(Tint.solid, in: .capsule)
+            .background(PokiTheme.brand, in: .capsule)
+            .pokiShadow(.brand, cornerRadius: 25)
             .opacity(configuration.isPressed ? 0.75 : 1)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.snappy(duration: 0.15), value: configuration.isPressed)
@@ -788,9 +793,10 @@ struct SolidCapsuleButtonStyle: ButtonStyle {
 struct QuietCapsuleButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(Color(.label))
-            .background(Color(.tertiarySystemFill), in: .capsule)
-            .opacity(configuration.isPressed ? 0.6 : 1)
+            .foregroundStyle(PokiTheme.ink)
+            .background(PokiTheme.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(PokiTheme.line, lineWidth: 1).allowsHitTesting(false))
+            .opacity(configuration.isPressed ? 0.65 : 1)
             .animation(.snappy(duration: 0.15), value: configuration.isPressed)
     }
 }

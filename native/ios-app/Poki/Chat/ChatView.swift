@@ -1020,6 +1020,24 @@ struct ChatTranscript<Footer: View>: View {
         }
     }
 
+    /// Clear Sky Companion groups every assistant bubble with the approved 28 pt Poki artwork in a
+    /// leading column. A continued bubble in the same run keeps the column width without repeating
+    /// the face, so the text stays aligned.
+    private func assistantBubble(_ text: String, tail: Bool, showsAvatar: Bool) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            if showsAvatar {
+                ClearSkyHero(side: 28)
+                    .overlay { Circle().strokeBorder(PokiTheme.brandLine.opacity(0.8), lineWidth: 0.75).allowsHitTesting(false) }
+                    .padding(.top, 1)
+                    .accessibilityHidden(true)
+            } else {
+                Color.clear.frame(width: 28, height: 28).accessibilityHidden(true)
+            }
+            MessageBubble(direction: .incoming, text: text, tail: tail)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     @ViewBuilder private func row(_ entry: ChatEntry, item: TranscriptLayout.Row, layout: TranscriptLayout,
                                   chainEntryIDs: Set<UUID> = []) -> some View {
         let i = item.index
@@ -1070,7 +1088,7 @@ struct ChatTranscript<Footer: View>: View {
             .transition(.move(edge: .bottom).combined(with: .opacity))
         case .poki(let text):
             VStack(alignment: .leading, spacing: 6) {
-                MessageBubble(direction: .incoming, text: text, tail: item.id == layout.lastIncoming)
+                assistantBubble(text, tail: item.id == layout.lastIncoming, showsAvatar: item.startsRun || i == 0)
                 if let token = entry.museTurnToken, chainEntryIDs.contains(entry.id) {
                     MuseSandboxMessageChainView(turnToken: token, sessionID: session)
                 }
@@ -1125,7 +1143,7 @@ struct ChatTranscript<Footer: View>: View {
             .transition(PlanMotion.stepTransition)
         case .note(.problem(let text)):
             // Trouble is something Poki says, in its own bubble (board 05), not a grey status line.
-            MessageBubble(direction: .incoming, text: text, tail: true)
+            assistantBubble(text, tail: true, showsAvatar: true)
                 .padding(.top, 6)
                 .transition(PlanMotion.stepTransition)
         case .note(let note):
@@ -1792,7 +1810,8 @@ struct ComposerInputView: View {
                             .accessibilitySortPriority(1)
                         HStack(spacing: 2) {
                             if dictation.on { dictating } else if dictationButton, !running { microphone }
-                            ModeQuickSwitch(buttonDiameter: buttonDiameter, hitHeight: buttonHitSide)
+                            // Mode lives in the permanent two-tab bar; the approved dock keeps only
+                            // the input, optional dictation and the primary send/voice circle.
                             mainButton
                         }
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

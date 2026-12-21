@@ -31,11 +31,12 @@
 
 ### 2.1 尚未完成的设计项（独立审计复核）
 
-- 对话页助手气泡左侧的 28pt 圆形头像尚未添加；Poki 气泡已是白色圆角卡 + 行线 + 系统字体。
-- TaskCard/Approval 已改白色卡、状态描边、Running 徽章与步骤节点，但审批主/次按钮仍沿用原来的长按允许与灰胶囊样式，尚未替换为设计稿品牌蓝“允许并继续”+白“先暂停”的交互布局。
-- Composer 右侧仍保留 ModeQuickSwitch；输入展开时仍显示原有 model pill。它们不属于设计稿默认 dock 的 `+/输入/语音/发送` 形态，作为功能保留未删除。
-- 首页 164pt hero 为静态设计图（点击入口移到左上品牌胶囊/`home.poki` 菜单）；旧版动态小熊飞行仅用于对话头像。
-- 以上遗留不影响本轮已编译的可见骨架变化，但不能表述为完全按稿；需后续设计批次或产品决定是否继续精简功能入口。
+- ✅ 助手气泡左侧 28pt 圆形 `hero-poki` 头像已补齐：每个连续消息 run 首条显示头像，续条保留 28pt 列宽；Poki 气泡为白色圆角卡 + 行线 + 15pt 动态系统字体。
+- ✅ 审批主按钮已改为品牌蓝胶囊、品牌软阴影与 `onBrand` 前景，主按钮放左侧且更宽；拒绝/先暂停为白底 `line` 描边胶囊。为保留安全语义，主按钮仍叫 `Hold to Allow`（0.7 秒按住允许，VoiceOver 可直接激活），尚未改为设计稿文案“允许并继续”的单击交互；`Don’t ask again` 仍是文字式次操作。
+- ✅ Composer 已移除 `ModeQuickSwitch`，默认 dock 右侧仅保留麦克风与发送/语音主圆钮；输入展开或辅助字号时仍保留原有 model pill（有多项模型选择测试依赖，作为功能保留）。
+- 首页 164pt hero 为静态设计图（点击入口移到左上品牌胶囊/`home.poki` 菜单）；旧版模型熊仍用于 strain 测试和旧动画后备。
+- P2 已知小项：新补的审批按钮用固定 15/16pt 系统字号，未像前轮修改的问候/建议卡/气泡文字那样随 Dynamic Type 放大；`ModeQuickSwitch.swift` 当前不再被 Composer调用，文件暂留。
+- 本轮是骨架级核心视觉落地，不能表述为逐像素全量按稿：model pill、审批文案/单击交互、欢迎/设置/抽屉/高级沙盒等仍属后续批次或产品决定。
 
 ## 3. 构建与验证
 
@@ -44,7 +45,8 @@
 - 本地检查：`python tools/l10n/check_zh.py` 通过（0 unresolved）；`git diff --check` 通过。
 - **XCTest 实际运行**：**未执行，七类测试没有任何运行通过记录。** 测试包成功编译（见上），但 x86sim 0.15（原 SE、fresh SE、18 Pro）与升级后的 x86sim 0.18（`X86SIM_JETSAM=0`、全新 `pokimuse-se-v18`）均未到主屏；最后补完 v0.18 完整 AOT（1744MB code、1031 chunks、9,253,303 blocks、current=true）后在 119 秒仍见 CPU 375%→3%、53 进程、`home:false`，确认不是单个功能开关或旧设备缓存可解。证据：`research/batch2/sim-runtime.md`、`research/batch2/v18-aot-full.log`、`research/batch2/v18-boot-full.log`。
 - **模拟器亮/暗截图**：**未产出。** 模拟器没有主屏帧，无法安装/启动 App 截图；未伪造或用设计原型截图替代。详见 `research/batch2/sim-runtime.md`。
-- **最终 Release IPA**：**已重建成功。** 2026-12-22 06:45:49（+08:00）由最终源码经 XcodeGen + `build-ipa.sh` 生成：`PokiMuse-0.3.7-alpha.ipa`，**81,719,322 bytes**，SHA-256 `ae1d36b7d8cfe75fe1bdefed3b13045a6b2263749d626db111030076832ecb7b`；版本/build `0.3.7-alpha (13)`，bundle `io.github.stitchcc626.pokimuse`，最低 iOS 18.0，arm64，无签名，launcher real / codex_voice fallback。构建日志 0 warnings / 0 errors、`xcodebuild succeeded.`；`verify-ipa.sh not found; skipped external verification.`，已用 Python zipfile/plistlib 核对 418 条目、版本/build、旧 MuseStatic 为 0、内嵌 `hero-poki.png` 1,564,479 bytes 且 SHA-256 `0b38e469…fe6a4` 与设计原图相同；Mach-O strings 含 `ClearSkyBackdrop`、`ClearSkyHero`、`HomeModePicker`、`pokiShadow`、`Running`。`dist/PokiMuse-0.3.7-alpha.ipa`、`dist/BUILD-INFO.json`、`dist/BUILD-INFO-0.3.7-alpha.json` 已同步；证据在 `research/batch2/evidence/build/`。
+
+- **最终 Release IPA**：**已重建成功（含助手头像、审批按钮与 Composer 精简三项补齐）。** 2026-12-22 07:04:14（+08:00）由最终源码经 XcodeGen + `build-ipa.sh` 生成：`PokiMuse-0.3.7-alpha.ipa`，**81,727,350 bytes**，SHA-256 `1c63551c15ed7fcbe7b22c4bcef51ce1636137fda2c4b7b20319014c24c0e7c8`；版本/build `0.3.7-alpha (13)`，bundle `io.github.stitchcc626.pokimuse`，最低 iOS 18.0，arm64，无签名，launcher real / codex_voice fallback。构建日志 0 warnings / 0 errors、`xcodebuild succeeded.`；`verify-ipa.sh not found; skipped external verification.`，已用 Python zipfile/plistlib 核对 418 条目、版本/build、旧 MuseStatic 为 0、内嵌 `hero-poki.png` 1,564,479 bytes 且 SHA-256 `0b38e469…fe6a4` 与设计原图相同；Mach-O strings 含 `ClearSkyBackdrop`、`ClearSkyHero`、`HomeModePicker`、`pokiShadow`、`Running`。`dist/PokiMuse-0.3.7-alpha.ipa`、`dist/BUILD-INFO.json`、`dist/BUILD-INFO-0.3.7-alpha.json` 已同步；证据在 `research/batch2/evidence/build/`。
 
 ## 4. 证据索引
 
