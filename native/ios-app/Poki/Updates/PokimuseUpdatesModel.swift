@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// State and actions behind `PokimuseUpdatesView`: looks up releases (Gitee first, GitHub as the
-/// fallback), reads `BUILD-INFO.json` for verification, downloads an IPA with pause/resume,
+/// State and actions behind `PokimuseUpdatesView`: looks up releases (AtomGit first, Gitee then
+/// GitHub as fallbacks), reads `BUILD-INFO.json` for verification, downloads an IPA with pause/resume,
 /// verifies and stores it in `Documents/Updates`, and exposes the local history.
 @MainActor
 @Observable
@@ -92,7 +92,10 @@ final class PokimuseUpdatesModel {
 
     var sourceLabel: String? {
         guard let sourceUsed else { return nil }
-        return sourceUsed == .gitee ? "Gitee（主源）" : "GitHub（备用源）"
+        switch sourceUsed {
+        case .atomgit: return "AtomGit（主源）"
+        case .gitee, .github: return "\(sourceUsed.displayName)（备用源）"
+        }
     }
 
     /// One line per attempted feed, shown when all feeds failed or fell back.
@@ -102,13 +105,15 @@ final class PokimuseUpdatesModel {
     }
 
     var fallbackNotice: String? {
-        guard sourceUsed == .github, let first = attempts.first else { return nil }
-        switch first.outcome {
-        case .empty, .httpError, .networkError, .parseError, .blockedURL:
-            return "Gitee 未返回可用版本（\(first.outcome.label)），已切换到 GitHub 备用源。"
-        case .succeeded:
-            return nil
+        guard let sourceUsed, sourceUsed != .atomgit, let last = attempts.last else { return nil }
+        guard last.source == sourceUsed, case .succeeded = last.outcome else { return nil }
+        let failed = attempts.dropLast().filter { attempt in
+            if case .succeeded = attempt.outcome { return false }
+            return true
         }
+        guard !failed.isEmpty else { return nil }
+        let lines = failed.map { "\($0.source.displayName) 未返回可用版本（\($0.outcome.label)）" }
+        return lines.joined(separator: "；") + "，已切换到 \(sourceUsed.displayName) 备用源。"
     }
 
     func storedUpdate(for release: PokimuseRelease) -> PokimuseStoredUpdate? {

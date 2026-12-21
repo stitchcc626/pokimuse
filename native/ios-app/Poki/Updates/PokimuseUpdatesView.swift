@@ -68,7 +68,7 @@ struct PokimuseUpdatesSections: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(verbatim: "点按“检查更新”或下拉刷新即可重新检查；检查时会同时读取最新 Release 的 BUILD-INFO.json，用于比较构建号。")
                 Text(verbatim: statusExplanation)
-                Text(verbatim: "优先从 Gitee 获取发布信息；Gitee 返回空列表、网络错误、HTTP 404 或解析失败时，自动回退到 GitHub。")
+                Text(verbatim: "优先从 AtomGit 获取发布信息；AtomGit 返回空列表、网络错误、HTTP 404 或解析失败时，依次回退到 Gitee 与 GitHub。")
                 if let fallback = model.fallbackNotice {
                     Text(verbatim: fallback).foregroundStyle(Tint.amberInk)
                 }
@@ -137,7 +137,7 @@ struct PokimuseUpdatesSections: View {
                 return "暂无发布版本。"
             }
         }
-        if model.hasLoaded { return "暂无发布版本：Gitee 与 GitHub 当前都没有可用的 Release。" }
+        if model.hasLoaded { return "暂无发布版本：AtomGit、Gitee 与 GitHub 当前都没有可用的 Release。" }
         return "尚未检查，点按“检查更新”开始。"
     }
 
@@ -172,7 +172,7 @@ struct PokimuseUpdatesSections: View {
     @ViewBuilder private var noReleaseSection: some View {
         if model.hasLoaded && model.loadError == nil {
             Section {
-                Label { Text(verbatim: "Gitee 与 GitHub 目前都没有发布版本。") } icon: { Image(systemName: "tray") }
+                Label { Text(verbatim: "AtomGit、Gitee 与 GitHub 目前都没有发布版本。") } icon: { Image(systemName: "tray") }
                     .font(.allo(.subheadline))
                     .foregroundStyle(Color(.label))
                 if let summary = model.attemptSummary {
@@ -260,7 +260,7 @@ struct PokimuseUpdatesSections: View {
         } header: {
             Text(verbatim: "更新策略")
         } footer: {
-            Text(verbatim: "只从 Gitee、GitHub 及其资产域名（或发布清单明确列出的 HTTPS 域名）下载。安装包先写入临时目录，校验长度和 SHA-256 通过后才移入 Updates 目录；校验失败会丢弃临时文件并提示重试。")
+            Text(verbatim: "只从 AtomGit、Gitee、GitHub 及其资产域名（或发布清单明确列出的 HTTPS 域名）下载。安装包先写入临时目录，校验长度和 SHA-256 通过后才移入 Updates 目录；校验失败会丢弃临时文件并提示重试。")
                 .settingsFooter()
         }
     }

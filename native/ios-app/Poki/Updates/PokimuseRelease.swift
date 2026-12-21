@@ -1,11 +1,18 @@
 import Foundation
 
-/// Where a release list came from. Gitee is the primary source; GitHub is the fallback.
+/// Where a release list came from. AtomGit is the primary source; Gitee and GitHub are fallbacks.
 enum PokimuseReleaseSource: String, Sendable, Equatable, CaseIterable {
+    case atomgit
     case gitee
     case github
 
-    var displayName: String { self == .gitee ? "Gitee" : "GitHub" }
+    var displayName: String {
+        switch self {
+        case .atomgit: return "AtomGit"
+        case .gitee: return "Gitee"
+        case .github: return "GitHub"
+        }
+    }
 }
 
 /// One downloadable file attached to a release.
@@ -31,7 +38,7 @@ struct PokimuseReleaseAsset: Equatable, Sendable, Identifiable {
     }
 }
 
-/// A release as the update centre shows it, normalized from the Gitee and GitHub release APIs.
+/// A release as the update centre shows it, normalized from the AtomGit, Gitee and GitHub release APIs.
 struct PokimuseRelease: Equatable, Sendable, Identifiable {
     let tag: String
     let name: String
@@ -80,8 +87,8 @@ enum PokimuseReleaseParseError: Error, Equatable, LocalizedError {
     }
 }
 
-/// Parses the release arrays of both APIs. Gitee v5 mirrors GitHub's field names (`tag_name`,
-/// `name`, `body`, `assets[].browser_download_url`, `created_at`); GitHub adds `published_at`.
+/// Parses the release arrays of all three APIs. AtomGit and Gitee v5 mirror GitHub's field names
+/// (`tag_name`, `name`, `body`, `assets[].browser_download_url`, `created_at`); GitHub adds `published_at`.
 /// The parser is deliberately lenient so a missing optional field never drops a release.
 enum PokimuseReleaseParser {
     static func parse(_ data: Data, source: PokimuseReleaseSource) throws -> [PokimuseRelease] {
@@ -137,27 +144,30 @@ enum PokimuseReleaseParser {
         let publishedAt = date(object["published_at"]) ?? date(object["created_at"]) ?? date(object["released_at"])
         let prerelease = bool(object["prerelease"]) ?? bool(object["is_prerelease"]) ?? false
         let htmlURL = string(object["html_url"]).flatMap(URL.init(string:))
-        let assets = (object["assets"] as? [[String: Any]])?.compactMap(asset(from:)) ?? []
+        let assets = (object["assets"] as? [[String: Any]])?.compactMap { asset(from: $0, source: source) } ?? []
         return PokimuseRelease(tag: tag, name: name, body: body, publishedAt: publishedAt, assets: assets,
                                source: source, isPrerelease: prerelease, htmlURL: htmlURL)
     }
 
-    private static func asset(from object: [String: Any]) -> PokimuseReleaseAsset? {
+    private static func asset(from object: [String: Any], source: PokimuseReleaseSource) -> PokimuseReleaseAsset? {
         guard let name = trimmedString(object["name"]), !name.isEmpty else { return nil }
         let rawURL = trimmedString(object["browser_download_url"])
             ?? trimmedString(object["download_url"])
             ?? trimmedString(object["url"])
-        guard let rawURL, let url = resolvedURL(rawURL) else { return nil }
+        guard let rawURL, let url = resolvedURL(rawURL, source: source) else { return nil }
         let size = (object["size"] as? NSNumber)?.int64Value
         let contentType = string(object["content_type"])
         let digest = trimmedString(object["digest"]) ?? trimmedString(object["sha256"])
         return PokimuseReleaseAsset(name: name, downloadURL: url, size: size, contentType: contentType, digest: digest)
     }
 
-    /// Gitee occasionally returns a relative asset URL; GitHub always returns an absolute one.
-    private static func resolvedURL(_ raw: String) -> URL? {
+    /// Gitee and AtomGit occasionally return a relative asset URL; GitHub always returns an absolute one.
+    private static func resolvedURL(_ raw: String, source: PokimuseReleaseSource) -> URL? {
         if raw.hasPrefix("//") { return URL(string: "https:" + raw) }
-        if raw.hasPrefix("/") { return URL(string: "https://gitee.com" + raw) }
+        if raw.hasPrefix("/") {
+            let base = source == .atomgit ? "https://api.atomgit.com" : "https://gitee.com"
+            return URL(string: base + raw)
+        }
         guard let url = URL(string: raw), url.scheme != nil else { return nil }
         return url
     }
@@ -199,7 +209,7 @@ enum PokimuseReleaseParser {
         if let parsed = iso.date(from: trimmed) { return parsed }
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let parsed = iso.date(from: trimmed) { return parsed }
-        // Gitee and hand-written fixtures sometimes omit the offset or the `T`.
+        // Gitee, AtomGit and hand-written fixtures sometimes omit the offset or the `T`.
         let fallback = DateFormatter()
         fallback.locale = Locale(identifier: "en_US_POSIX")
         fallback.timeZone = TimeZone(secondsFromGMT: 0)

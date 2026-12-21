@@ -7,6 +7,7 @@ import XCTest
 final class PokimuseUpdatesTests: XCTestCase {
     private let giteeURL = PokimuseReleaseFetchDefaults.giteeReleasesURL
     private let githubURL = PokimuseReleaseFetchDefaults.githubReleasesURL
+    private let atomgitURL = PokimuseReleaseFetchDefaults.atomgitReleasesURL
 
     private var giteeFeed: PokimuseReleaseFeed { PokimuseReleaseFeed(source: .gitee, url: giteeURL) }
     private var githubFeed: PokimuseReleaseFeed { PokimuseReleaseFeed(source: .github, url: githubURL) }
@@ -325,11 +326,15 @@ final class PokimuseUpdatesTests: XCTestCase {
     // MARK: URL policy
 
     func testURLPolicyAllowsOnlyHTTPSReleaseHosts() {
+        XCTAssertTrue(PokimuseURLPolicy.isAllowed(atomgitURL))
         XCTAssertTrue(PokimuseURLPolicy.isAllowed(giteeURL))
         XCTAssertTrue(PokimuseURLPolicy.isAllowed(githubURL))
         XCTAssertTrue(PokimuseURLPolicy.isAllowed(URL(string: "https://objects.githubusercontent.com/foo.ipa")))
         XCTAssertTrue(PokimuseURLPolicy.isAllowed(URL(string: "https://release-assets.githubusercontent.com/x.ipa")))
         XCTAssertTrue(PokimuseURLPolicy.isAllowed(URL(string: "https://gitee.com/stitchxin/pokimuse/releases/download/v0.1.0-alpha/PokiMuse-0.1.0-alpha.ipa")))
+        XCTAssertTrue(PokimuseURLPolicy.isAllowed(URL(string: "https://atomgit.com/stitchxin/pokimuse/releases/download/v0.3.6-alpha/PokiMuse-0.3.6-alpha.ipa")))
+        XCTAssertTrue(PokimuseURLPolicy.isAllowed(URL(string: "https://raw.atomgit.com/stitchxin/pokimuse/archive/refs/heads/v0.3.6-alpha.zip")))
+        XCTAssertFalse(PokimuseURLPolicy.isAllowed(URL(string: "https://atomgit.com.evil.example/x.ipa")))
         XCTAssertTrue(PokimuseURLPolicy.isAllowed(URL(string: "https://github.com/stitchcc626/pokimuse/releases/download/v0.1.0-alpha/PokiMuse-0.1.0-alpha.ipa")))
         XCTAssertFalse(PokimuseURLPolicy.isAllowed(URL(string: "http://gitee.com/x")))
         XCTAssertFalse(PokimuseURLPolicy.isAllowed(URL(string: "https://gitee.com.evil.example/x")))
@@ -361,10 +366,11 @@ final class PokimuseUpdatesTests: XCTestCase {
     }
 
     func testFeedOrderAndDefaultURLs() {
-        XCTAssertEqual(PokimuseReleaseFetchDefaults.feeds.map(\.source), [.gitee, .github])
+        XCTAssertEqual(PokimuseReleaseFetchDefaults.feeds.map(\.source), [.atomgit, .gitee, .github])
+        XCTAssertEqual(atomgitURL.absoluteString, "https://api.atomgit.com/api/v5/repos/stitchxin/pokimuse/releases?per_page=100")
         XCTAssertEqual(giteeURL.absoluteString, "https://gitee.com/api/v5/repos/stitchxin/pokimuse/releases")
         XCTAssertEqual(githubURL.absoluteString, "https://api.github.com/repos/stitchcc626/pokimuse/releases")
-        XCTAssertEqual(PokimuseReleaseFetchDefaults.feeds.map(\.url), [giteeURL, githubURL])
+        XCTAssertEqual(PokimuseReleaseFetchDefaults.feeds.map(\.url), [atomgitURL, giteeURL, githubURL])
     }
 
     func testGiteeWithReleasesNeverRequestsGitHub() async {

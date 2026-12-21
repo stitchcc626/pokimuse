@@ -3,18 +3,20 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// One release feed. Gitee is the primary source; GitHub is the fallback.
+/// One release feed. AtomGit is the primary source; Gitee and GitHub are the fallbacks.
 struct PokimuseReleaseFeed: Equatable, Sendable {
     let source: PokimuseReleaseSource
     let url: URL
 }
 
 enum PokimuseReleaseFetchDefaults {
+    static let atomgitReleasesURL = URL(string: "https://api.atomgit.com/api/v5/repos/stitchxin/pokimuse/releases?per_page=100")!
     static let giteeReleasesURL = URL(string: "https://gitee.com/api/v5/repos/stitchxin/pokimuse/releases")!
     static let githubReleasesURL = URL(string: "https://api.github.com/repos/stitchcc626/pokimuse/releases")!
 
-    /// Gitee first, GitHub second. Every URL is https on a trusted host.
+    /// AtomGit first, then Gitee, then GitHub. Every URL is https on a trusted host.
     static let feeds: [PokimuseReleaseFeed] = [
+        PokimuseReleaseFeed(source: .atomgit, url: atomgitReleasesURL),
         PokimuseReleaseFeed(source: .gitee, url: giteeReleasesURL),
         PokimuseReleaseFeed(source: .github, url: githubReleasesURL),
     ]
@@ -76,7 +78,7 @@ enum PokimuseUpdateServiceError: Error, Equatable, LocalizedError {
 
     var errorDescription: String? {
         let detail = attempts.map { "\($0.source.displayName)：\($0.outcome.label)" }.joined(separator: "；")
-        return detail.isEmpty ? "未能获取发布信息" : "Gitee 与 GitHub 均未能获取发布信息（\(detail)）"
+        return detail.isEmpty ? "未能获取发布信息" : "AtomGit、Gitee 与 GitHub 均未能获取发布信息（\(detail)）"
     }
 }
 
@@ -132,7 +134,7 @@ final class PokimuseURLSessionFetcher: PokimuseReleaseFetching, @unchecked Senda
         request.timeoutInterval = 20
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("PokiMuse-Updates/0.3.6-alpha (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("PokiMuse-Updates/0.3.7-alpha (iOS)", forHTTPHeaderField: "User-Agent")
         let guardDelegate = PokimuseRedirectGuard()
         let data: Data
         let response: URLResponse
@@ -154,9 +156,9 @@ final class PokimuseURLSessionFetcher: PokimuseReleaseFetching, @unchecked Senda
 
 // MARK: - Service
 
-/// Fetches the release list: Gitee first; on an empty list, a network error, an HTTP error
-/// (including 404) or a parse error, falls back to GitHub. Releases keep the identity of the
-/// feed they came from, so download URLs and verification data never mix across sources.
+/// Fetches the release list: AtomGit first, then Gitee, then GitHub; on an empty list, a network
+/// error, an HTTP error (including 404) or a parse error, falls back to the next feed. Releases
+/// keep the identity of the feed they came from, so download URLs and verification data never mix across sources.
 final class PokimuseUpdateService: Sendable {
     let feeds: [PokimuseReleaseFeed]
     let fetcher: any PokimuseReleaseFetching

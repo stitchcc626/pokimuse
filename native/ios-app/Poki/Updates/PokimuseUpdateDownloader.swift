@@ -451,7 +451,7 @@ final class PokimuseIPADownloader: NSObject, URLSessionDownloadDelegate, URLSess
         request.httpMethod = "HEAD"
         request.timeoutInterval = 20
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        request.setValue("PokiMuse-Updates/0.3.6-alpha (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("PokiMuse-Updates/0.3.7-alpha (iOS)", forHTTPHeaderField: "User-Agent")
         let (_, response) = try await session.data(for: request, delegate: self)
         guard let http = response as? HTTPURLResponse else { throw PokimuseDownloadError.invalidResponse }
         if (300..<400).contains(http.statusCode) {
@@ -484,7 +484,7 @@ final class PokimuseIPADownloader: NSObject, URLSessionDownloadDelegate, URLSess
             var request = URLRequest(url: assetURL)
             request.timeoutInterval = 60
             request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-            request.setValue("PokiMuse-Updates/0.3.6-alpha (iOS)", forHTTPHeaderField: "User-Agent")
+            request.setValue("PokiMuse-Updates/0.3.7-alpha (iOS)", forHTTPHeaderField: "User-Agent")
             newTask = session.downloadTask(with: request)
         }
         stateLock.lock()
@@ -790,7 +790,7 @@ final class PokimuseIPADownloader: NSObject, URLSessionDownloadDelegate, URLSess
     // MARK: Helpers
 
     private func hostAllowed(_ url: URL) -> Bool {
-        // Fixed https allowlist only: Gitee/GitHub and their release-asset hosts.
+        // Fixed https allowlist only: AtomGit/Gitee/GitHub and their release-asset hosts.
         PokimuseURLPolicy.isAllowed(url)
     }
 

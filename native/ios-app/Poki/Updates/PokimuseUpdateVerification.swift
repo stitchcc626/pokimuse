@@ -2,12 +2,13 @@ import Foundation
 
 // MARK: - URL policy
 
-/// Only https URLs on the fixed release hosts are fetched: gitee.com, github.com and their
+/// Only https URLs on the fixed release hosts are fetched: AtomGit, Gitee, GitHub and their
 /// release-asset domains. Nothing from a release body, asset list or any other page can widen
 /// this set.
 enum PokimuseURLPolicy {
-    /// Hosts owned by the two release sources.
+    /// Hosts owned by the three release sources.
     static let trustedHosts: Set<String> = [
+        "atomgit.com",
         "gitee.com",
         "github.com",
         "api.github.com",
@@ -17,8 +18,9 @@ enum PokimuseURLPolicy {
         "raw.githubusercontent.com",
     ]
 
-    /// Base domains whose subdomains are also trusted (Gitee API/attachments, GitHub API/CDN).
+    /// Base domains whose subdomains are also trusted (AtomGit API/CDN, Gitee API/attachments, GitHub API/CDN).
     private static let trustedBaseDomains: [String] = [
+        "atomgit.com",
         "gitee.com",
         "github.com",
         "githubusercontent.com",

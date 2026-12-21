@@ -38,6 +38,7 @@ struct PokimuseStoredUpdate: Identifiable, Equatable, Sendable {
     var sourceLabel: String? {
         guard let raw = metadata.source?.lowercased(), !raw.isEmpty else { return nil }
         switch raw {
+        case "atomgit": return "AtomGit"
         case "gitee": return "Gitee"
         case "github": return "GitHub"
         default: return raw.capitalized
