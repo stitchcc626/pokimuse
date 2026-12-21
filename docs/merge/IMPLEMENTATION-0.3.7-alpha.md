@@ -33,7 +33,9 @@
 - IPA 解包校验：467 条目；`io.github.stitchcc626.pokimuse`；0.3.7-alpha；CFBundleVersion 13；PokiMuse；MinimumOSVersion 18.0；Mach-O arm64；无 `_CodeSignature`；含 `PokiWidgets.appex`、`Metadata.appintents/extract.actionsdata`、`alpine-rootfs.zip`、`libvdso.so.elf`；二进制含 `PokiMuse-Updates/0.3.7-alpha`、`AtomGit`、AtomGit API URL 与 Gitee 回退 URL，不含 0.3.6-alpha UA。
 - 最终更新实测（默认 feeds，AtomGit 主源）：- 实测 1（15:28，AtomGit 回填 v0.3.6 后，默认 feeds）：`SOURCE=atomgit COUNT=1`，最新 v0.3.6-alpha build 12；0.3.5(11)→updateAvailable、0.3.6(12)→upToDate，`UPDATE_LIVE_OK`。
 - 实测 2（15:45，v0.3.7 发布后，默认 feeds）：AtomGit 全部匿名 API 端点返回 HTTP 429（`429 The number of times the user invokes this API is too large. Threshold: 10W times per user per hour. Limited account:p_repoRobot`，共享匿名机器人配额耗尽）、Gitee 返回 403；服务按设计回退到 GitHub 并成功：`SOURCE=github COUNT=12 LATEST_TAG=v0.3.7-alpha BUILD=13`；0.3.6(12)→updateAvailable、0.3.7(13)→upToDate，`UPDATE_LIVE_OK`。
-- 同一时刻带用户访问令牌的 AtomGit API 返回 200、2 个 Release（v0.3.6-alpha、v0.3.7-alpha），确认限流仅来自共享匿名机器人账号；匿名限流恢复后的默认 feeds 复测结果见后续复核记录。
+- 同一时刻带用户访问令牌的 AtomGit API 返回 200、2 个 Release（v0.3.6-alpha、v0.3.7-alpha），确认限流仅来自共享匿名机器人账号。
+- 实测 3（16:22，匿名限流于 16:06:19 恢复后，默认 feeds 复测）：`SOURCE=atomgit COUNT=2`，最新 `v0.3.7-alpha` build 13；IPA 81877775 B、BUILD-INFO SHA-256 `0e28882e04a494a028199c69adca4a1e0b3d8475910e4939f8e4062a91d08d6b`，附件 URL `https://atomgit.com/stitchxin/pokimuse/releases/download/v0.3.7-alpha/…` 在白名单内；0.3.6(12)→updateAvailable、0.3.7(13)→upToDate，两例 `UPDATE_LIVE_OK`。
+- 外部限流备注：AtomGit v5 匿名 API 走共享 `p_repoRobot` 配额（10 万次/小时），本日 15:45–16:06 全站 429（带用户令牌与 16:06 后均 200）；回退链 Gitee（当时 403）→ GitHub 成功。官网匿名 Releases 页实际使用 `https://web-api.atomgit.com/api/v2/projects/stitchxin%2Fpokimuse/releases`（当时 200，资产链接在 gitcode.com），可作为后续版本加固项，不在 0.3.7-alpha 内。
 
 ## 五、发布
 
