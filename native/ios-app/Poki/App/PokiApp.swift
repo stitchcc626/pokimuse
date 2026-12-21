@@ -155,8 +155,6 @@ struct RootView: View {
     /// The welcome is up, over everything (`FirstRunGuide`): after a fresh install or a new version.
     @State private var welcome = FirstRun.due()
     private var welcoming: Bool { welcome != nil }
-    /// The first-level page under the bottom tab bar: Chat, Senses, Mode or Sandbox.
-    @State private var tab: PokimuseTab = .chat
     /// The built-in iSH Linux terminal, opened only on demand from the mode menu or
     /// the home mode picker. Choosing a mode never opens it.
     @State private var museTerminalOpen = false
@@ -183,8 +181,6 @@ struct RootView: View {
         // Ordinary navigation must not replay a previously selected search result.
         searchNavigation = ConversationSearchNavigation()
         if threadsOpen { withAnimation(ThreadsDrawerMotion.settle) { threadsOpen = false } }
-        // Routes pushed over the chat (a voice page, a session, setup) live in the Chat tab.
-        tab = .chat
         wide = route
         home = route == .chat ? NavigationPath() : NavigationPath([route])
     }
@@ -296,48 +292,13 @@ struct RootView: View {
         }
     }
 
-    /// The tab bar is hidden while a full-screen layer covers the app (launch curtain, welcome,
-    /// What's New, the iPhone settings cover).
-    private var showsTabBar: Bool {
-        PokimuseTabBarVisibility.isVisible(curtain: curtain, welcoming: welcoming, whatsNewOpen: whatsNewOpen,
-                                            detailsOpen: detailsOpen, split: showsSidebar)
-    }
-
-    /// The selected non-chat tab. Files is the per-conversation file manager (`SessionFilesView`);
-    /// Senses is the existing HistoryPage. Settings never selects a page: its tab opens the
-    /// existing profile cover through `openPokiSettings`. Mode selection sits beside the composer
-    /// and the Muse sandbox opens from the Muse mode.
-    @ViewBuilder private var secondaryTab: some View {
-        switch tab {
-        case .chat, .settings:
-            EmptyView()
-        case .files:
-            NavigationStack { SessionFilesView() }
-        case .senses:
-            NavigationStack { HistoryPage() }
-        }
-    }
-
-    /// Chat stays mounted under the other tabs, so its navigation path, draft, scroll position
-    /// and running composer survive switching; the other tab pages are built when selected.
-    private var tabbedContent: some View {
-        ZStack {
-            mainNavigation
-                .opacity(tab == .chat ? 1 : 0)
-                .allowsHitTesting(tab == .chat)
-                .accessibilityHidden(tab != .chat)
-            secondaryTab
-        }
-    }
-
     /// The navigation and Poki's profile, apart from `body`: together with its alerts and handlers the one
     /// expression was more than the compiler would type-check in its time limit (main #145).
     private var navigation: some View {
-        tabbedContent
+        mainNavigation
             // Every page's top scroll edge is the system's soft one: the chat, the conversations, and
             // the pages pushed over them under the system's bar.
             .softTopEdge()
-            .pokimuseTabBar(selection: $tab, visible: showsTabBar)
             // Settings opens from the bottom of the conversations.
             .environment(\.openPokiSettings, { openDetails() })
             // The Muse sandbox terminal is opened only on demand (mode menu or home picker).
@@ -364,9 +325,6 @@ struct RootView: View {
             }
             .onChange(of: PokiEntry.shared.pending, initial: true) { takeEntry() }
             .onChange(of: scenePhase) { takeEntry() }
-            .onChange(of: tab) { _, next in
-                if next != .chat, threadsOpen { withAnimation(ThreadsDrawerMotion.settle) { threadsOpen = false } }
-            }
     }
 
     private var profilePage: some View {
@@ -584,7 +542,6 @@ struct RootView: View {
             if showsSidebar {
                 openDetails([DetailsRoute.connection, step])
             } else {
-                tab = .chat
                 home = NavigationPath([step])
             }
         } else if url.host() == "setup" {
