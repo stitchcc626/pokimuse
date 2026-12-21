@@ -39,14 +39,17 @@
 
 - 账号 `stitchxin`：在隔离 Edge（独立临时配置目录 + CDP 9333+3、模拟正常 UA）中通过“密码登录”登录成功（页面要求勾选用户协议/隐私政策与 GitCode 数据共享；登录接口 `web-api.atomgit.com/uc/api/v1/user/oauth/login`）。登录密码不写入仓库/文档。
 - 创建公开仓库 https://atomgit.com/stitchxin/pokimuse （项目名/路径 `pokimuse`，介绍 “PokiMuse iOS app backup mirror (clean history)”，未初始化 README/.gitignore/LICENSE，所有者 `stitchxin`）。
-- 推送内容：使用 `git filter-repo --path-glob 'dist/*.ipa' --invert-paths` 在临时镜像克隆生成干净历史（历史不含 IPA 大文件），推送分支与标签到 AtomGit；推送结果与干净历史 tip 见后续复核记录。
+- 推送成功（PUSH3_RC=0）：用 `git filter-repo --path-glob 'dist/*.ipa' --invert-paths` 在临时镜像克隆生成干净历史（不含历史 IPA），HTTPS 推送到 `main` 与 `pokimuse` 分支（tip `bf956ea678c563a3aff735412e5387af2053bef7`，由主仓 `17bcb92` 重写生成）与 11 个标签（v0.2.1-alpha…v0.3.6-alpha）。
+- 备注：AtomGit 已停用 Git HTTPS 密码认证（返回 `password-based authentication of Git has been removed. Please use your personal access token`），因此创建了经典个人访问令牌 `pokimuse-backup-push-20261221`（项目/Repository 读写）用于推送；凭据仅在临时 askpass 中使用，未写入仓库/文档，推送后清理。系统凭据助手会阻塞推送，使用 `-c credential.helper=` + `GIT_ASKPASS` 规避。登录页要求勾选用户协议/隐私政策与 GitCode 数据共享后方可登录；账号密码仅用于网页登录。
 - 远端约定：GitHub 保持主远端与完整历史；Gitee 维持 Release-only 更新通道；AtomGit 为备用镜像（干净历史，无历史 IPA）。
 
 ## 六、发布
 
-- 发布提交：`v0.3.6-alpha` 标签（详见后续复核记录）。
-- GitHub Release：https://github.com/stitchcc626/pokimuse/releases/tag/v0.3.6-alpha ；Gitee Release：https://gitee.com/stitchxin/pokimuse/releases/tag/v0.3.6-alpha ；资产 `PokiMuse-0.3.6-alpha.ipa`（81879044 B）与 `BUILD-INFO-0.3.6-alpha.json`（529 B）。
-- 更新实测与 AtomGit 推送结果见后续复核记录。
+- 发布提交：`17bcb92`（分支 `pokimuse`；标签 `v0.3.6-alpha` 指向该提交）。
+- GitHub：分支与标签已推送；Release https://github.com/stitchcc626/pokimuse/releases/tag/v0.3.6-alpha （id 490653675）；资产 `PokiMuse-0.3.6-alpha.ipa`（id 913760145，81879044 B）与 `BUILD-INFO-0.3.6-alpha.json`（id 913761435，529 B）。
+- Gitee：git 仓库仍超配额（分支停在 f793231，未推送）；Release https://gitee.com/stitchxin/pokimuse/releases/tag/v0.3.6-alpha （id 1487189）与附件已上传（IPA id 4259947，81879044 B；BUILD-INFO id 4259948，529 B）。
+- 更新实测（2026-12-21，真实 `verify-updates-live.swift`）：`SOURCE=gitee COUNT=2 LATEST_TAG=v0.3.6-alpha VERSION=0.3.6-alpha BUILD=12 SHA256=59a51fcd…9c38`；`INSTALLED=0.3.5-alpha (11) → updateAvailable`，`AFTER_INSTALL=0.3.6-alpha (12) → upToDate`；`INSTALLED=0.3.6-alpha (12) → upToDate`；两例 `UPDATE_LIVE_OK`。
+- AtomGit：见 §五（`main`/`pokimuse` = `bf956ea6…`，11 个标签）。
 
 ## 七、文档索引
 
