@@ -15,14 +15,13 @@ final class ComposerDraftFlowUITests: XCTestCase {
         app.buttons["composer.main"].tap()
         XCTAssertTrue(app.staticTexts["Synthetic reply finished."].waitForExistence(timeout: 15),
                       "The real send path must consume the local response before switching conversations")
-        let actions = app.buttons["home.quickActions"]
+        // Clear Sky Companion keeps conversations and settings visible; secondary actions live
+        // under a long press on the settings gear.
+        let actions = app.buttons["home.settings"]
         XCTAssertTrue(actions.waitForExistence(timeout: 20))
-        let enabled = NSPredicate(format: "enabled == true")
-        expectation(for: enabled, evaluatedWith: actions)
-        waitForExpectations(timeout: 20)
         let release = app.buttons["composer.cleanup.release"]
         XCTAssertTrue(release.waitForExistence(timeout: 5), "The prior send cleanup must still be pending")
-        actions.tap()
+        actions.press(forDuration: 1.2)
         let fresh = app.buttons["home.newChat"]
         XCTAssertTrue(fresh.waitForExistence(timeout: 5))
         fresh.tap()

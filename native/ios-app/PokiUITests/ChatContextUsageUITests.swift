@@ -9,9 +9,10 @@ final class ChatContextUsageUITests: XCTestCase {
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
 
-        let actions = app.buttons["home.quickActions"]
+        // Secondary actions live under a long press on the settings gear in the approved top bar.
+        let actions = app.buttons["home.settings"]
         XCTAssertTrue(actions.waitForExistence(timeout: 20))
-        actions.tap()
+        actions.press(forDuration: 1.2)
 
         let usage = app.buttons["home.contextUsage"]
         XCTAssertTrue(usage.waitForExistence(timeout: 5),

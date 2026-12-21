@@ -221,11 +221,9 @@ struct ChatView: View {
                                if !home { topBarHeight = height }
                            })
                     .logStartupAppearance(.topBar)
-                    .opacity(isScrolling ? 0 : 1)
-                    .allowsHitTesting(!isScrolling)
-                    .accessibilityHidden(isScrolling)
-                    .animation(.easeOut(duration: 0.18), value: isScrolling)
-            }
+                    // Clear Sky Companion keeps the brand bar and mode tabs above the page even
+                    // while the transcript scrolls; they no longer fade away with scroll motion.
+                }
         }
         .bottomBar(softEdge: true) {
             if !bare { VStack(spacing: 8) {
@@ -255,6 +253,7 @@ struct ChatView: View {
                         .accessibilityIdentifier("chat.counted-scroll.reply")
                     }
                 }
+                VStack(spacing: 4) {
                 ComposerInputView(input: draft, focused: $writing, adding: $adding,
                                   settingsPresented: $composerSettingsPresented, running: busy,
                                   answering: chat.waitingQuestion?.other == true,
@@ -268,14 +267,26 @@ struct ChatView: View {
                                   openModel: openModel, onDraftActivityChanged: { chat.setDraftActivity($0) },
                                   noticeHeight: max(120, pageHeight * 0.6))
                     .logStartupAppearance(.composer)
+                    if home, !writing, !busy {
+                        Text(verbatim: ModeCopy.text(en: "Poki asks before important actions", zhHans: "Poki 会先向你确认重要操作", zhHant: "Poki 會先向您確認重要操作"))
+                            .font(.system(size: 12, weight: .regular))
+                            .foregroundStyle(PokiTheme.ink3)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .accessibilityIdentifier("home.composerHint")
+                    }
+                }
             }
             .padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 10)
             .frame(maxWidth: 720) }
         }
-        .background { HomeBackdrop(home: home, working: busy, frozen: bare, paused: writing || voice.isOn) }
+        // Clear Sky Companion ground (approved app-mobile-light/dark): sky-paper light, navy dark.
+        .background { ClearSkyBackdrop(home: home, working: busy, frozen: bare, paused: writing || voice.isOn) }
         .overlayPreferenceValue(PicturePlaceKey.self) { anchors in
             GeometryReader { proxy in
-                if !bare {
+                // Home draws its own 40 pt brand avatar and 164 pt hero in the redesigned surface;
+                // the travelling portrait belongs to the conversation bar only.
+                if !bare, !home {
                     PokiFlight(status: status, home: home, writing: writing, places: anchors.mapValues { proxy[$0] }, pokes: pokes,
                                tap: tapPoki, openModel: openModel, openCustomization: openCustomization, travel: { flightRise = $0 })
                 }
@@ -1758,8 +1769,8 @@ struct ComposerInputView: View {
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("composer")) } action: { fieldFrame = $0 }
                             .overlay(alignment: .topLeading) {
                                 if input.isEmpty {
-                                    Text(dictation.on ? "Listening…" : answering ? "Type another answer" : attachments.isEmpty ? "Message Poki" : "Add a message")
-                                        .foregroundStyle(Tint.homePlaceholder).lineLimit(1)
+                                    Text(dictation.on ? "Listening…" : answering ? "Type another answer" : attachments.isEmpty ? ModeCopy.text(en: "Tell Poki what you need…", zhHans: "告诉 Poki 你要做的事…", zhHant: "告訴 Poki 你要做的事…") : "Add a message")
+                                        .foregroundStyle(PokiTheme.ink3).lineLimit(1)
                                         .padding(.top, 6)
                                         .overlay(alignment: .leading) {
                                             if isSettingsPreview {
@@ -1795,14 +1806,16 @@ struct ComposerInputView: View {
             .padding(controlInset)
             .contentShape(.rect)
             .onTapGesture { if !isSettingsPreview, !talking, taskSettings == nil { focused = true } }
-            .background(PokiTheme.surface, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            // The prototype dock: translucent surface over the sky, control-line edge, shadow-2 lift.
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .background(PokiTheme.surfaceGlass, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay {
                 // The focused field wears the brand edge, so where typing goes stays visible in light and dark.
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(focused ? PokiTheme.brand : PokiTheme.line, lineWidth: focused ? 2 : 1)
+                    .strokeBorder(focused ? PokiTheme.brand : PokiTheme.controlLine.opacity(0.86), lineWidth: focused ? 2 : 1)
                     .allowsHitTesting(false)
             }
-            .pokiShadow(.card, cornerRadius: cornerRadius)
+            .pokiShadow(.elevated, cornerRadius: cornerRadius)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { composerWidth = $0 }
             .animation(expansionAnimation, value: expanded)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }
@@ -2051,7 +2064,7 @@ struct ComposerInputView: View {
             dictation.start(model, after: input)
         } label: {
             Image(systemName: "mic")
-                .font(.allo(.body, .medium)).foregroundStyle(Color(.label))
+                .font(.system(size: 18, weight: .medium)).foregroundStyle(PokiTheme.ink2)
                 .frame(width: buttonHitSide, height: buttonHitSide).contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -2136,9 +2149,8 @@ struct ComposerInputView: View {
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) { adding.toggle() }
         } label: {
             Image(systemName: "plus")
-                .font(.alloRounded(.title3, .medium)).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Color(.label))
+                .font(.system(size: 20, weight: .medium)).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(PokiTheme.ink2)
                 .frame(width: buttonDiameter, height: buttonDiameter)
-                .background(Color(.label).opacity(scheme == .dark ? 0.16 : 0.12), in: .circle)
                 .frame(width: buttonHitSide, height: buttonHitSide)
                 .contentShape(.interaction, Rectangle())
         }
@@ -2307,12 +2319,15 @@ struct ComposerInputView: View {
             // button beside this one. Without a voice key `openVoice` has the field say so.
             if running { stop() } else if canSend { submit() } else { dictation.stop(model); openVoice() }
         } label: {
-            Image(systemName: running ? "stop.fill" : canSend ? "arrow.up" : "waveform")
-                .font(.allo(.body, .semibold))
+            // The approved dock keeps one arrow in the primary circle: brand blue with shadow when
+            // there is something to send, quiet surface-3 when empty, solid ink while stopping a run.
+            // Tapping the quiet circle still opens Talk with Poki (the accessibility label is unchanged).
+            Image(systemName: running ? "stop.fill" : "arrow.up")
+                .font(.system(size: 19, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
-                .foregroundStyle(running ? Tint.onSolid : .white)
+                .foregroundStyle(running ? Tint.onSolid : canSend ? PokiTheme.onBrand : PokiTheme.ink3)
                 .frame(width: buttonDiameter, height: buttonDiameter)
-                .background(running ? Tint.solid : Tint.blue, in: .circle)
+                .background(running ? Tint.solid : canSend ? PokiTheme.brand : PokiTheme.surface3, in: .circle)
                 .overlay {
                     if running {
                         // How far the task is; a short arc from the start, so it reads as a ring.
@@ -2326,6 +2341,7 @@ struct ComposerInputView: View {
                 .contentShape(.interaction, Rectangle())
         }
         .buttonStyle(.plain)
+        .pokiShadow(.brand, cornerRadius: buttonDiameter / 2, enabled: canSend && !running)
         .accessibilityLabel(Text(running ? "Stop" : canSend ? "Send" : "Talk with Poki"))
         .accessibilityIdentifier("\(controlIdentifierPrefix).main")
         .accessibilityShowsLargeContentViewer {

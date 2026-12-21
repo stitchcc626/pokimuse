@@ -8,13 +8,13 @@
   "arch": "arm64",
   "signed": false,
   "ipa": "PokiMuse-0.3.7-alpha.ipa",
-  "size_bytes": 80201518,
-  "sha256": "bfd20f4d5eac62cdb8a7dfcedfbbf2f3524e23b5fe2fd35884cb31860b54e7e8",
+  "size_bytes": 81719322,
+  "sha256": "ae1d36b7d8cfe75fe1bdefed3b13045a6b2263749d626db111030076832ecb7b",
   "launcher": "real",
   "codex_voice": "fallback",
   "app_shortcuts": [
     "TalkHereIntent",
     "SendTaskToPokiIntent"
   ],
-  "built_at": "2026-12-22T04:37:11.369843+08:00"
+  "built_at": "2026-12-22T06:45:49.266991+08:00"
 }

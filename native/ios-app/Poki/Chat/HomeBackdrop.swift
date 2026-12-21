@@ -371,3 +371,67 @@ enum Grain {
         return cg.map { Image(decorative: $0, scale: 1) } ?? Image(systemName: "square")
     }()
 }
+
+
+// MARK: - Clear Sky Companion app ground
+
+/// The app-facing implementation of the approved `app-mobile-light.png` / `app-mobile-dark.png`
+/// ground: sky-blue paper, white mist behind the greeting and hero, and a quiet blue lift at the
+/// bottom in light; deep navy with two restrained blue light pools in dark. The older `HomeBackdrop`
+/// above stays untouched as the launch-screen reference and for the legacy mesh tests.
+struct ClearSkyBackdrop: View {
+    /// Kept for source compatibility with the previous backdrop call site.
+    var home: Bool
+    var working: Bool = false
+    var frozen = false
+    var paused = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        GeometryReader { geometry in
+            ZStack(alignment: .topLeading) {
+                if dark {
+                    Color(hex: 0x050B16)
+                    LinearGradient(colors: [Color(hex: 0x0B1B33), Color(hex: 0x081426), Color(hex: 0x050B16)],
+                                   startPoint: .top, endPoint: .bottom)
+                    RadialGradient(colors: [Color(hex: 0x1858A8).opacity(0.28), Color(hex: 0x1858A8).opacity(0.08), .clear],
+                                   center: UnitPoint(x: 0.62, y: 0.22), startRadius: 0,
+                                   endRadius: max(geometry.size.width, geometry.size.height) * 0.55)
+                    RadialGradient(colors: [Color(hex: 0x1670D8).opacity(0.20), .clear],
+                                   center: UnitPoint(x: 0.08, y: 0.92), startRadius: 0, endRadius: geometry.size.width * 0.72)
+                    RadialGradient(colors: [Color(hex: 0x2359D0).opacity(0.14), .clear],
+                                   center: UnitPoint(x: 0.94, y: 0.76), startRadius: 0, endRadius: geometry.size.width * 0.58)
+                } else {
+                    Color(hex: 0xEEF4FB)
+                    LinearGradient(stops: [
+                        .init(color: Color(hex: 0xD5E8FF), location: 0),
+                        .init(color: Color(hex: 0xEDF5FF), location: 0.34),
+                        .init(color: Color(hex: 0xF4F9FF), location: 0.58),
+                        .init(color: Color(hex: 0xE4F1FF), location: 0.82),
+                        .init(color: Color(hex: 0xD1E5FF), location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                    RadialGradient(colors: [Color(hex: 0xFFFFFF).opacity(0.88), Color(hex: 0xFFFFFF).opacity(0.30), .clear],
+                                   center: UnitPoint(x: 0.18, y: 0.10), startRadius: 0, endRadius: geometry.size.width * 0.80)
+                    RadialGradient(colors: [Color(hex: 0xA9D2FF).opacity(0.42), .clear],
+                                   center: UnitPoint(x: 0.94, y: 0.27), startRadius: 0, endRadius: geometry.size.width * 0.64)
+                    cloud(width: geometry.size.width * 0.82, height: 190).offset(x: -geometry.size.width * 0.22, y: geometry.size.height * 0.14)
+                    cloud(width: geometry.size.width * 0.66, height: 150).offset(x: geometry.size.width * 0.60, y: geometry.size.height * 0.33)
+                    cloud(width: geometry.size.width * 0.96, height: 190).offset(x: -geometry.size.width * 0.12, y: geometry.size.height * 0.76)
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func cloud(width: CGFloat, height: CGFloat) -> some View {
+        Ellipse()
+            .fill(RadialGradient(colors: [Color.white.opacity(scheme == .dark ? 0.04 : 0.82), Color.white.opacity(0.0)],
+                                 center: .center, startRadius: 0, endRadius: width * 0.52))
+            .frame(width: width, height: height)
+            .blur(radius: 10)
+    }
+}

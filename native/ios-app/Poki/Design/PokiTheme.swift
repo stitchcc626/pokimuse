@@ -114,6 +114,11 @@ enum PokiTheme {
     static let cardShadowRing = adaptive(light: 0x78AAFF, dark: 0x78AAFF, lightAlpha: 0, darkAlpha: 0.06)
     /// Tint of `--shadow-brand` under primary buttons.
     static let brandShadow = adaptive(light: 0x0177FD, dark: 0x0177FD, lightAlpha: 0.28, darkAlpha: 0.36)
+    /// Primary ambient/contact tint of `--shadow-2` for the raised message dock and hero.
+    static let elevatedShadow = adaptive(light: 0x0F2D5C, dark: 0x000000, lightAlpha: 0.12, darkAlpha: 0.46)
+    static let elevatedShadowContact = adaptive(light: 0x0F2D5C, dark: 0x000000, lightAlpha: 0.05, darkAlpha: 0.46)
+    /// Cool-blue outside ring of dark `--shadow-2` (`rgba(120,170,255,.10)`).
+    static let elevatedRing = adaptive(light: 0x78AAFF, dark: 0x78AAFF, lightAlpha: 0, darkAlpha: 0.10)
 
     /// Elevation metrics from tokens.css. SwiftUI has no literal box-shadow spread, so the dark
     /// 1 pt spread ring is drawn as an outside stroke; radii and vertical offsets are shared by
@@ -128,10 +133,16 @@ enum PokiTheme {
         static let brandY: CGFloat = 10
         static let lightBrandRadius: CGFloat = 24
         static let darkBrandRadius: CGFloat = 26
+        static let elevatedLightRadius: CGFloat = 38
+        static let elevatedLightY: CGFloat = 16
+        static let elevatedContactRadius: CGFloat = 6
+        static let elevatedContactY: CGFloat = 2
+        static let elevatedDarkRadius: CGFloat = 44
+        static let elevatedDarkY: CGFloat = 18
     }
 
     /// The elevation recipes implemented by `PokiShadowModifier`.
-    enum ShadowStyle { case card, brand }
+    enum ShadowStyle { case card, elevated, brand }
 
     // MARK: - Radius (tokens.css --radius-*)
 
@@ -402,6 +413,22 @@ struct PokiShadowModifier: ViewModifier {
                 x: 0,
                 y: PokiTheme.Elevation.brandY
             )
+        } else if style == .elevated, colorScheme == .dark {
+            content
+                .shadow(color: PokiTheme.elevatedShadow, radius: PokiTheme.Elevation.elevatedDarkRadius, x: 0,
+                        y: PokiTheme.Elevation.elevatedDarkY)
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius + PokiTheme.Elevation.ringWidth / 2, style: .continuous)
+                        .strokeBorder(PokiTheme.elevatedRing, lineWidth: PokiTheme.Elevation.ringWidth)
+                        .padding(-PokiTheme.Elevation.ringWidth / 2)
+                        .allowsHitTesting(false)
+                }
+        } else if style == .elevated {
+            content
+                .shadow(color: PokiTheme.elevatedShadowContact, radius: PokiTheme.Elevation.elevatedContactRadius, x: 0,
+                        y: PokiTheme.Elevation.elevatedContactY)
+                .shadow(color: PokiTheme.elevatedShadow, radius: PokiTheme.Elevation.elevatedLightRadius, x: 0,
+                        y: PokiTheme.Elevation.elevatedLightY)
         } else if colorScheme == .dark {
             content
                 .shadow(color: PokiTheme.cardShadow, radius: PokiTheme.Elevation.darkCardRadius, x: 0, y: PokiTheme.Elevation.cardY)

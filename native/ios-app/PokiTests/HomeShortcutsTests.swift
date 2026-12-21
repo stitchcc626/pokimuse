@@ -72,14 +72,14 @@ final class HomeShortcutsTests: XCTestCase {
     }
 
     func testANewOwnerSeesTheExamples() {
-        XCTAssertEqual(texts(), ["Tell the team I’m late", "Star Poki", "Text Mom I’m on my way", "Book a ride home",
-                                 "Order my usual coffee", "Add milk to my list", "Post today’s photo"])
+        XCTAssertEqual(texts(), ["Plan today’s schedule", "Star Poki", "Summarize this document", "Find a fitting image",
+                                 "Order my usual lunch", "Order my usual coffee", "Post today’s photo"])
     }
 
     func testRoutinesThenRepeatedRequestsThenExamples() {
         XCTAssertEqual(texts(routines: [routine], requests: history),
-                       ["Order oat milk again", "Star Poki", "看看电池", "Tell the team I’m late", "Text Mom I’m on my way",
-                        "Book a ride home", "Order my usual coffee"])
+                       ["Order oat milk again", "Star Poki", "看看电池", "Plan today’s schedule", "Summarize this document",
+                        "Find a fitting image", "Order my usual lunch"])
     }
 
     /// The owner (2026-11-14): starring Poki is on the home page from the first open, second (the top
@@ -110,8 +110,8 @@ final class HomeShortcutsTests: XCTestCase {
         }
         AppLocalization.shared.preference = "en"
 
-        XCTAssertEqual(texts(forgotten: [HomeIdea.star.key]), ["Tell the team I’m late", "Text Mom I’m on my way", "Book a ride home",
-                                                               "Order my usual coffee", "Add milk to my list", "Post today’s photo"])
+        XCTAssertEqual(texts(forgotten: [HomeIdea.star.key]), ["Plan today’s schedule", "Summarize this document", "Find a fitting image",
+                                                               "Order my usual lunch", "Order my usual coffee", "Post today’s photo"])
     }
 
     func testTheOrderFollowsUse() {
@@ -123,9 +123,9 @@ final class HomeShortcutsTests: XCTestCase {
     func testAForgottenShortcutStaysAway() {
         let key = HomeShortcuts.normalize("打开设置看看电池")
         XCTAssertEqual(Array(texts(requests: history, forgotten: [key]).prefix(3)),
-                       ["Tell the team I’m late", "Star Poki", "Text Mom I’m on my way"])
-        let example = HomeShortcuts.normalize("Tell the team I’m late")
-        XCTAssertFalse(texts(forgotten: [example]).contains("Tell the team I’m late"))
+                       ["Plan today’s schedule", "Star Poki", "Summarize this document"])
+        let example = HomeShortcuts.normalize("Plan today’s schedule")
+        XCTAssertFalse(texts(forgotten: [example]).contains("Plan today’s schedule"))
     }
 
     /// The owner: every pill is an app and what to do in it. Old code showed "查一下今天的天气" and a
@@ -170,8 +170,8 @@ final class HomeShortcutsTests: XCTestCase {
 
         AppLocalization.shared.preference = "zh-Hans"
         let chinesePills = HomeIdea.examples(for: .simplifiedChinese)
-        XCTAssertEqual(chinesePills.first?.text, "发消息")
-        XCTAssertEqual(chinesePills.first?.prompt, "用微信发一条消息给")
+        XCTAssertEqual(chinesePills.first?.text, "整理今天的日程")
+        XCTAssertEqual(chinesePills.first?.prompt, "日历 整理今天的日程")
 
         AppLocalization.shared.preference = "en"
         for pill in HomeIdea.examples(for: .simplifiedChinese) {
@@ -181,8 +181,8 @@ final class HomeShortcutsTests: XCTestCase {
 
         AppLocalization.shared.preference = "zh-Hant"
         let traditionalChinesePills = HomeIdea.examples(for: .simplifiedChinese)
-        XCTAssertEqual(traditionalChinesePills.first?.text, "傳訊息")
-        XCTAssertEqual(traditionalChinesePills.first?.prompt, "用微信傳一則訊息給")
+        XCTAssertEqual(traditionalChinesePills.first?.text, "整理今天的行程")
+        XCTAssertEqual(traditionalChinesePills.first?.prompt, "行事曆 整理今天的行程")
 
         AppLocalization.shared.preference = "en"
     }
@@ -230,18 +230,18 @@ final class HomeShortcutsTests: XCTestCase {
         }
 
         AppLocalization.shared.preference = "en"
-        settle { accessibilityElement(in: window, identifier: "home.idea.com.tinyspeck.chatlyio") != nil }
-        let slack = try XCTUnwrap(accessibilityElement(in: window, identifier: "home.idea.com.tinyspeck.chatlyio"))
-        XCTAssertTrue(slack.accessibilityActivate())
-        XCTAssertEqual(picked.last, "Slack Tell the team I’m late")
+        settle { accessibilityElement(in: window, identifier: "home.idea.com.apple.mobilecal") != nil }
+        let calendar = try XCTUnwrap(accessibilityElement(in: window, identifier: "home.idea.com.apple.mobilecal"))
+        XCTAssertTrue(calendar.accessibilityActivate())
+        XCTAssertEqual(picked.last, "Calendar Plan today’s schedule")
 
         AppLocalization.shared.preference = "zh-Hant"
         settle {
-            accessibilityElement(in: window, identifier: "home.idea.com.apple.MobileSMS")?.accessibilityLabel?.hasPrefix("訊息") == true
+            accessibilityElement(in: window, identifier: "home.idea.com.apple.mobilenotes") != nil
         }
-        let messages = try XCTUnwrap(accessibilityElement(in: window, identifier: "home.idea.com.apple.MobileSMS"))
-        XCTAssertTrue(messages.accessibilityActivate())
-        XCTAssertTrue(picked.last?.hasPrefix("訊息 ") == true, "Expected Traditional Chinese app name in prompt, got \(picked.last ?? "nil")")
+        let notes = try XCTUnwrap(accessibilityElement(in: window, identifier: "home.idea.com.apple.mobilenotes"))
+        XCTAssertTrue(notes.accessibilityActivate())
+        XCTAssertTrue(picked.last?.hasPrefix("備忘錄 ") == true, "Expected Traditional Chinese app name in prompt, got \(picked.last ?? "nil")")
     }
 
     func testAnAppIsFoundAtTheStartOfARequest() {

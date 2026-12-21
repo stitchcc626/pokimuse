@@ -73,8 +73,10 @@ struct TaskCard: View {
     private var tone: TaskTone { blue ? .blue : waits ? .amber : .plain }
     private var big: Bool { typeSize.isAccessibilitySize }
     private var isOpen: Bool { blue || (open ?? (state == .failed || state == .yourTurn)) }
-    private var ink: Color { blue ? .white : Color(.label) }
-    private var soft: Color { blue ? .white.opacity(0.74) : Color(.secondaryLabel) }
+    // Clear Sky Companion: every task lives on the same raised surface; running is expressed by
+    // a brand-coloured edge and badge, never by turning the whole card blue.
+    private var ink: Color { PokiTheme.ink }
+    private var soft: Color { PokiTheme.ink3 }
     /// Over: the result card (board 定稿 07), the app's icon, what was done, where and how long, and a
     /// mark for how it ended.
     private var over: Bool { state == .done || state == .failed || state == .stopped || state == .interrupted }
@@ -126,7 +128,7 @@ struct TaskCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(TaskSurface(shape: shape, blue: blue, edge: waits ? Tint.amberLine : nil))
+        .modifier(TaskSurface(shape: shape, edge: waits ? Tint.amberLine : blue ? PokiTheme.brand.opacity(0.55) : nil))
     }
 
     // MARK: The row every state has
@@ -138,7 +140,7 @@ struct TaskCard: View {
                 Text(verbatim: title).font(.alloMessage(.subheadline, .semibold)).foregroundStyle(ink).lineLimit(big ? nil : 1)
                 subline.font(.alloMessage(over ? .footnote : .caption)).foregroundStyle(soft).lineLimit(big ? nil : 1)
                 if !usedSkills.isEmpty {
-                    TaskCardSkillLine(skills: usedSkills, onBlue: blue, big: big)
+                    TaskCardSkillLine(skills: usedSkills, onBlue: false, big: big)
                         .accessibilityIdentifier("taskCard.skillUse")
                 }
                 if !usedNotes.isEmpty {
@@ -230,7 +232,9 @@ struct TaskCard: View {
 
     /// Who asked, or folded and waiting, what it waits for.
     @ViewBuilder private var pill: some View {
-        if waits, !isOpen {
+        if blue {
+            TaskPill(text: Text("Running"), ink: PokiTheme.brandInk, ground: PokiTheme.brandSoft)
+        } else if waits, !isOpen {
             TaskPill(text: Text(state == .yourTurn ? "Your turn" : "Needs you"), ink: Tint.amberInk, ground: Tint.amberSoft)
         } else {
             TaskPill(text: asker.map { Text(verbatim: $0) } ?? Text("You"),
@@ -273,14 +277,14 @@ struct TaskCard: View {
                 if state == .yourTurn {
                     ShotWithheld()
                 } else if blue || state == .needsYou, let shot {
-                    TaskShot(image: shot, onBlue: blue)
+                    TaskShot(image: shot, onBlue: false)
                 }
             }
         }
         if blue || waits, planned, total > 1 {
             HStack(spacing: 10) {
                 ProgressView(value: Double(finished), total: Double(total))
-                    .progressViewStyle(TaskBarStyle(track: blue ? .white.opacity(0.28) : Color(.tertiarySystemFill), fill: blue ? .white : Tint.amber))
+                    .progressViewStyle(TaskBarStyle(track: PokiTheme.surface3, fill: blue ? PokiTheme.brand : Tint.amber))
                     .animation(.easeInOut(duration: 0.4), value: finished)
                 Text("Step \(min(finished + 1, total)) of \(total)").font(.alloMessage(.caption, .medium)).monospacedDigit().foregroundStyle(soft)
             }
@@ -502,8 +506,8 @@ private struct TaskStepRow: View {
     @ScaledMetric(relativeTo: .subheadline) private var side: CGFloat = 18
 
     private var now: Bool { state == .current || state == .waiting }
-    private var ink: Color { tone == .blue ? .white : Color(.label) }
-    private var soft: Color { tone == .blue ? .white.opacity(0.74) : Color(.secondaryLabel) }
+    private var ink: Color { PokiTheme.ink }
+    private var soft: Color { PokiTheme.ink3 }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
@@ -525,14 +529,14 @@ private struct TaskStepRow: View {
     @ViewBuilder private var mark: some View {
         switch state {
         case .done?:
-            Circle().fill(tone == .blue ? Color.white.opacity(0.22) : Tint.greenSoft)
+            Circle().fill(Tint.greenSoft)
                 .overlay {
-                    DrawingCheck(color: tone == .blue ? .white : Tint.green, lineWidth: side / 12)
+                    DrawingCheck(color: Tint.green, lineWidth: side / 12)
                         .frame(width: side * 0.6, height: side * 0.6)
                 }
                 .transition(PlanMotion.swapTransition)
         case .failed? where retried:
-            Circle().fill(tone == .blue ? Color.white.opacity(0.22) : Color(.tertiarySystemFill))
+            Circle().fill(Color(.tertiarySystemFill))
                 .overlay { Image(systemName: "arrow.turn.down.right").font(.system(size: side * 0.45, weight: .bold)).foregroundStyle(soft) }
         case .failed?:
             Circle().fill(Tint.redSoft)
@@ -541,13 +545,13 @@ private struct TaskStepRow: View {
             if stopped {
                 Image(systemName: "stop.fill").font(.system(size: side * 0.5, weight: .bold)).foregroundStyle(.secondary)
             } else {
-                let color = tone == .blue ? Color.white : tone == .amber ? Tint.amber : Color(.label)
+                let color = tone == .blue ? PokiTheme.brand : tone == .amber ? Tint.amber : Color(.label)
                 Circle().strokeBorder(color, lineWidth: side / 9)
                     .overlay { Circle().fill(color).frame(width: side * 4 / 9, height: side * 4 / 9) }
                     .transition(PlanMotion.swapTransition)
             }
         case nil:
-            Circle().strokeBorder(tone == .blue ? Color.white.opacity(0.4) : Color(.systemGray4), lineWidth: side / 9)
+            Circle().strokeBorder(Color(.systemGray4), lineWidth: side / 9)
         }
     }
 
@@ -623,7 +627,7 @@ struct ApprovalAskCard: View {
         }
         .padding(18)
         // It floats over the conversation and asks for an answer: the control layer, so glass.
-        .glassSurface(in: RoundedRectangle(cornerRadius: 30, style: .continuous), fallback: .card)
+        .pokiCard(radius: 28, padding: 0)
     }
 
     private var question: some View {
@@ -829,17 +833,14 @@ enum SampleShot {
 /// The task card's surface: the chat's own (the bubbles'), or Poki's blue while it has the phone.
 private struct TaskSurface<S: InsettableShape>: ViewModifier {
     var shape: S
-    var blue: Bool
     var edge: Color?
     @ViewBuilder func body(content: Content) -> some View {
-        if blue {
-            // Under the blue: a soft shadow in light; in dark it would read as a glow, so a hairline instead.
-            content
-                .background(Tint.blue, in: shape)
-                .overlay(shape.strokeBorder(Tint.ring, lineWidth: 0.5))
-                .shadow(color: Tint.blueShadow, radius: 9, y: 6)
-        } else {
-            content.chatSurface(shape, edge: edge)
-        }
+        content
+            .background(PokiTheme.surface, in: shape)
+            .overlay(shape.strokeBorder(edge ?? PokiTheme.line, lineWidth: edge == nil ? 1 : 1.5).allowsHitTesting(false))
+            .clipShape(shape)
+            .pokiShadow(.card, cornerRadius: .cornerRadius)
+            .contentShape(.contextMenuPreview, shape)
+            .contentShape(.interaction, shape)
     }
 }

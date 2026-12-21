@@ -19,6 +19,7 @@ struct MessageBubble: View {
     // Messages' own insets (iMessage's): a one line reply is one line tall, not three.
     @ScaledMetric(relativeTo: .body) private var verticalInset = 8.0
     @ScaledMetric(relativeTo: .body) private var horizontalInset = 13.0
+    @ScaledMetric(relativeTo: .body) private var messageSize = 15.0
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var scheme
 
@@ -42,8 +43,8 @@ struct MessageBubble: View {
                 switch block {
                 case .text(let words):
                     WrappedAnswerText(content: words)
-                        .font(.alloMessage(.body))
-                        .tint(Tint.blueText)
+                        .font(.system(size: messageSize, weight: .regular))
+                        .tint(PokiTheme.brandInk)
                         .foregroundStyle(Color(.label))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -66,17 +67,18 @@ struct MessageBubble: View {
         HStack {
             Spacer(minLength: typeSize.isAccessibilitySize ? 16 : .messageInsetPadding)
             (direction == .outgoing ? withCapsules : Text(rendered))
-                .font(.alloMessage(.body))
+                .font(.system(size: messageSize, weight: .regular))
                 .accessibilityLabel(Text(verbatim: text))
                 .fixedSize(horizontal: false, vertical: true)
-                .foregroundStyle(direction == .guest ? Tint.onSolid : Color.white)
+                .foregroundStyle(direction == .guest ? Tint.onSolid : PokiTheme.onBrand)
                 .padding(.vertical, min(12, verticalInset))
                 .padding(.horizontal, min(18, horizontalInset))
-                .background(direction == .guest ? Tint.solid : Tint.blue, in: shape)
+                .background(direction == .guest ? Tint.solid : PokiTheme.brand, in: shape)
                 // The bubble is one flat layer with its own outline, so the lifted copy of it (the
                 // long press) is cut to the same outline and the small corner stays where it is.
                 .clipShape(shape)
                 .compositingGroup()
+                .pokiShadow(.brand, cornerRadius: .cornerRadius, enabled: direction == .outgoing)
                 .contentShape(.contextMenuPreview, shape)
                 .contentShape(.interaction, shape)
                 .contextMenu { copyButton { UIPasteboard.general.string = text } }
@@ -883,8 +885,8 @@ enum MessageBubbleLayout {
 extension CGFloat {
     /// Every surface in the conversation (your bubble, Poki's, the task card, the approval and result
     /// cards) has this corner, so they read as one set.
-    static let cornerRadius: CGFloat = 18
-    static let tailRadius: CGFloat = 6
+    static let cornerRadius: CGFloat = 20
+    static let tailRadius: CGFloat = 7
     static let messageInsetPadding: CGFloat = 60
 }
 
@@ -900,10 +902,10 @@ extension View {
     /// light; in dark the card's grey with a hairline, where a shadow does not show. `edge` replaces
     /// the hairline for a card that has to stand out (a task that waits for you).
     func chatSurface<S: InsettableShape>(_ shape: S, edge: Color? = nil) -> some View {
-        background(Color(.secondarySystemGroupedBackground), in: shape)
-            .overlay(shape.strokeBorder(edge ?? Tint.ring.opacity(0.5), lineWidth: edge == nil ? 0.5 : 1))
+        background(PokiTheme.surface, in: shape)
+            .overlay(shape.strokeBorder(edge ?? PokiTheme.line, lineWidth: 1).allowsHitTesting(false))
             .clipShape(shape)
-            .shadow(color: Tint.bubbleShadow, radius: 6, y: 2)
+            .pokiShadow(.card, cornerRadius: .cornerRadius)
             .contentShape(.contextMenuPreview, shape)
             .contentShape(.interaction, shape)
     }

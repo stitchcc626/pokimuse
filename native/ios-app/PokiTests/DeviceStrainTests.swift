@@ -23,8 +23,8 @@ final class DeviceStrainTests: XCTestCase {
         let cards = Self.suggestionCards(in: window)
         XCTAssertEqual(cards.count, 4, "The home page shows the first four suggestion cards")
         XCTAssertEqual(Set(cards.map(\.id)).count, 4, "Each default suggestion has its own accessible card")
-        XCTAssertTrue(cards.allSatisfy { $0.frame.width > 100 && $0.frame.height >= 90 },
-                      "Cards are laid out as full-width two-column targets: \(cards.map(\.frame))")
+        XCTAssertTrue(cards.allSatisfy { $0.frame.width > 100 && $0.frame.height >= 84 },
+                      "Cards meet the design's 84 pt minimum two-column target: \(cards.map(\.frame))")
 
         let rows = Self.rows(of: cards)
         XCTAssertEqual(rows.count, 2, "Four cards form two rows: \(cards.map(\.frame))")
@@ -61,15 +61,15 @@ final class DeviceStrainTests: XCTestCase {
             .frame(width: 375, height: 667, alignment: .topLeading)
         let window = try show(page)
         settle(for: 5) {
-            Self.suggestionCards(in: window).count == 4 && Self.accessibilityElement(in: window, identifier: "modes.detail") != nil
+            Self.suggestionCards(in: window).count == 4 && Self.accessibilityElement(in: window, identifier: "home.greeting") != nil
         }
         let cards = Self.suggestionCards(in: window)
-        let detail = try XCTUnwrap(Self.accessibilityElement(in: window, identifier: "modes.detail"))
-        let detailFrame = detail.accessibilityFrame
+        let greeting = try XCTUnwrap(Self.accessibilityElement(in: window, identifier: "home.greeting"))
+        let greetingFrame = greeting.accessibilityFrame
         XCTAssertEqual(cards.count, 4)
-        XCTAssertGreaterThan(detailFrame.height, 0, "The mode explanation is laid out on the short page")
-        XCTAssertGreaterThanOrEqual(cards.map(\.frame.minY).min() ?? 0, detailFrame.maxY - 0.5,
-                                    "Suggestion cards must start below the mode explanation: detail=\(detailFrame), cards=\(cards.map(\.frame))")
+        XCTAssertGreaterThan(greetingFrame.height, 0, "The greeting is laid out on the short page")
+        XCTAssertGreaterThanOrEqual(cards.map(\.frame.minY).min() ?? 0, greetingFrame.maxY - 0.5,
+                                    "Suggestion cards flow below greeting and hero: greeting=\(greetingFrame), cards=\(cards.map(\.frame))")
         XCTAssertTrue(Self.marquees(in: window).isEmpty, "The short page uses the flowing layout, not a marquee")
     }
 
@@ -78,11 +78,12 @@ final class DeviceStrainTests: XCTestCase {
             PokiPortrait(mood: .ready, side: 80)
             HomePage(home: true, pick: { _ in }) { EmptyView() }
         })
+        // HomePage's approved hero is a static artwork now; this explicit model portrait is the one renderer.
         settle(for: 10) { !Self.suggestionCards(in: window).isEmpty && Self.bears(in: window) == 1 }
         let cards = Self.suggestionCards(in: window)
         XCTAssertFalse(cards.isEmpty)
         XCTAssertTrue(Self.marquees(in: window).isEmpty, "The suggestion grid never scrolls on its own")
-        XCTAssertEqual(Self.bears(in: window), 1, "The three-dimensional bear draws on a phone at ease")
+        XCTAssertEqual(Self.bears(in: window), 1, "The explicit three-dimensional portrait draws on a phone at ease")
 
         DeviceStrain.shared.hot = true
         settle(for: 10) { Self.bears(in: window) == 0 }
@@ -92,7 +93,7 @@ final class DeviceStrainTests: XCTestCase {
 
         DeviceStrain.shared.hot = false
         settle(for: 10) { Self.bears(in: window) == 1 }
-        XCTAssertEqual(Self.bears(in: window), 1, "Cooled down, the three-dimensional bear comes back")
+        XCTAssertEqual(Self.bears(in: window), 1, "Cooled down, the three-dimensional portrait comes back")
         XCTAssertFalse(DeviceStrain.shared.resting)
         XCTAssertEqual(Self.suggestionCards(in: window), cards, "The suggestion grid stays mounted and unchanged")
         XCTAssertTrue(Self.marquees(in: window).isEmpty)

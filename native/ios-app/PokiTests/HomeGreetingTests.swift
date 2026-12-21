@@ -37,12 +37,12 @@ final class HomeGreetingTests: XCTestCase {
 
     /// Drawn as the home page draws it, in light and in dark: two lines of type with a gap between,
     /// the first in ink and the second in the grey.
-    func testTheGreetingIsTwoLinesTheSecondInGrey() throws {
+    func testTheGreetingIsTwoLinesInDesignInk() throws {
         let previous = AppLocalization.shared.preference
         AppLocalization.shared.preference = "en"
         defer { AppLocalization.shared.preference = previous }
-        let schemes: [(ColorScheme, ink: UInt32, grey: UInt32)] = [(.light, 0x111110, 0x6F6F69), (.dark, 0xF4F4F1, 0x8D8D87)]
-        for (scheme, ink, grey) in schemes {
+        let schemes: [(ColorScheme, ink: UInt32)] = [(.light, 0x0E1B2E), (.dark, 0xEDF4FF)]
+        for (scheme, ink) in schemes {
             let renderer = ImageRenderer(content: HomeGreetingView(date: at(15))
                 .frame(width: 354)
                 .environment(\.colorScheme, scheme))
@@ -52,7 +52,7 @@ final class HomeGreetingTests: XCTestCase {
             XCTAssertEqual(lines.count, 2, "\(scheme): \(lines)")
             guard lines.count == 2 else { continue }
             XCTAssertEqual(pixels.solidColor(in: lines[0]), ink, "\(scheme), first line")
-            XCTAssertEqual(pixels.solidColor(in: lines[1]), grey, "\(scheme), second line")
+            XCTAssertEqual(pixels.solidColor(in: lines[1]), ink, "\(scheme), second line")
         }
     }
 }

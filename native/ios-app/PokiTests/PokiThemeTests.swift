@@ -190,6 +190,35 @@ final class PokiThemeTests: XCTestCase {
         XCTAssertEqual(resolved(PokiTheme.cardShadowRing, in: lightTraits).alpha, 0, accuracy: 0.001)
     }
 
+    /// --shadow-2: raised dock/hero elevation (tokens.css:21 and :40).
+    func testElevatedShadowTwoMatchesTokens() {
+        let ambient = resolved(PokiTheme.elevatedShadow, in: lightTraits)
+        XCTAssertEqual(ambient.red, 15 / 255, accuracy: 0.002)
+        XCTAssertEqual(ambient.green, 45 / 255, accuracy: 0.002)
+        XCTAssertEqual(ambient.blue, 92 / 255, accuracy: 0.002)
+        XCTAssertEqual(ambient.alpha, 0.12, accuracy: 0.001)
+        XCTAssertEqual(resolved(PokiTheme.elevatedShadowContact, in: lightTraits).alpha, 0.05, accuracy: 0.001)
+        let dark = resolved(PokiTheme.elevatedShadow, in: darkTraits)
+        XCTAssertEqual(dark.red, 0, accuracy: 0.001)
+        XCTAssertEqual(dark.green, 0, accuracy: 0.001)
+        XCTAssertEqual(dark.blue, 0, accuracy: 0.001)
+        XCTAssertEqual(dark.alpha, 0.46, accuracy: 0.001)
+        let ring = resolved(PokiTheme.elevatedRing, in: darkTraits)
+        XCTAssertEqual(ring.red, 120 / 255, accuracy: 0.002)
+        XCTAssertEqual(ring.green, 170 / 255, accuracy: 0.002)
+        XCTAssertEqual(ring.blue, 1, accuracy: 0.002)
+        XCTAssertEqual(ring.alpha, 0.10, accuracy: 0.001)
+        XCTAssertEqual(PokiTheme.Elevation.elevatedLightRadius, 38)
+        XCTAssertEqual(PokiTheme.Elevation.elevatedLightY, 16)
+        XCTAssertEqual(PokiTheme.Elevation.elevatedContactRadius, 6)
+        XCTAssertEqual(PokiTheme.Elevation.elevatedDarkRadius, 44)
+        XCTAssertEqual(PokiTheme.Elevation.elevatedDarkY, 18)
+    }
+
+    func testApprovedClearSkyHeroArtworkIsBundled() {
+        XCTAssertNotNil(UIImage(named: "hero-poki"), "The app ships the approved hero-poki.png from the design package")
+    }
+
     func testSemanticAliasesAndSkyColoursMatchTokens() {
         assertToken(PokiTheme.success, light: 0x1FB86A, dark: 0x4BD58B, "success")
         assertToken(PokiTheme.warning, light: 0xFFB020, dark: 0xFFC15A, "warning")

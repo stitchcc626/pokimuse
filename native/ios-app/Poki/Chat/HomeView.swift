@@ -70,6 +70,26 @@ struct HomeSizes: DynamicProperty {
 
 // MARK: Poki's picture
 
+/// The approved Clear Sky Companion artwork (`hero-poki.png`, copied byte-for-byte from the design
+/// package). A circular crop on a pale-brand ground; the old model bear stays as a fallback for
+/// hosts whose resource catalogue has not been regenerated yet.
+struct ClearSkyHero: View {
+    var side: CGFloat
+    var body: some View {
+        if let artwork = UIImage(named: "hero-poki") {
+            Image(uiImage: artwork)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFill()
+                .frame(width: side, height: side)
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+        } else {
+            PokiPortrait(mood: .ready, side: side)
+        }
+    }
+}
+
 /// Poki's round picture: the bear for its state, on a pale blue ground. Every state is played by the
 /// three-dimensional bear (`PokiMood.act`), which takes up each state's stance from where it is, reacts
 /// when a task is done or goes wrong, and says hi to a tap (`ModelBear`). The flat faces, which blink and
@@ -132,7 +152,7 @@ struct PokiPicture: View {
 
     var body: some View {
         let dark = scheme == .dark
-        PokiPortrait(mood: mood, side: HomeMotion.homeAvatar, pokes: pokes)
+        ClearSkyHero(side: HomeMotion.homeAvatar)
             .scaleEffect(side / HomeMotion.homeAvatar)
             .frame(width: side, height: side)
             .shadow(color: dark ? Color(hex: 0x3C8DFF).opacity(0.35) : Color(hex: 0x0177FD).opacity(0.18), radius: dark ? 8 : 7, y: 4)
@@ -236,71 +256,69 @@ struct PokiHead: View {
     var openCustomization: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The home page keeps the large picture's place; the conversation bar is slimmer.
-    private var pictureSide: CGFloat { home ? sizes.avatar : sizes.chatAvatar }
-    private var headSpacing: CGFloat { home ? 6 : HomeMotion.chatHeadSpacing }
-    private var pillHeight: CGFloat { home ? 24 : HomeMotion.chatPillHeight }
-
+    /// On the home page the new bar draws its own brand avatar; this legacy anchor stays available
+    /// for direct hosts. In a conversation, the picture flown by `PokiFlight` sits beside a two-line
+    /// identity block (name over coloured status), as in the approved app-chat prototype.
     var body: some View {
-        VStack(spacing: headSpacing) {
-            Color.clear.frame(width: pictureSide, height: pictureSide).picturePlace(.top)
-            // Glass in a group is drawn by the group, so the capsule comes and goes rather than fading;
-            // its place stays, and the bar keeps its height on both pages.
-            ZStack {
-                if !home {
-                    // The menu is the name pill alone: the system draws its own glass around a menu's
-                    // label in a glass group, and a label that held the picture's place too put the
-                    // whole of Poki in one pill. The glass is on the menu, so it opens from the pill.
-                    // Anchored as the picture's menu is, so its opening is seen (a SwiftUI menu's tap is
-                    // not, on iOS 27) and opening it here also retires the hint on the home page.
-                    PokiMenu(openModel: openModel, tapped: openDetails, openCustomization: openCustomization,
-                             anchor: .below(spacing: 6),
-                             accessibilityLabel: "PokiMuse, " + PokiStatusCopy.word(status),
-                             accessibilityIdentifier: "chat.header.details") {
-                        // The chevron says the name opens a menu, like a title menu in the system's apps.
-                        // A 320 pt Split View leaves 96 pt for this capsule, so drop the chevron before
-                        // letting the name crowd Settings or More.
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 3) {
-                                Text(verbatim: "PokiMuse")
-                                    .font(.allo(.caption, .semibold)).foregroundStyle(Color(.label))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
-                                Image(systemName: "chevron.down")
-                                    .font(.caption2.weight(.bold)).imageScale(.small)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Text(verbatim: "PokiMuse")
-                                .font(.allo(.caption, .semibold)).foregroundStyle(Color(.label))
+        if home {
+            VStack(spacing: 6) {
+                Color.clear.frame(width: sizes.avatar, height: sizes.avatar).picturePlace(.top)
+                Color.clear.frame(minHeight: 24)
+            }
+        } else {
+            HStack(spacing: 8) {
+                Color.clear.frame(width: sizes.chatAvatar, height: sizes.chatAvatar).picturePlace(.top)
+                PokiMenu(openModel: openModel, tapped: openDetails, openCustomization: openCustomization,
+                         anchor: .below(spacing: 6),
+                         accessibilityLabel: "PokiMuse, " + PokiStatusCopy.word(status),
+                         accessibilityIdentifier: "chat.header.details") {
+                    HStack(spacing: 5) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(verbatim: "Poki")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(PokiTheme.ink)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.75)
+                            HStack(spacing: 4) {
+                                Circle().fill(statusTint).frame(width: 5, height: 5)
+                                Text(verbatim: statusWord)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(statusTint == PokiTheme.green ? PokiTheme.ink3 : statusTint)
+                                    .lineLimit(1)
+                            }
                         }
-                        .padding(.horizontal, 8).frame(minHeight: pillHeight)
-                        .contentShape(Capsule())
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(PokiTheme.ink3)
                     }
-                    .glassSurface(in: Capsule())
-                    .glassAppearing()
-                    .accessibilityShowsLargeContentViewer { Text(verbatim: "PokiMuse") }
+                    .padding(.vertical, 2)
                 }
             }
-            .frame(minHeight: pillHeight)
-            .animation(HomeMotion.landing(home, reduceMotion), value: home)
+            .frame(height: 44)
+        }
+    }
+
+    private var statusWord: String {
+        switch status.mood {
+        case .ready, .done: ModeCopy.text(en: "Online", zhHans: "在线", zhHant: "在線")
+        default: PokiStatusCopy.word(status)
+        }
+    }
+
+    private var statusTint: Color {
+        switch status.mood {
+        case .ready, .done: PokiTheme.green
+        case .needsYou, .yourTurn: PokiTheme.amber
+        case .tripped, .cantReach: PokiTheme.red
+        default: PokiTheme.brand
         }
     }
 }
 
 // MARK: Top bar
 
-// The middle of the bar, Poki's picture over its state, is IMessageChannelHeaderModifier from
-// GetStream/stream-tutorial-projects (commit 04c8dbb, AI/AgentSkills/iMessageCloneWithSkills/
-// IMessageScreens.swift; the repository has no licence file). Changed: a bar of its own instead of a
-// toolbar item; the picture at the board's 56 points, with no white ring; a dot and Poki's state under it
-// (board 定稿 07).
-
-/// Shared geometry for the three round controls and the centred Poki head. Inside the 16 pt page
-/// inset, the centre reserves one right-control-group width on each side: at a 320 pt screen the
-/// content is 288 pt and the head keeps 96 pt between the two sides, clear of the buttons. All
-/// three controls use the same 44 pt touch target and stay stable at large text sizes.
+/// Shared geometry for the controls and the identity anchor. The home and conversation bars share
+/// the same 44 pt hit target, 8 pt gap and 96 pt two-control group; the centre helpers remain for
+/// the narrow-width arithmetic tests and any future symmetric host.
 enum ChatTopBarLayout {
     static let controlSide: CGFloat = PokiTheme.hitTarget
     static let controlGap: CGFloat = 8
@@ -316,184 +334,188 @@ enum ChatTopBarLayout {
     }
 }
 
-/// The chat's top as Messages draws a conversation's (ESP-468): the two round glass buttons float at
-/// the sides, the conversations on the left and a new conversation on the right, and between them
-/// in the conversation Poki's picture and name (on the home page the picture is over the greeting,
-/// and the middle is empty). A tap on Poki opens its card. There is no bar behind them: the conversation passes under them through the system's scroll
-/// edge effect. The new-conversation button looks the same on the home page: there, the page already
-/// being a new conversation, a tap starts the message instead (`newConversation` decides what).
+/// Clear Sky Companion top bar. Home: brand avatar + "Poki · Online" capsule on the left, conversation
+/// and settings round surface controls on the right. Conversation: thread icon, small avatar with
+/// name and coloured status, and settings. Under both sits the permanent HomeModePicker segmented
+/// bar, so mode is visible on every page and is included in the reported bar height.
 struct ChatTopBar: View {
     var sizes = HomeSizes()
     var status: PokiStatus
     var home: Bool
-    /// A task is under way: no new conversation until it ends or is stopped.
     var busy: Bool
-    /// Opens the conversations (the drawer on iPhone); nil where the list is always beside the chat.
     var openThreads: (() -> Void)?
     var newConversation: () -> Void
-    /// A tap on Poki's name opens the status card.
     var openDetails: () -> Void
-    /// Settings › Models, for the menu's Add Model.
     var openModel: () -> Void = {}
     var openCustomization: (() -> Void)? = nil
-    /// Current context usage (percentage and source) for the Quick Actions menu's item; nil hides it.
     var contextSummary: String? = nil
-    /// Opens the context usage sheet from the Quick Actions menu.
     var openContext: (() -> Void)? = nil
-    /// Reports the bar's laid-out height so the conversation can keep its first line clear of it.
     var onHeightChange: (CGFloat) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.modeController) private var modes
     @Environment(\.openPokiSettings) private var openSettings
-    /// Taps on New Conversation on the home page, for a light tap in the hand.
     @State private var homeTaps = 0
-    /// 详细视图 / 精简视图, persisted across launches and shared with the usage strip and sandbox status.
+    /// View density remains reachable from the settings gear's long-press menu, alongside New Chat
+    /// and context usage; the visual bar itself keeps only the approved conversations/settings icons.
     @AppStorage(ChatViewDensity.storageKey) private var densityRaw = ChatViewDensity.defaultValue.rawValue
 
     var body: some View {
-        ZStack(alignment: .top) {
-            HStack {
-                if let openThreads {
-                    Button(action: openThreads) { glyph("line.3.horizontal", side: ChatTopBarLayout.controlSide) }
-                        .buttonStyle(.plain)
-                        .glassSurface(in: Circle(), interactive: true)
-                        .accessibilityLabel(Text("Conversations"))
-                        .accessibilityIdentifier("chat.threads")
-                        .accessibilityShowsLargeContentViewer {
-                            Label("Conversations", systemImage: "line.3.horizontal")
-                        }
-                }
-                Spacer(minLength: 8)
-                HStack(spacing: ChatTopBarLayout.controlGap) {
-                    Button {
-                        openSettings?()
-                    } label: {
-                        glyph("gearshape", side: ChatTopBarLayout.controlSide)
-                    }
-                    .buttonStyle(.plain)
-                    .glassSurface(in: Circle(), interactive: true)
-                    .accessibilityLabel(Text("Settings"))
-                    .accessibilityIdentifier("home.settings")
-                    .accessibilityShowsLargeContentViewer {
-                        Label("Settings", systemImage: "gearshape")
-                    }
-
-                Menu {
-                    Button {
-                        if home { homeTaps += 1 }
-                        newConversation()
-                    } label: {
-                        Label("New Conversation", systemImage: "square.and.pencil")
-                    }
-                    .disabled(busy)
-                    .accessibilityIdentifier("home.newChat")
-
-                    if let openContext, let contextSummary {
-                        Button(action: openContext) {
-                            Label {
-                                Text(verbatim: contextSummary)
-                            } icon: {
-                                Image(systemName: "gauge.with.dots.needle.33percent")
-                            }
-                        }
-                        .accessibilityIdentifier("home.contextUsage")
-                    }
-
-                    Menu {
-                        ForEach(PokiMode.allCases) { mode in
-                            Button {
-                                modes.select(mode)
-                            } label: {
-                                Label {
-                                    Text(verbatim: mode.title)
-                                } icon: {
-                                    Image(systemName: modes.preference == mode ? "checkmark" : mode.symbol)
-                                }
-                            }
-                            .accessibilityIdentifier("home.mode.\(mode.rawValue)")
-                        }
-                    } label: {
-                        Label {
-                            Text(verbatim: ModeCopy.text(en: "Mode", zhHans: "模式", zhHant: "模式"))
-                        } icon: {
-                            Image(systemName: modes.preference.symbol)
-                        }
-                    }
-                    .accessibilityIdentifier("home.modeMenu")
-
-                    Menu {
-                        ForEach(ChatViewDensity.allCases) { density in
-                            Button {
-                                densityRaw = density.rawValue
-                            } label: {
-                                Label {
-                                    Text(verbatim: density.title)
-                                } icon: {
-                                    Image(systemName: densityRaw == density.rawValue ? "checkmark" : density.symbol)
-                                }
-                            }
-                            .accessibilityIdentifier("home.viewDensity.\(density.rawValue)")
-                        }
-                    } label: {
-                        Label {
-                            Text(verbatim: ModeCopy.text(en: "View", zhHans: "视图", zhHant: "檢視"))
-                        } icon: {
-                            Image(systemName: "rectangle.compress.vertical")
-                        }
-                    }
-                    .accessibilityIdentifier("home.viewMenu")
-
-                    if let openThreads {
-                        Button {
-                            openThreads()
-                        } label: {
-                            Label("Conversations", systemImage: "line.3.horizontal")
-                        }
-                        .accessibilityIdentifier("home.conversations")
-                    }
-                } label: {
-                    glyph("ellipsis", side: ChatTopBarLayout.controlSide)
-                }
-                .buttonStyle(.plain)
-                .glassSurface(in: Circle(), interactive: true)
-                .sensoryFeedback(.impact(weight: .light), trigger: homeTaps)
-                .accessibilityLabel(Text(verbatim: ModeCopy.text(en: "More", zhHans: "更多", zhHant: "更多")))
-                .accessibilityIdentifier("home.quickActions")
-                .accessibilityShowsLargeContentViewer {
-                    Label {
-                        Text(verbatim: ModeCopy.text(en: "More", zhHans: "更多", zhHant: "更多"))
-                    } icon: {
-                        Image(systemName: "ellipsis")
-                    }
-                }
-                }
+        VStack(spacing: 0) {
+            Group {
+                if home { homeRow } else { conversationRow }
             }
-            .padding(.top, topBarPictureSide > ChatTopBarLayout.controlSide ? (topBarPictureSide - ChatTopBarLayout.controlSide) / 2 : 0)
-            PokiHead(status: status, home: home, openModel: openModel, openDetails: openDetails,
-                     openCustomization: openCustomization)
-                .allowsHitTesting(!home)
-                .accessibilityHidden(home)
-                .padding(.horizontal, ChatTopBarLayout.centerInset(home: home))
+            .frame(maxWidth: .infinity)
+            HomeModePicker()
+                .padding(.top, 6)
         }
-        .glassGroup()
-        .padding(.horizontal, ChatTopBarLayout.edgeInset).padding(.top, 2).padding(.bottom, 4)
+        .padding(.horizontal, ChatTopBarLayout.edgeInset)
+        .padding(.top, 2)
+        .padding(.bottom, 4)
         .frame(maxWidth: 720)
-        // A bar's controls stop growing where the system's bars do.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             onHeightChange(height)
         }
     }
 
-    /// The picture's side in this bar: large on the home page, compact in the conversation.
-    private var topBarPictureSide: CGFloat { home ? sizes.avatar : sizes.chatAvatar }
+    private var homeRow: some View {
+        HStack(spacing: ChatTopBarLayout.controlGap) {
+            PokiMenu(openModel: openModel, tapped: { homeTaps += 1; openDetails() },
+                     openCustomization: openCustomization, anchor: .below(spacing: 6),
+                     accessibilityLabel: "PokiMuse, " + PokiStatusCopy.word(status),
+                     accessibilityIdentifier: "home.poki") {
+                HStack(spacing: 8) {
+                    ClearSkyHero(side: 40)
+                    HStack(spacing: 5) {
+                        Text(verbatim: "Poki")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(PokiTheme.ink)
+                        Circle().fill(PokiTheme.ink3.opacity(0.55)).frame(width: 3, height: 3)
+                        Text(verbatim: homeStatusWord)
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(PokiTheme.ink3)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 36)
+                    .background(PokiTheme.surface.opacity(0.92), in: Capsule())
+                    .overlay(Capsule().strokeBorder(PokiTheme.line, lineWidth: 1).allowsHitTesting(false))
+                    .shadow(color: PokiTheme.cardShadow, radius: 8, x: 0, y: 2)
+                }
+            }
+            .accessibilityShowsLargeContentViewer { Text(verbatim: "PokiMuse") }
+            .sensoryFeedback(.impact(weight: .light), trigger: homeTaps)
 
-    private func glyph(_ symbol: String, dim: Bool = false, side: CGFloat? = nil) -> some View {
-        Image(systemName: symbol)
-            .font(.allo(.body, .semibold))
-            .foregroundStyle(Color(.label).opacity(dim ? 0.35 : 1))
-            .frame(width: side ?? sizes.button, height: side ?? sizes.button)
-            .contentShape(.circle)
+            Spacer(minLength: 6)
+            if let openThreads {
+                roundControl("sidebar.left", label: "Conversations", identifier: "chat.threads", action: openThreads)
+            }
+            roundControl("gearshape", label: "Settings", identifier: "home.settings") { openSettings?() }
+                .contextMenu { secondaryActions }
+        }
+        .frame(minHeight: ChatTopBarLayout.controlSide)
+    }
+
+    private var conversationRow: some View {
+        HStack(spacing: 6) {
+            if let openThreads {
+                plainControl("sidebar.left", label: "Conversations", identifier: "chat.threads", action: openThreads)
+            }
+            PokiHead(status: status, home: false, openModel: openModel, openDetails: openDetails,
+                     openCustomization: openCustomization)
+            Spacer(minLength: 8)
+            plainControl("gearshape", label: "Settings", identifier: "home.settings") { openSettings?() }
+                .contextMenu { secondaryActions }
+        }
+        .frame(minHeight: ChatTopBarLayout.controlSide)
+    }
+
+    /// Kept from Quick Actions without adding a third visible button to the redesigned bar.
+    @ViewBuilder private var secondaryActions: some View {
+        Button {
+            if home { homeTaps += 1 }
+            newConversation()
+        } label: {
+            Label("New Conversation", systemImage: "square.and.pencil")
+        }
+        .disabled(busy)
+        .accessibilityIdentifier("home.newChat")
+
+        if let openContext, let contextSummary {
+            Button(action: openContext) {
+                Label {
+                    Text(verbatim: contextSummary)
+                } icon: {
+                    Image(systemName: "gauge.with.dots.needle.33percent")
+                }
+            }
+            .accessibilityIdentifier("home.contextUsage")
+        }
+
+        Menu {
+            ForEach(ChatViewDensity.allCases) { density in
+                Button {
+                    densityRaw = density.rawValue
+                } label: {
+                    Label {
+                        Text(verbatim: density.title)
+                    } icon: {
+                        Image(systemName: densityRaw == density.rawValue ? "checkmark" : density.symbol)
+                    }
+                }
+                .accessibilityIdentifier("home.viewDensity.\(density.rawValue)")
+            }
+        } label: {
+            Label {
+                Text(verbatim: ModeCopy.text(en: "View", zhHans: "视图", zhHant: "檢視"))
+            } icon: {
+                Image(systemName: "rectangle.compress.vertical")
+            }
+        }
+        .accessibilityIdentifier("home.viewMenu")
+    }
+
+    private var homeStatusWord: String {
+        switch status.mood {
+        case .ready, .done: ModeCopy.text(en: "Online", zhHans: "在线", zhHant: "在線")
+        default: PokiStatusCopy.word(status)
+        }
+    }
+
+    private func roundControl(_ symbol: String, label: LocalizedStringKey, identifier: String,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(PokiTheme.ink)
+                .frame(width: ChatTopBarLayout.controlSide, height: ChatTopBarLayout.controlSide)
+                .background(PokiTheme.surface.opacity(0.96), in: Circle())
+                .overlay(Circle().strokeBorder(PokiTheme.line, lineWidth: 1).allowsHitTesting(false))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .pokiShadow(.card, cornerRadius: ChatTopBarLayout.controlSide / 2)
+        .accessibilityLabel(Text(label))
+        .accessibilityIdentifier(identifier)
+        .accessibilityShowsLargeContentViewer {
+            Label(label, systemImage: symbol)
+        }
+    }
+
+    private func plainControl(_ symbol: String, label: LocalizedStringKey, identifier: String,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(PokiTheme.ink)
+                .frame(width: ChatTopBarLayout.controlSide, height: ChatTopBarLayout.controlSide)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(label))
+        .accessibilityIdentifier(identifier)
+        .accessibilityShowsLargeContentViewer {
+            Label(label, systemImage: symbol)
+        }
     }
 }
 
@@ -528,26 +550,26 @@ enum HomeIdea {
     }
 
     private static var english: [HomeShortcut] {
-        [idea("Slack", AppLocalization.text(LocalizedStringResource("Tell the team I’m late"))),
-         idea("Messages", AppLocalization.text(LocalizedStringResource("Text Mom I’m on my way"))),
-         idea("Uber", AppLocalization.text(LocalizedStringResource("Book a ride home"))),
-         idea("Starbucks", AppLocalization.text(LocalizedStringResource("Order my usual coffee"))),
-         idea("Notes", AppLocalization.text(LocalizedStringResource("Add milk to my list"))),
-         idea("Instagram", AppLocalization.text(LocalizedStringResource("Post today’s photo")))].compactMap { $0 }
+        [idea("Calendar", copy("Plan today’s schedule", "整理今天的日程", "整理今天的行程")),
+         idea("Notes", copy("Summarize this document", "总结这份文档", "總結這份文件")),
+         idea("Photos", copy("Find a fitting image", "找一张合适的配图", "找一張合適的配圖")),
+         idea("Uber Eats", copy("Order my usual lunch", "订一份常吃的午餐", "訂一份常吃的午餐")),
+         idea("Starbucks", copy("Order my usual coffee", "点一杯常喝的咖啡", "點一杯常喝的咖啡")),
+         idea("Instagram", copy("Post today’s photo", "发一张今天的照片", "發佈今天的照片"))].compactMap { $0 }
+    }
+
+    private static func copy(_ en: String, _ zhHans: String, _ zhHant: String) -> String {
+        ModeCopy.text(en: en, zhHans: zhHans, zhHant: zhHant)
     }
 
     /// The apps people in mainland China use every day, written in Chinese rather than translated from
     /// the English set. A tap only fills the field and the caret lands at the end, so a request that
     /// needs a contact, a topic, a product or a place ends where that goes, for the owner to finish.
     private static var simplifiedChinese: [HomeShortcut] {
-        [idea(app: "com.tencent.xin", AppLocalization.text(LocalizedStringResource("Send a message")),
-              prompt: AppLocalization.text(LocalizedStringResource("Send a WeChat message to "))),
-         idea(app: "com.taobao.taobao4iphone", AppLocalization.text(LocalizedStringResource("Check delivery")),
-              prompt: AppLocalization.text(LocalizedStringResource("Open Taobao and check the delivery status of my latest order"))),
-         idea(app: "com.dianping.dpscope", AppLocalization.text(LocalizedStringResource("Find nearby restaurants")),
-              prompt: AppLocalization.text(LocalizedStringResource("Find top-rated nearby restaurants on Dianping"))),
-         idea(app: "com.meituan.itakeaway", AppLocalization.text(LocalizedStringResource("Order takeout")),
-              prompt: AppLocalization.text(LocalizedStringResource("Open Meituan Waimai and find good food nearby"))),
+        [idea("Calendar", copy("Plan today’s schedule", "整理今天的日程", "整理今天的行程")),
+         idea("Notes", copy("Summarize this document", "总结这份文档", "總結這份文件")),
+         idea("Photos", copy("Find a fitting image", "找一张合适的配图", "找一張合適的配圖")),
+         idea("Uber Eats", copy("Order my usual lunch", "订一份常吃的午餐", "訂一份常吃的午餐")),
          idea(app: "com.xunmeng.pinduoduo", AppLocalization.text(LocalizedStringResource("Check orders")),
               prompt: AppLocalization.text(LocalizedStringResource("Open Pinduoduo and check my order status"))),
          idea(app: "com.xingin.discover", AppLocalization.text(LocalizedStringResource("Search guides")),
@@ -591,20 +613,18 @@ enum HomeGreeting {
 /// little, with no space between the lines.
 struct HomeGreetingView: View {
     var date: Date
-    @Environment(\.colorScheme) private var scheme
-    @ScaledMetric(relativeTo: .title) private var size: CGFloat = 28
+    @ScaledMetric(relativeTo: .title) private var size: CGFloat = 30
 
     var body: some View {
-        let dark = scheme == .dark
-        VStack(spacing: 0) {
+        // Clear Sky Companion: one ink colour for both lines, a centred 30 pt rounded title.
+        VStack(spacing: 1) {
             Text(verbatim: HomeGreeting.hello(at: date))
-                .foregroundStyle(dark ? Color(hex: 0xF4F4F1) : Color(hex: 0x111110))
             Text(verbatim: HomeGreeting.ask)
-                .foregroundStyle(dark ? Color(hex: 0x8D8D87) : Color(hex: 0x6F6F69))
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .font(Prominent.font(size: 28, relativeTo: .title, .bold))
-        .tracking(-0.3 * size / 28)
+        .foregroundStyle(PokiTheme.ink)
+        .font(.system(size: size, weight: .bold))
+        .tracking(-0.3 * size / 30)
         .multilineTextAlignment(.center)
         // Read as one sentence: in Chinese the hello's comma runs on into the question.
         .accessibilityElement(children: .ignore)
@@ -618,27 +638,14 @@ struct HomeGreetingView: View {
 /// suggestion cards over the message field. A card fills the message field; nothing is sent until
 /// you send it.
 enum HomePageLayout {
-    /// Below this offered height the suggestions join the document flow in a ScrollView instead of
-    /// overlaying the bottom of the page. iPhone SE 2/3 (375 × 667) and shorter devices take this
-    /// path; 390 × 844 and taller keep the fixed 2 × 2 presentation.
-    static let minimumNonScrollingHeight: CGFloat = 720
-    static let gapAboveSuggestions: CGFloat = 24
-    static let suggestionsBottomInset: CGFloat = 34
+    /// Clear Sky Companion uses one document-flow home at every height: the old fixed overlay is
+    /// gone, so mode controls, greeting, hero and suggestions cannot overlap on a short phone.
+    static let heroSide: CGFloat = 164
+    static let compactHeroSide: CGFloat = 128
     static let suggestionLimit = 4
     static let suggestionSpacing: CGFloat = 10
-    static let suggestionHorizontalPadding: CGFloat = 16
+    static let suggestionHorizontalPadding: CGFloat = 20
     static let suggestionMaxWidth: CGFloat = 560
-
-    static func scrolls(height: CGFloat, inset: CGFloat, headerHeight: CGFloat, gridHeight: CGFloat,
-                         typeSize: DynamicTypeSize, verticalSizeClass: UserInterfaceSizeClass?) -> Bool {
-        if typeSize.isAccessibilitySize || verticalSizeClass == .compact || height < minimumNonScrollingHeight { return true }
-        guard headerHeight > 0, gridHeight > 0 else { return false }
-        // Both layouts place the measured header at `inset` from the top (fixed uses 24 + an
-        // (inset-24) offset; flowing uses top padding inset). The suggestions rise from the bottom.
-        let fixedTop = inset
-        let needed = fixedTop + headerHeight + gapAboveSuggestions + gridHeight + suggestionsBottomInset
-        return needed > height
-    }
 
     static func visibleSuggestions(from shortcuts: [HomeShortcut]) -> [HomeShortcut] {
         Array(shortcuts.prefix(suggestionLimit))
@@ -679,34 +686,17 @@ struct HomePage<Footer: View>: View {
     @State private var page = CGRect.zero
     /// Counts the long presses, for a tap in the hand.
     @State private var holds = 0
-    /// Measured header and grid heights drive the fit decision for Auto copy and SetupHint footers.
-    @State private var headerHeight: CGFloat = 0
-    @State private var gridHeight: CGFloat = 0
-    /// Latched while the keyboard/editor is up so shrinking available height never swaps branches mid-typing.
-    @State private var usesFlowingLayout = false
 
     var body: some View {
         GeometryReader { geometry in
-            let inset = max(24, min(112, geometry.size.height * 0.29 - 72))
-            let liveFlowing = HomePageLayout.scrolls(height: geometry.size.height, inset: inset,
-                                                       headerHeight: headerHeight, gridHeight: gridHeight,
-                                                       typeSize: typeSize, verticalSizeClass: verticalSizeClass)
-            let typing = writing || editorTyping
-            let scrolls = typing ? usesFlowingLayout : liveFlowing
-            Group {
-                if scrolls {
-                    ScrollView {
-                        content(inset: inset, height: geometry.size.height, scrolls: true)
-                    }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .scrollDismissesKeyboard(.interactively)
-                } else {
-                    content(inset: inset, height: geometry.size.height, scrolls: false)
-                }
+            // Clear Sky Companion: one flowing page. The short SE layout is no longer an overlay
+            // fallback, so every size gets the same hierarchy and nothing can sit on the mode controls.
+            let compact = typeSize.isAccessibilitySize || verticalSizeClass == .compact || geometry.size.height < 520
+            ScrollView {
+                content(height: geometry.size.height, compact: compact)
             }
-            .onChange(of: liveFlowing, initial: true) { _, flowing in
-                if !writing && !editorTyping { usesFlowingLayout = flowing }
-            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
         }
         // Keep the page's height independent of the keyboard: the composer rises over it, while
         // opening/closing the keyboard must not swap the home between overlay and flow mid-animation.
@@ -740,59 +730,39 @@ struct HomePage<Footer: View>: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: holds)
     }
 
-    private func content(inset: CGFloat, height: CGFloat, scrolls: Bool) -> some View {
+    private func content(height: CGFloat, compact: Bool) -> some View {
         let showPills = !writing && !editorTyping
+        let heroSide = compact ? HomePageLayout.compactHeroSide : HomePageLayout.heroSide
         return VStack(spacing: 0) {
-            VStack(spacing: 12) {
-                // Poki's picture, 16 points over the greeting (board 头像位置 丙); the chat draws it here.
-                Color.clear.frame(width: sizes.homeAvatar, height: sizes.homeAvatar)
-                    .picturePlace(.home)
-                    .padding(.bottom, 4)
+            Spacer(minLength: compact ? 14 : 22)
+            VStack(spacing: 0) {
                 HomeGreetingView(date: greetedAt)
-                // Mode choice (pokimuse): Poki automation, Muse sandbox, or Auto, persisted; the
-                // Auto line shows the model's pick and sanitized reason, or the heuristic fallback.
-                HomeModePicker()
-                footer()
+                    .accessibilityIdentifier("home.greeting")
+                // The approved app home pairs the headline with a 164 pt round hero. Poki is drawn by
+                // the existing model bear; the portrait is static here and carries the elevation token.
+                ClearSkyHero(side: heroSide)
+                    .overlay { Circle().strokeBorder(PokiTheme.brandLine.opacity(0.85), lineWidth: 1).allowsHitTesting(false) }
+                    .pokiShadow(.elevated, cornerRadius: heroSide / 2)
+                    .padding(.top, compact ? 16 : 22)
+                    .accessibilityHidden(true)
+                footer().padding(.top, 12)
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 24)
-            // The board's picture 258 points from the screen's top, the greeting 354: under the top
-            // bar, whose middle keeps the chat's picture and name in height, that is 112 points.
-            // A fixed top layout keeps the regular greeting out of the keyboard's layout pass.
-            // In a scrollable layout, reserve the actual space so large text stays reachable.
-            .padding(.top, scrolls && !writing ? inset : 24)
-            .offset(y: scrolls || writing ? 0 : inset - 24)
-            .animation(reduceMotion ? nil : HomeMotion.lift, value: writing)
+            .padding(.horizontal, 20)
             .opacity(home ? 1 : 0)
             .offset(y: home || reduceMotion ? 0 : -rise)
             .animation(HomeMotion.flight(reduceMotion), value: home)
             .onChange(of: home) { _, shown in if shown { greetedAt = .now } }
 
-            Spacer(minLength: 24)
-            if scrolls, showPills {
+            Spacer(minLength: compact ? 20 : 24)
+            if showPills {
                 suggestions()
-                    // They go and come back with the keyboard, on their own curve: a fade, a slight scale
-                    // and a small drop toward the field (the owner, Nov 21 2026: they jumped).
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)).combined(with: .offset(y: 10)))
+                    .allowsHitTesting(home)
             }
-            Spacer().frame(height: 34)
+            Spacer(minLength: compact ? 18 : 24)
         }
-        .frame(maxWidth: .infinity, minHeight: height)
-        .overlay(alignment: .bottom) {
-            if !scrolls {
-                // Keep the grid mounted across keyboard open/dismiss on the regular portrait layout,
-                // so dismissing the keyboard never rebuilds the cards on frame 0.
-                suggestions()
-                    .padding(.bottom, 34)
-                    .opacity(showPills ? 1 : 0)
-                    .scaleEffect(showPills || reduceMotion ? 1 : 0.96, anchor: .bottom)
-                    .offset(y: showPills || reduceMotion ? 0 : 10)
-                    .allowsHitTesting(showPills)
-                    .accessibilityHidden(!showPills)
-                    .animation(reduceMotion ? .easeInOut(duration: 0.2) : HomeMotion.lift, value: showPills)
-            }
-        }
+        .frame(maxWidth: .infinity, minHeight: height, alignment: .top)
     }
 
     /// The first four current suggestions as a fixed grid: two columns of cards, with one column at
@@ -812,10 +782,11 @@ struct HomePage<Footer: View>: View {
         .padding(.top, 2)
         .padding(.horizontal, HomePageLayout.suggestionHorizontalPadding)
         .frame(maxWidth: HomePageLayout.suggestionMaxWidth)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { gridHeight = $0 }
         .logStartupAppearance(.suggestions)
         .opacity(home ? 1 : 0)
         .offset(y: home || reduceMotion ? 0 : 14)
+        .allowsHitTesting(home && !writing && !editorTyping)
+        .accessibilityHidden(!home || writing || editorTyping)
         .animation(HomeMotion.pills(home, reduceMotion), value: home)
     }
 
@@ -859,11 +830,10 @@ private struct HeldShortcut: Identifiable {
     var id: String { shortcut.id }
 }
 
-/// One suggestion card in the home page's 2 × 2 grid: the app's icon, its name as the label and the
-/// action as the title. An edited one with no app this iPhone knows is Poki's icon and the words.
-/// A tap fills the message field and a long press opens its Edit / Forget menu. The card's frame on
-/// screen is kept for that popover's arrow. The surface is PokiTheme's card, with the ink colours
-/// following light and dark mode and the text growing with Dynamic Type.
+/// One suggestion in the Clear Sky Companion 2 × 2 grid: a brand-soft 30 pt icon tile over a
+/// 15 pt semibold label. The task still carries its app and prompt underneath; the visible surface
+/// follows the approved prototype instead of showing third-party app artwork. Tap fills the field;
+/// long press keeps Edit / Forget, and the measured frame remains the menu's arrow anchor.
 private struct ShortcutCard: View {
     var idea: HomeShortcut
     /// A menu or the Edit popup is open: the finger lifting after the long press is not a tap.
@@ -876,41 +846,62 @@ private struct ShortcutCard: View {
     @State private var place = ScreenPlace.Probe()
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .subheadline) private var iconSide = 32.0
+    @ScaledMetric(relativeTo: .subheadline) private var badgeSide = 30.0
+    @ScaledMetric(relativeTo: .subheadline) private var labelSize = 15.0
 
     var body: some View {
         Button { if !locked { pick() } } label: {
-            HStack(alignment: .top, spacing: 10) {
-                AppIconView(app: idea.app, size: min(36, iconSide), alwaysLight: true, carried: idea.icon)
-                VStack(alignment: .leading, spacing: 3) {
-                    if !idea.appName.isEmpty {
-                        Text(verbatim: idea.appName)
-                            .font(.allo(.caption, .semibold))
-                            .foregroundStyle(PokiTheme.ink2)
-                            .lineLimit(1)
-                    }
-                    Text(verbatim: idea.text)
-                        .font(.allo(.subheadline, .semibold))
-                        .foregroundStyle(PokiTheme.ink)
-                        .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(PokiTheme.brandSoft)
+                    Image(systemName: symbolName)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(PokiTheme.brandInk)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(width: min(30, badgeSide), height: min(30, badgeSide))
+                .accessibilityHidden(true)
+                Text(verbatim: idea.text)
+                    .font(.system(size: labelSize, weight: .semibold))
+                    .foregroundStyle(PokiTheme.ink)
+                    .lineLimit(typeSize.isAccessibilitySize ? 5 : 2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
             .contentShape(.rect)
         }
         .buttonStyle(ShortcutCardButtonStyle(reduceMotion: reduceMotion))
         .background(ScreenPlace(probe: place))
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in hold(place.frame) })
-        .accessibilityLabel(Text(verbatim: [idea.appName, idea.text].filter { !$0.isEmpty }.joined(separator: ", ")))
+        .accessibilityLabel(Text(verbatim: idea.text))
         .accessibilityHint(Text("Puts this in the message field"))
         // What the menu offers, for VoiceOver, which has no long press.
         .accessibilityAction(named: Text("Edit"), edit)
         .accessibilityAction(named: Text("Forget"), forget)
         .accessibilityIdentifier("home.idea." + (idea.app.isEmpty ? idea.icon ?? "poki" : idea.app))
+    }
+
+    /// The prototype's thin-line task glyphs, mapped from the app or carried action behind each
+    /// suggestion. Unknown remembered apps use a neutral sparkle rather than a blank tile.
+    private var symbolName: String {
+        if idea.icon == "github" { return "star.fill" }
+        let app = idea.app.lowercased()
+        if app.contains("mobilecal") { return "calendar" }
+        if app.contains("mobilenotes") { return "doc.text" }
+        if app.contains("slideshow") { return "photo.on.rectangle.angled" }
+        if app.contains("itakeaway") || app.contains("ubereats") || app.contains("doordash") { return "fork.knife" }
+        if app.contains("starbucks") { return "cup.and.saucer.fill" }
+        if app.contains("instagram") { return "camera.fill" }
+        if app.contains("uberclient") { return "car.fill" }
+        if app.contains("tencent.xin") || app.contains("messages") || app.contains("slack") { return "message.fill" }
+        if app.contains("taobao") || app.contains("pinduoduo") || app.contains("jd") { return "cart.fill" }
+        if app.contains("dianping") { return "fork.knife" }
+        if app.contains("red") || app.contains("xiaohongshu") { return "book.fill" }
+        if app.contains("map") { return "map.fill" }
+        return "sparkles"
     }
 }
 
