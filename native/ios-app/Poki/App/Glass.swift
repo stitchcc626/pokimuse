@@ -11,10 +11,10 @@ import SwiftUI
 //
 // What this file keeps to, and where each rule comes from:
 // - Glass is the layer of controls and navigation that floats over content. Human Interface
-//   Guidelines: "Don't use Liquid Glass in the content layer." So the round buttons of the top bar,
-//   the message field and a card that asks for an answer are glass; bubbles, the task card and the
-//   settings cards are not. The suggestion pills are glass too; a drawn look-alike that samples
-//   nothing (`PillLook`) waits for the owner's choice.
+//   Guidelines: "Don't use Liquid Glass in the content layer." So the round buttons of the top bar
+//   and a card that asks for an answer are glass. Batch 1's message field and suggestion cards use
+//   the opaque `PokiTheme` surface (the field keeps a brand focus edge instead); bubbles, the task
+//   card and settings cards are not. Legacy `PillLook` stays only for `Marquee.swift` tests.
 // - "Use Liquid Glass effects sparingly" (the same page): the few controls that matter most.
 // - No glass on glass: the owner's instruction, and WWDC25 session 219 as the research note for
 //   ESP-376 quotes it ("always avoid glass on glass"; I have not read the transcript myself). A

@@ -1,4 +1,7 @@
-// The home page's suggestion rows: a row that goes by on its own, slowly and without an end, and that
+// Legacy: Batch 1's home page uses fixed suggestion cards and no longer instantiates Marquee.
+// Retained for existing layout/performance regression tests and any off-page caller.
+//
+// The suggestion rows this implements: a row that goes by on its own, slowly and without an end, and that
 // a finger stops, moves and flicks as it does any scroll view, because it is one (ESP-340, the owner:
 // "it has to scroll, sideways, not too fast, but it must be smooth").
 //

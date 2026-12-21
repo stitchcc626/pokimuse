@@ -10,7 +10,7 @@ import SwiftUI
 
 /// The change from the home page to the conversation, counted from Send: Poki's picture rises into
 /// the top bar and the greeting rises under it, fading, both on one animation (`flight`, 0.35 s); the
-/// pills fade and sink 14 points in 180 ms, the light takes from 60 to 510 ms to sink to the bottom
+/// suggestion cards fade and sink 14 points in 180 ms, the light takes from 60 to 510 ms to sink to the bottom
 /// edge, the new-conversation button turns up on 300 to 480 ms, and your words rise out of the message
 /// field on their own spring (response 0.45, damping 0.85). Every piece is driven by the
 /// one fact "the conversation has begun", so the change can be turned round at any moment. With
@@ -36,9 +36,6 @@ enum HomeMotion {
     static let homeAvatar: CGFloat = 80
     static let button: CGFloat = 48
     private static let fade = Animation.easeInOut(duration: 0.2)
-    /// The two rows of suggestions, in points a second: positive goes left, negative right. Slow, and
-    /// a little apart, so the rows never move as one.
-    static let pillSpeeds: (top: Double, bottom: Double) = (20, -18)
     /// `-pokiSlow 4` plays the whole change four times slower, for a slow-motion recording of it.
     static let slow = max(1, UserDefaults.standard.double(forKey: "pokiSlow"))
     /// Every animation of the change goes through here, delays included.
@@ -260,15 +257,25 @@ struct PokiHead: View {
                              anchor: .below(spacing: 6),
                              accessibilityLabel: "PokiMuse, " + PokiStatusCopy.word(status),
                              accessibilityIdentifier: "chat.header.details") {
-                        // The chevron says the name opens a menu, as a title menu does in the system's apps.
-                        HStack(spacing: 3) {
+                        // The chevron says the name opens a menu, like a title menu in the system's apps.
+                        // A 320 pt Split View leaves 96 pt for this capsule, so drop the chevron before
+                        // letting the name crowd Settings or More.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 3) {
+                                Text(verbatim: "PokiMuse")
+                                    .font(.allo(.caption, .semibold)).foregroundStyle(Color(.label))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                Image(systemName: "chevron.down")
+                                    .font(.caption2.weight(.bold)).imageScale(.small)
+                                    .foregroundStyle(.secondary)
+                            }
                             Text(verbatim: "PokiMuse")
                                 .font(.allo(.caption, .semibold)).foregroundStyle(Color(.label))
-                            Image(systemName: "chevron.down")
-                                .font(.caption2.weight(.bold)).imageScale(.small)
-                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
-                        .padding(.horizontal, 12).frame(minHeight: pillHeight)
+                        .padding(.horizontal, 8).frame(minHeight: pillHeight)
                         .contentShape(Capsule())
                     }
                     .glassSurface(in: Capsule())
@@ -289,6 +296,25 @@ struct PokiHead: View {
 // IMessageScreens.swift; the repository has no licence file). Changed: a bar of its own instead of a
 // toolbar item; the picture at the board's 56 points, with no white ring; a dot and Poki's state under it
 // (board 定稿 07).
+
+/// Shared geometry for the three round controls and the centred Poki head. Inside the 16 pt page
+/// inset, the centre reserves one right-control-group width on each side: at a 320 pt screen the
+/// content is 288 pt and the head keeps 96 pt between the two sides, clear of the buttons. All
+/// three controls use the same 44 pt touch target and stay stable at large text sizes.
+enum ChatTopBarLayout {
+    static let controlSide: CGFloat = PokiTheme.hitTarget
+    static let controlGap: CGFloat = 8
+    static let edgeInset: CGFloat = 16
+    static let rightControlsWidth: CGFloat = controlSide * 2 + controlGap
+
+    static func centerInset(home: Bool) -> CGFloat {
+        home ? HomeMotion.button + 12 : rightControlsWidth
+    }
+
+    static func centerWidth(totalWidth: CGFloat, home: Bool) -> CGFloat {
+        max(0, totalWidth - edgeInset * 2 - centerInset(home: home) * 2)
+    }
+}
 
 /// The chat's top as Messages draws a conversation's (ESP-468): the two round glass buttons float at
 /// the sides, the conversations on the left and a new conversation on the right, and between them
@@ -328,7 +354,7 @@ struct ChatTopBar: View {
         ZStack(alignment: .top) {
             HStack {
                 if let openThreads {
-                    Button(action: openThreads) { glyph("line.3.horizontal") }
+                    Button(action: openThreads) { glyph("line.3.horizontal", side: ChatTopBarLayout.controlSide) }
                         .buttonStyle(.plain)
                         .glassSurface(in: Circle(), interactive: true)
                         .accessibilityLabel(Text("Conversations"))
@@ -338,6 +364,20 @@ struct ChatTopBar: View {
                         }
                 }
                 Spacer(minLength: 8)
+                HStack(spacing: ChatTopBarLayout.controlGap) {
+                    Button {
+                        openSettings?()
+                    } label: {
+                        glyph("gearshape", side: ChatTopBarLayout.controlSide)
+                    }
+                    .buttonStyle(.plain)
+                    .glassSurface(in: Circle(), interactive: true)
+                    .accessibilityLabel(Text("Settings"))
+                    .accessibilityIdentifier("home.settings")
+                    .accessibilityShowsLargeContentViewer {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+
                 Menu {
                     Button {
                         if home { homeTaps += 1 }
@@ -411,38 +451,32 @@ struct ChatTopBar: View {
                         }
                         .accessibilityIdentifier("home.conversations")
                     }
-
-                    Button {
-                        openSettings?()
-                    } label: {
-                        Label("Settings", systemImage: "gearshape")
-                    }
-                    .accessibilityIdentifier("home.settings")
                 } label: {
-                    glyph("ellipsis")
+                    glyph("ellipsis", side: ChatTopBarLayout.controlSide)
                 }
                 .buttonStyle(.plain)
                 .glassSurface(in: Circle(), interactive: true)
                 .sensoryFeedback(.impact(weight: .light), trigger: homeTaps)
-                .accessibilityLabel(Text(verbatim: ModeCopy.text(en: "Quick Actions", zhHans: "快捷操作", zhHant: "快捷操作")))
+                .accessibilityLabel(Text(verbatim: ModeCopy.text(en: "More", zhHans: "更多", zhHant: "更多")))
                 .accessibilityIdentifier("home.quickActions")
                 .accessibilityShowsLargeContentViewer {
                     Label {
-                        Text(verbatim: ModeCopy.text(en: "Quick Actions", zhHans: "快捷操作", zhHant: "快捷操作"))
+                        Text(verbatim: ModeCopy.text(en: "More", zhHans: "更多", zhHant: "更多"))
                     } icon: {
                         Image(systemName: "ellipsis")
                     }
                 }
+                }
             }
-            .padding(.top, topBarPictureSide > sizes.button ? (topBarPictureSide - sizes.button) / 2 : 0)
+            .padding(.top, topBarPictureSide > ChatTopBarLayout.controlSide ? (topBarPictureSide - ChatTopBarLayout.controlSide) / 2 : 0)
             PokiHead(status: status, home: home, openModel: openModel, openDetails: openDetails,
                      openCustomization: openCustomization)
                 .allowsHitTesting(!home)
                 .accessibilityHidden(home)
-                .padding(.horizontal, sizes.button + 12)
+                .padding(.horizontal, ChatTopBarLayout.centerInset(home: home))
         }
         .glassGroup()
-        .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 4)
+        .padding(.horizontal, ChatTopBarLayout.edgeInset).padding(.top, 2).padding(.bottom, 4)
         .frame(maxWidth: 720)
         // A bar's controls stop growing where the system's bars do.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
@@ -454,11 +488,11 @@ struct ChatTopBar: View {
     /// The picture's side in this bar: large on the home page, compact in the conversation.
     private var topBarPictureSide: CGFloat { home ? sizes.avatar : sizes.chatAvatar }
 
-    private func glyph(_ symbol: String, dim: Bool = false) -> some View {
+    private func glyph(_ symbol: String, dim: Bool = false, side: CGFloat? = nil) -> some View {
         Image(systemName: symbol)
             .font(.allo(.body, .semibold))
             .foregroundStyle(Color(.label).opacity(dim ? 0.35 : 1))
-            .frame(width: sizes.button, height: sizes.button)
+            .frame(width: side ?? sizes.button, height: side ?? sizes.button)
             .contentShape(.circle)
     }
 }
@@ -580,9 +614,41 @@ struct HomeGreetingView: View {
 }
 
 /// The home page, before your first message (board 定稿 01): under Poki's picture at the top, two
-/// lines of greeting a little above the middle, and things you could ask as two
-/// rows of glass pills over the message field. A pill fills the message field; nothing is sent until
+/// lines of greeting a little above the middle, and things you could ask as a fixed 2 × 2 grid of
+/// suggestion cards over the message field. A card fills the message field; nothing is sent until
 /// you send it.
+enum HomePageLayout {
+    /// Below this offered height the suggestions join the document flow in a ScrollView instead of
+    /// overlaying the bottom of the page. iPhone SE 2/3 (375 × 667) and shorter devices take this
+    /// path; 390 × 844 and taller keep the fixed 2 × 2 presentation.
+    static let minimumNonScrollingHeight: CGFloat = 720
+    static let gapAboveSuggestions: CGFloat = 24
+    static let suggestionsBottomInset: CGFloat = 34
+    static let suggestionLimit = 4
+    static let suggestionSpacing: CGFloat = 10
+    static let suggestionHorizontalPadding: CGFloat = 16
+    static let suggestionMaxWidth: CGFloat = 560
+
+    static func scrolls(height: CGFloat, inset: CGFloat, headerHeight: CGFloat, gridHeight: CGFloat,
+                         typeSize: DynamicTypeSize, verticalSizeClass: UserInterfaceSizeClass?) -> Bool {
+        if typeSize.isAccessibilitySize || verticalSizeClass == .compact || height < minimumNonScrollingHeight { return true }
+        guard headerHeight > 0, gridHeight > 0 else { return false }
+        // Both layouts place the measured header at `inset` from the top (fixed uses 24 + an
+        // (inset-24) offset; flowing uses top padding inset). The suggestions rise from the bottom.
+        let fixedTop = inset
+        let needed = fixedTop + headerHeight + gapAboveSuggestions + gridHeight + suggestionsBottomInset
+        return needed > height
+    }
+
+    static func visibleSuggestions(from shortcuts: [HomeShortcut]) -> [HomeShortcut] {
+        Array(shortcuts.prefix(suggestionLimit))
+    }
+
+    static func columnCount(for typeSize: DynamicTypeSize) -> Int {
+        typeSize.isAccessibilitySize ? 1 : 2
+    }
+}
+
 struct HomePage<Footer: View>: View {
     var sizes = HomeSizes()
     var home: Bool
@@ -595,17 +661,14 @@ struct HomePage<Footer: View>: View {
     var pick: (String) -> Void
     @ViewBuilder var footer: () -> Footer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.coveredByDrawer) private var covered
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.pokiGlassDeferred) private var glassDeferred
     /// Picked as the page comes in, so it does not change while you look at it.
     @State private var greetedAt = Date.now
-    /// The pill whose menu is open, and where it is on the screen: both rows stand still under it.
+    /// The card whose menu is open, and where it is on the screen: no card is tapped under it.
     @State private var held: HeldShortcut?
-    /// The pill whose Edit popup is open.
+    /// The card whose Edit popup is open.
     @State private var editing: HomeShortcut?
     /// Edit was picked from the menu: its popup opens once the menu has gone.
     @State private var editNext: HomeShortcut?
@@ -616,22 +679,38 @@ struct HomePage<Footer: View>: View {
     @State private var page = CGRect.zero
     /// Counts the long presses, for a tap in the hand.
     @State private var holds = 0
+    /// Measured header and grid heights drive the fit decision for Auto copy and SetupHint footers.
+    @State private var headerHeight: CGFloat = 0
+    @State private var gridHeight: CGFloat = 0
+    /// Latched while the keyboard/editor is up so shrinking available height never swaps branches mid-typing.
+    @State private var usesFlowingLayout = false
 
     var body: some View {
         GeometryReader { geometry in
             let inset = max(24, min(112, geometry.size.height * 0.29 - 72))
-            // A regular-height greeting fits without a vertical scroll view. Keeping the same
-            // layout as the keyboard opens avoids scroll corrections while the composer expands.
-            if typeSize.isAccessibilitySize || verticalSizeClass == .compact {
-                ScrollView {
-                    content(inset: inset, height: geometry.size.height, scrolls: true)
+            let liveFlowing = HomePageLayout.scrolls(height: geometry.size.height, inset: inset,
+                                                       headerHeight: headerHeight, gridHeight: gridHeight,
+                                                       typeSize: typeSize, verticalSizeClass: verticalSizeClass)
+            let typing = writing || editorTyping
+            let scrolls = typing ? usesFlowingLayout : liveFlowing
+            Group {
+                if scrolls {
+                    ScrollView {
+                        content(inset: inset, height: geometry.size.height, scrolls: true)
+                    }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .scrollDismissesKeyboard(.interactively)
+                } else {
+                    content(inset: inset, height: geometry.size.height, scrolls: false)
                 }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .scrollDismissesKeyboard(.interactively)
-            } else {
-                content(inset: inset, height: geometry.size.height, scrolls: false)
+            }
+            .onChange(of: liveFlowing, initial: true) { _, flowing in
+                if !writing && !editorTyping { usesFlowingLayout = flowing }
             }
         }
+        // Keep the page's height independent of the keyboard: the composer rises over it, while
+        // opening/closing the keyboard must not swap the home between overlay and flow mid-animation.
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .task(id: "\(sessionStore.sessions.count)|\(AppLocalization.language)|\(glassDeferred)") {
             guard !glassDeferred else { return }
             shortcutStore.refreshInBackground(sessions: sessionStore.sessions, routines: { RoutineStore.shared.routines })
@@ -675,6 +754,7 @@ struct HomePage<Footer: View>: View {
                 HomeModePicker()
                 footer()
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
             // The board's picture 258 points from the screen's top, the greeting 354: under the top
@@ -691,8 +771,8 @@ struct HomePage<Footer: View>: View {
 
             Spacer(minLength: 24)
             if scrolls, showPills {
-                pillsStack(visible: true)
-                    // They go and come back with the keyboard, on its own curve: a fade, a slight scale
+                suggestions()
+                    // They go and come back with the keyboard, on their own curve: a fade, a slight scale
                     // and a small drop toward the field (the owner, Nov 21 2026: they jumped).
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)).combined(with: .offset(y: 10)))
             }
@@ -701,9 +781,9 @@ struct HomePage<Footer: View>: View {
         .frame(maxWidth: .infinity, minHeight: height)
         .overlay(alignment: .bottom) {
             if !scrolls {
-                // Keep MarqueeScrollViews mounted across keyboard open/dismiss on the regular
-                // portrait layout so dismissing the keyboard never rebuilds 24 pill views on frame 0.
-                pillsStack(visible: showPills)
+                // Keep the grid mounted across keyboard open/dismiss on the regular portrait layout,
+                // so dismissing the keyboard never rebuilds the cards on frame 0.
+                suggestions()
                     .padding(.bottom, 34)
                     .opacity(showPills ? 1 : 0)
                     .scaleEffect(showPills || reduceMotion ? 1 : 0.96, anchor: .bottom)
@@ -715,30 +795,36 @@ struct HomePage<Footer: View>: View {
         }
     }
 
-    private func pillsStack(visible: Bool) -> some View {
-        VStack(spacing: 8) {
-            let shortcuts = shortcutStore.shortcuts
-            if typeSize.isAccessibilitySize {
-                ForEach(shortcuts) { idea in shortcut(idea, row: 0) }
+    /// The first four current suggestions as a fixed grid: two columns of cards, with one column at
+    /// accessibility text sizes so the words keep their room. The grid stands still; no card scrolls
+    /// on its own. Suggestions that are empty leave the same empty space as before.
+    private func suggestions() -> some View {
+        let ideas = HomePageLayout.visibleSuggestions(from: shortcutStore.shortcuts)
+        return Group {
+            if ideas.isEmpty {
+                Color.clear.frame(height: 0)
             } else {
-                // Three on top, or the larger half of more than six.
-                let top = max(3, (shortcuts.count + 1) / 2)
-                row(Array(shortcuts.prefix(top)), at: 0, speed: HomeMotion.pillSpeeds.top, start: 64, visible: visible)
-                if shortcuts.count > top { row(Array(shortcuts.dropFirst(top)), at: 1, speed: HomeMotion.pillSpeeds.bottom, start: 0, visible: visible) }
+                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: HomePageLayout.suggestionSpacing) {
+                    ForEach(ideas) { idea in shortcut(idea) }
+                }
             }
         }
         .padding(.top, 2)
+        .padding(.horizontal, HomePageLayout.suggestionHorizontalPadding)
+        .frame(maxWidth: HomePageLayout.suggestionMaxWidth)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { gridHeight = $0 }
         .logStartupAppearance(.suggestions)
-        .padding(.horizontal, typeSize.isAccessibilitySize ? 18 : 0)
-        // A sideways drag on the rows scrolls them; it does not pull the drawer out.
-        .scrollsSideways(home && visible && !typeSize.isAccessibilitySize)
         .opacity(home ? 1 : 0)
         .offset(y: home || reduceMotion ? 0 : 14)
         .animation(HomeMotion.pills(home, reduceMotion), value: home)
     }
 
-    /// The part of the pressed pill that shows, in the page's own points: a pill at an end of a row is
-    /// partly off the screen, and the menu's arrow points at what can be seen of it.
+    private var gridColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: HomePageLayout.suggestionSpacing, alignment: .top),
+              count: HomePageLayout.columnCount(for: typeSize))
+    }
+
+    /// The pressed card's frame, in the page's own points, for the menu's arrow.
     private var menuAnchor: CGRect {
         guard let frame = held?.frame else { return .zero }
         let seen = frame.intersection(page.insetBy(dx: 16, dy: 0))
@@ -752,26 +838,8 @@ struct HomePage<Footer: View>: View {
         withTransaction(still) { editing = shortcut }
     }
 
-    /// One row of pills that goes by on its own, slowly and without an end, and that a finger stops,
-    /// moves and flicks (`Marquee`). It stands still with Reduce Motion, in Low Power Mode, while the
-    /// phone runs hot and while the keyboard is up, and its clock stops when the page is not in front or the drawer is open. With VoiceOver it is a plain row, each pill
-    /// once. The two ends fade out over 32 points, glass included. The first row starts a little way
-    /// along, so the two rows do not line up.
-    private func row(_ ideas: [HomeShortcut], at index: Int, speed: Double, start: CGFloat, visible: Bool = true) -> some View {
-        let signature = MarqueeRowSignature(
-            ideas: ideas.map { MarqueeIdeaKey(id: $0.id, app: $0.app, appName: $0.appName, text: $0.text, icon: $0.icon) },
-            locked: busy
-        )
-        return Marquee(speed: speed, spacing: 8, start: start, edgeFade: 32,
-                       signature: signature,
-                       running: visible && !reduceMotion && !DeviceStrain.shared.resting && !writing && !PerfSwitch.on(.pillsStill),
-                       active: home && visible && scenePhase == .active && !covered, loops: !voiceOver, stopped: busy) {
-            ForEach(ideas) { idea in shortcut(idea, row: index) }
-        }
-    }
-
-    private func shortcut(_ idea: HomeShortcut, row: Int) -> some View {
-        ShortcutPill(idea: idea, row: row, locked: busy, pick: { pick(idea.prompt) },
+    private func shortcut(_ idea: HomeShortcut) -> some View {
+        ShortcutCard(idea: idea, locked: busy, pick: { pick(idea.prompt) },
                      hold: { frame in
                          guard home, !busy else { return }
                          holds += 1
@@ -780,67 +848,63 @@ struct HomePage<Footer: View>: View {
                      edit: { edit(idea) }, forget: { shortcutStore.forget(idea) })
     }
 
-    /// A pill's menu or its Edit popup is open, or about to: the rows stand still, and no pill is tapped.
+    /// A card's menu or its Edit popup is open, or about to: no card is tapped.
     private var busy: Bool { held != nil || editing != nil || editNext != nil }
 }
 
-/// A pill under a long press: the quick action, and where its pill is on the screen.
+/// A card under a long press: the quick action, and where its card is on the screen.
 private struct HeldShortcut: Identifiable {
     var shortcut: HomeShortcut
     var frame: CGRect
     var id: String { shortcut.id }
 }
 
-/// One pill of a row: the app's icon, its name and the action, the name and the action in one size and
-/// told apart by weight and shade (the owner: the name and the words after it did not match). An edited
-/// one with no app this iPhone knows is Poki's icon and the words. A tap picks it and a long press
-/// opens its menu. `Marquee` lays every pill out several times over, so where the one under the
-/// finger is on the screen is kept here, by each copy.
-private struct ShortcutPill: View {
+/// One suggestion card in the home page's 2 × 2 grid: the app's icon, its name as the label and the
+/// action as the title. An edited one with no app this iPhone knows is Poki's icon and the words.
+/// A tap fills the message field and a long press opens its Edit / Forget menu. The card's frame on
+/// screen is kept for that popover's arrow. The surface is PokiTheme's card, with the ink colours
+/// following light and dark mode and the text growing with Dynamic Type.
+private struct ShortcutCard: View {
     var idea: HomeShortcut
-    /// 0 for the top row, 1 for the bottom one.
-    var row: Int
     /// A menu or the Edit popup is open: the finger lifting after the long press is not a tap.
     var locked: Bool
     var pick: () -> Void
-    /// A long press, with the pill's frame on the screen.
+    /// A long press, with the card's frame on the screen.
     var hold: (CGRect) -> Void
     var edit: () -> Void
     var forget: () -> Void
     @State private var place = ScreenPlace.Probe()
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .subheadline) private var iconSide = 24.0
-    @ScaledMetric(relativeTo: .subheadline) private var pillHeight = 48.0
-    @ScaledMetric(relativeTo: .subheadline) private var sideInset = 12.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .subheadline) private var iconSide = 32.0
 
     var body: some View {
         Button { if !locked { pick() } } label: {
-            HStack(spacing: 8) {
-                AppIconView(app: idea.app, size: min(40, iconSide), alwaysLight: true, carried: idea.icon)
-                let layout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                    : AnyLayout(HStackLayout(spacing: 5))
-                layout {
+            HStack(alignment: .top, spacing: 10) {
+                AppIconView(app: idea.app, size: min(36, iconSide), alwaysLight: true, carried: idea.icon)
+                VStack(alignment: .leading, spacing: 3) {
                     if !idea.appName.isEmpty {
-                        Text(verbatim: idea.appName).font(.allo(.subheadline, .semibold)).foregroundStyle(Color(.label))
+                        Text(verbatim: idea.appName)
+                            .font(.allo(.caption, .semibold))
+                            .foregroundStyle(PokiTheme.ink2)
+                            .lineLimit(1)
                     }
-                    Text(verbatim: idea.text).font(.allo(.subheadline)).foregroundStyle(Color(.label).opacity(0.7))
+                    Text(verbatim: idea.text)
+                        .font(.allo(.subheadline, .semibold))
+                        .foregroundStyle(PokiTheme.ink)
+                        .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.vertical, typeSize.isAccessibilitySize ? 10 : 0)
-            .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
-            .padding(.leading, min(18, sideInset))
-            .padding(.trailing, min(24, sideInset * 1.5))
-            .frame(minHeight: min(64, max(44, pillHeight)))
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
             .contentShape(.rect)
         }
-        .pillButtonStyle(row: row)
+        .buttonStyle(ShortcutCardButtonStyle(reduceMotion: reduceMotion))
         .background(ScreenPlace(probe: place))
-        // Under the glass: on the outside, the glass took the long press and the pill fired as a tap.
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in hold(place.frame) })
-        .livePillGlass()
         .accessibilityLabel(Text(verbatim: [idea.appName, idea.text].filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityHint(Text("Puts this in the message field"))
         // What the menu offers, for VoiceOver, which has no long press.
@@ -850,8 +914,22 @@ private struct ShortcutPill: View {
     }
 }
 
-/// Where a view is on the screen at this moment, asked of UIKit: a row goes by on a transform of its
-/// hosting view and on its scroll view's position (`Marquee`), and SwiftUI's own geometry follows neither.
+/// The card's press: it lifts a little under the finger, unless Reduce Motion is on. The card surface
+/// is drawn by the style with it, so the whole card answers the press.
+private struct ShortcutCardButtonStyle: ButtonStyle {
+    var reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            // The card's own inset is above; the shared surface supplies fill, outline, radius and shadow.
+            .pokiCard(padding: 0)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
+            .opacity(configuration.isPressed && !reduceMotion ? 0.92 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+/// Where a view is on the screen at this moment, asked of UIKit, for the long-press menu's arrow.
 private struct ScreenPlace: UIViewRepresentable {
     final class Probe {
         weak var view: UIView?
@@ -870,7 +948,7 @@ private struct ScreenPlace: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) { probe.view = view }
 }
 
-/// A pill's menu: Edit and Forget, listed as a system menu lists them, in a popover over the pill.
+/// A card's menu: Edit and Forget, listed as a system menu lists them, in a popover over the card.
 private struct ShortcutMenu: View {
     var edit: () -> Void
     var forget: () -> Void
@@ -900,90 +978,10 @@ private struct ShortcutMenu: View {
     }
 }
 
-/// The suggestion pills' surface. They go by over the home light, which is never still, so live glass
-/// on them sampled and refracted a changing picture every frame they moved. Here the surface is drawn
-/// as that glass looks over the light (a sheet of the light's own colour, a bright rim inside the edge) and it
-/// samples nothing, so a pill that only moves is not drawn again. A press lifts the pill a little, as
-/// the glass's own reaction to a touch did. Reduce Transparency makes the sheet opaque and Increase
-/// Contrast gives it a firmer edge.
-///
-/// Not yet the default: laid beside the live glass it shows (the glass bends the light at a pill's ends
-/// and, in dark mode, has a fine dark edge), so the owner chooses from the two side by side first. Until
-/// then the pills stay live glass. `drawnByDefault` turns the drawn surface on for every build;
-/// `-pokiPerf drawnPills` turns it on in a debug build, and `pillsNoGlass` draws no surface at all.
-/// Lightweight content signature for `Marquee` so unrelated parent redraws do not rebuild all pill copies.
-private struct MarqueeIdeaKey: Hashable {
-    var id: String
-    var app: String
-    var appName: String
-    var text: String
-    var icon: String?
-}
-
-private struct MarqueeRowSignature: Hashable {
-    var ideas: [MarqueeIdeaKey]
-    var locked: Bool
-}
-
+/// Legacy pill surface switches, kept only for `Marquee.swift` and its regression tests. The
+/// Batch 1 home page draws suggestion cards with `PokiTheme` instead.
 enum PillLook {
     static let drawnByDefault = true
     static var drawn: Bool { (drawnByDefault || PerfSwitch.on(.drawnPills)) && !PerfSwitch.on(.pillsNoGlass) }
     static var live: Bool { !drawn && !PerfSwitch.on(.pillsNoGlass) }
-}
-
-extension View {
-    @ViewBuilder fileprivate func pillButtonStyle(row: Int) -> some View {
-        if PillLook.drawn { buttonStyle(PillButtonStyle(row: row)) } else { buttonStyle(.plain) }
-    }
-
-    @ViewBuilder fileprivate func livePillGlass() -> some View {
-        if PillLook.live { glassSurface(in: Capsule(), interactive: true) } else { self }
-    }
-}
-
-private struct PillButtonStyle: ButtonStyle {
-    /// 0 for the top row, 1 for the bottom one: they sit over different parts of the light.
-    var row: Int
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background { PillSheet(row: row, pressed: configuration.isPressed) }
-            .scaleEffect(configuration.isPressed ? PillSheet.pressScale : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.65), value: configuration.isPressed)
-    }
-}
-
-/// The numbers are read off the live glass over the home light in the simulator (iOS 27, the light
-/// held at one moment): the sheet as the colour and share that, laid over the light, gives the glass's
-/// colour inside the pill; a bright rim three pixels wide inside the edge; in light mode a darker line
-/// two pixels wide just outside it.
-private struct PillSheet: View {
-    var row: Int
-    var pressed: Bool
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    static let pressScale: CGFloat = 1.04
-    /// Light: one sheet for both rows. Dark: the glass brightens the deeper blue under the bottom row more.
-    static let light = (sheet: Color(red: 221 / 255, green: 252 / 255, blue: 1), share: 0.55)
-    static let dark = [(sheet: Color(red: 57 / 255, green: 134 / 255, blue: 1), share: 0.32),
-                       (sheet: Color(red: 24 / 255, green: 109 / 255, blue: 1), share: 0.74)]
-    static let rim = (light: Color.white.opacity(0.75), dark: Color(red: 80 / 255, green: 170 / 255, blue: 1).opacity(0.55))
-    static let outline = Color.black.opacity(0.13)
-
-    var body: some View {
-        let dark = scheme == .dark, shape = Capsule()
-        let tone = dark ? Self.dark[min(max(row, 0), 1)] : Self.light
-        let share = min(1, tone.share + (pressed ? 0.15 : 0))
-        ZStack {
-            if reduceTransparency {
-                shape.fill(Color(.secondarySystemBackground))
-            } else {
-                shape.fill(tone.sheet.opacity(share))
-            }
-            shape.strokeBorder(contrast == .increased ? Color(.separator) : dark ? Self.rim.dark : Self.rim.light, lineWidth: 1)
-            if !dark { shape.inset(by: -1 / 3).stroke(Self.outline, lineWidth: 2 / 3) }
-        }
-    }
 }

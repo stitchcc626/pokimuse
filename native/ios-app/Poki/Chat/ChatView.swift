@@ -1666,7 +1666,7 @@ struct ComposerInputView: View {
     @ScaledMetric(relativeTo: .body) private var fieldHeight = 112.0
 
     private var buttonDiameter: CGFloat { min(56, max(36, scaledButtonDiameter)) }
-    private var buttonHitSide: CGFloat { max(44, buttonDiameter) }
+    private var buttonHitSide: CGFloat { max(PokiTheme.hitTarget, buttonDiameter) }
     private var controlInset: CGFloat { min(8, max(4, scaledControlInset)) }
     private var controlSpacing: CGFloat { min(12, max(6, scaledControlSpacing)) }
     private var cornerRadius: CGFloat {
@@ -1795,7 +1795,14 @@ struct ComposerInputView: View {
             .padding(controlInset)
             .contentShape(.rect)
             .onTapGesture { if !isSettingsPreview, !talking, taskSettings == nil { focused = true } }
-            .glassSurface(in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), fallback: .bar)
+            .background(PokiTheme.surface, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay {
+                // The focused field wears the brand edge, so where typing goes stays visible in light and dark.
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(focused ? PokiTheme.brand : PokiTheme.line, lineWidth: focused ? 2 : 1)
+                    .allowsHitTesting(false)
+            }
+            .pokiShadow(.card, cornerRadius: cornerRadius)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { composerWidth = $0 }
             .animation(expansionAnimation, value: expanded)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }

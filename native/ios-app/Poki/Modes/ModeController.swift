@@ -79,21 +79,6 @@ final class ModeController {
             zhHant: "自動初始 → \(decision.mode.title)（\(decision.sourceLabel)）：\(reason)")
     }
 
-    /// The minimal read-only object injected into the bundled Muse page as `window.__POKIMUSE__`.
-    /// It carries only public configuration: no API key, no token, no model prompt.
-    var bridgeConfigJSON: String {
-        let payload: [String: Any] = [
-            "app": "pokimuse",
-            "mode": "muse",
-            "sandbox": "static-preview",
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
-              let text = String(data: data, encoding: .utf8) else { return "{}" }
-        return text
-            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
-            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
-    }
-
     // MARK: Lifecycle and selection
 
     /// Called once by the root view when the app's UI appears: runs the auto decision once per launch.

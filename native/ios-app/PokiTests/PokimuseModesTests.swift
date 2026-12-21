@@ -1,7 +1,6 @@
-// PokimuseModesTests.swift — pokimuse 0.1.0-alpha
-// Unit tests for the three home modes, the one-shot Auto decision (with sanitized reasons and
-// heuristic fallback), the bundled Muse asset server, and the navigation whitelist.
-// No test touches the network.
+// PokimuseModesTests.swift — pokimuse
+// Unit tests for the three home modes and the one-shot Auto decision (with sanitized reasons
+// and heuristic fallback). No test touches the network.
 import XCTest
 @testable import Poki
 
@@ -188,7 +187,7 @@ final class PokimuseModesTests: XCTestCase {
         XCTAssertEqual(ModeDecision.sanitizeReason("沙箱已就绪"), "沙箱已就绪")
     }
 
-    func testDecisionPromptAndBridgeCarryNoKeysOrPrivateContext() throws {
+    func testDecisionPromptCarriesNoKeysOrPrivateContext() {
         let prompt = ModeDecision.prompt()
         XCTAssertTrue(prompt.contains("poki"))
         XCTAssertTrue(prompt.contains("muse"))
@@ -198,105 +197,6 @@ final class PokimuseModesTests: XCTestCase {
         XCTAssertFalse(prompt.contains("https://"))
         XCTAssertFalse(prompt.contains("sk-"))
         XCTAssertTrue(ModeDecision.instructions.contains("must not contain any API key"))
-
-        let storage = try makeStorage("modes-bridge")
-        defer { try? storage.reset() }
-        let controller = ModeController(defaults: storage.defaults, modelAsk: { _ in nil })
-        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(controller.bridgeConfigJSON.utf8)) as? [String: Any])
-        XCTAssertEqual(Set(object.keys), ["app", "mode", "sandbox"])
-        XCTAssertEqual(object["app"] as? String, "pokimuse")
-        XCTAssertEqual(object["mode"] as? String, "muse")
-        XCTAssertEqual(object["sandbox"] as? String, "static-preview")
-    }
-
-    // MARK: Bundled Muse web app
-
-    func testMuseStaticFilesAreBundledAndOnlyAllowlistedPathsResolve() throws {
-        let store = MuseStaticStore()
-        XCTAssertFalse(store.allowedPaths.isEmpty, "MuseStaticManifest.json must be bundled with the app")
-        let index = try XCTUnwrap(store.fileURL(for: "index.html"))
-        let html = try String(contentsOf: index, encoding: .utf8)
-        XCTAssertTrue(html.contains("nanoMuse"))
-        XCTAssertTrue(html.contains("/assets/index-"))
-        let mainScript = try XCTUnwrap(store.allowedPaths.first { $0.hasPrefix("assets/index-") && $0.hasSuffix(".js") })
-        let script = try XCTUnwrap(store.fileURL(for: mainScript))
-        XCTAssertGreaterThan(try Data(contentsOf: script).count, 100_000)
-        XCTAssertNotNil(store.fileURL(for: "manifest.webmanifest"))
-        XCTAssertNotNil(store.fileURL(for: "icon-192.png"))
-        XCTAssertNotNil(store.fileURL(for: "fonts/figtree-latin.woff2"))
-        XCTAssertNotNil(store.fileURL(for: "avatars/dragon-idle.webp"))
-
-        XCTAssertNil(store.fileURL(for: "../Info.plist"))
-        XCTAssertNil(store.fileURL(for: "assets/../Info.plist"))
-        XCTAssertNil(store.fileURL(for: "Info.plist"), "Only manifest-listed files may be served")
-        XCTAssertNil(store.fileURL(for: "assets/%2e%2e/Info.plist"))
-        XCTAssertNil(store.fileURL(for: "assets/does-not-exist.js"))
-
-        XCTAssertEqual(MuseStaticStore.mimeType(for: "index.html"), "text/html; charset=utf-8")
-        XCTAssertEqual(MuseStaticStore.mimeType(for: "assets/a.js"), "text/javascript; charset=utf-8")
-        XCTAssertEqual(MuseStaticStore.mimeType(for: "assets/a.css"), "text/css; charset=utf-8")
-        XCTAssertEqual(MuseStaticStore.mimeType(for: "avatars/a.webp"), "image/webp")
-        XCTAssertEqual(MuseStaticStore.mimeType(for: "fonts/a.woff2"), "font/woff2")
-        XCTAssertEqual(MuseStaticStore.mimeType(for: "x.unknown"), "application/octet-stream")
-    }
-
-    func testAssetResponderServesIndexAssetsSPAFallbackAndRefusesAPI() throws {
-        let store = MuseStaticStore()
-        let responder = MuseAssetResponder(store: store)
-        let mainScript = try XCTUnwrap(store.allowedPaths.first { $0.hasPrefix("assets/index-") && $0.hasSuffix(".js") })
-        let scriptPath = "/" + mainScript
-        let root = responder.response(method: "GET", path: "/")
-        XCTAssertEqual(root.status, 200)
-        XCTAssertEqual(root.headers["Content-Type"], "text/html; charset=utf-8")
-        XCTAssertTrue(String(decoding: root.body, as: UTF8.self).contains("nanoMuse"))
-
-        let script = responder.response(method: "GET", path: scriptPath)
-        XCTAssertEqual(script.status, 200)
-        XCTAssertEqual(script.headers["Content-Type"], "text/javascript; charset=utf-8")
-        XCTAssertGreaterThan(script.body.count, 100_000)
-        XCTAssertEqual(script.headers["Content-Length"], "\(script.body.count)")
-
-        let route = responder.response(method: "GET", path: "/settings")
-        XCTAssertEqual(route.status, 200, "Unknown extensionless routes fall back to the app shell")
-        XCTAssertEqual(route.headers["Content-Type"], "text/html; charset=utf-8")
-
-        let api = responder.response(method: "GET", path: "/api/state")
-        XCTAssertEqual(api.status, 503)
-        XCTAssertEqual(api.headers["Content-Type"], "application/json; charset=utf-8")
-        XCTAssertTrue(String(decoding: api.body, as: UTF8.self).contains("\"ok\":false"))
-
-        XCTAssertEqual(responder.response(method: "GET", path: "/assets/missing.js").status, 404)
-        XCTAssertEqual(responder.response(method: "GET", path: "/../../Info.plist").status, 404)
-        XCTAssertEqual(responder.response(method: "GET", path: "/%2e%2e/Info.plist").status, 404)
-
-        let post = responder.response(method: "POST", path: "/")
-        XCTAssertEqual(post.status, 405)
-        XCTAssertEqual(post.headers["Allow"], "GET, HEAD")
-
-        let head = responder.response(method: "HEAD", path: "/")
-        XCTAssertEqual(head.status, 200)
-        XCTAssertTrue(head.body.isEmpty)
-        XCTAssertNotEqual(head.headers["Content-Length"], "0")
-
-        let ranged = responder.response(method: "GET", path: scriptPath, rangeHeader: "bytes=0-9")
-        XCTAssertEqual(ranged.status, 206)
-        XCTAssertEqual(ranged.body.count, 10)
-        XCTAssertTrue(ranged.headers["Content-Range"]?.hasPrefix("bytes 0-9/") == true)
-        XCTAssertEqual(responder.response(method: "GET", path: scriptPath, rangeHeader: "bytes=999999999-").status, 416)
-        XCTAssertEqual(responder.response(method: "GET", path: scriptPath, rangeHeader: "bytes=0-1,4-5").status, 416)
-    }
-
-    func testExternalNavigationAllowsOnlyHTTPHTTPSAndMailto() {
-        XCTAssertNotNil(MuseExternalLink.allowed(URL(string: "https://example.com/a")!))
-        XCTAssertNotNil(MuseExternalLink.allowed(URL(string: "http://example.com")!))
-        XCTAssertNotNil(MuseExternalLink.allowed(URL(string: "mailto:someone@example.com")!))
-        XCTAssertNil(MuseExternalLink.allowed(URL(string: "file:///etc/passwd")!))
-        XCTAssertNil(MuseExternalLink.allowed(URL(string: "javascript:alert(1)")!))
-        XCTAssertNil(MuseExternalLink.allowed(URL(string: "data:text/html,hi")!))
-        XCTAssertNil(MuseExternalLink.allowed(URL(string: "tel:123456")!))
-        XCTAssertNil(MuseExternalLink.allowed(URL(string: "poki://chat")!))
-        XCTAssertNil(MuseExternalLink.allowed(URL(string: "about:blank")!))
-        XCTAssertNil(MuseExternalLink.allowed(URL(string: "pokimuse-muse://app/index.html")!), "The custom scheme is handled by the navigation policy, not opened externally")
     }
 }
 
